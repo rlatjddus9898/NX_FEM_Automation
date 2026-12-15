@@ -75,14 +75,14 @@ partial class Job {
 <style>body{font:16px/1.7 'Malgun Gothic',sans-serif;color:#153448;background:#eaf0f4}main{max-width:780px;margin:2em auto;background:white;padding:32px}a,b{color:#006d66}small{color:#4b6173}section{padding:14px;background:#eef8f6;white-space:pre-wrap;overflow-wrap:anywhere}</style><main>");
    w.WriteLine("<b>LONGERON &nbsp; / &nbsp; NX ASSY IDEALIZER 3.7</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1>");
    w.WriteLine("<section><b>"+H(result.status)+"</b> &nbsp; "+H(result.message)+"</section>");
-   w.WriteLine("<p>홀 Ø "+Cfg.Hole+" mm · 블렌드 R "+Cfg.Blend+" mm · 음각 "+Cfg.Engraving+" mm<br>3.7 단차 처리 꺼짐 · 단차 통합은 Longeron에서 설정</p>");
+   w.WriteLine("<p>홀 Ø "+Cfg.Hole+" mm · 블렌드 R "+Cfg.Blend+" mm · 음각 "+Cfg.Engraving+" mm<br>단차 제거와 면 분할은 Longeron의 후속 이상화 단계에서 처리합니다.</p>");
    if(m!=null){
     w.WriteLine("<h2>"+(Cfg.CleanupMode==Settings.Preview?"미리보기 후보":"정리 기록")+"</h2><p>홀 "+m.holes+"개 · 블렌드 "+m.blends+"그룹 · 음각 "+m.engravings+"개</p>");
     if(Cfg.CleanupMode!=Settings.Preview)w.WriteLine("<p>정리 전 "+VText(m.before_mm3)+" → 정리 후 "+VText(m.after_mm3)+"<br>변화량 "+VText(m.after_mm3-m.before_mm3)+"</p>");
     foreach(var note in m.notes??new string[0])w.WriteLine("<p>"+H(note)+"</p>");
    }
-   w.WriteLine("<h2>실행 자료</h2>"+Link37(result.report,".csv","정리 내역")+Link37(result.output,".prt","결과 PRT")+Link37(result.review,".nxcmp","비교 자료"));
-   w.WriteLine("<p><a href='idealizer/'>정리 폴더</a> &nbsp; <a href='job.json.result.json'>응답 JSON</a> &nbsp; <a href='run.log'>실행 기록</a></p><small>이 페이지는 3.7 실행 결과입니다. 메시 검증은 전체 실행 후 report.html에서 확인하세요.</small></main></html>");
+   w.WriteLine("<h2>실행 자료</h2>"+Link37(result.report,".csv","정리 내역")+Link37(result.output,".prt","3.7 중간 PRT")+Link37(result.review,".nxcmp","비교 자료"));
+   w.WriteLine("<p><a href='idealizer/'>정리 폴더</a> &nbsp; <a href='job.json.result.json'>응답 JSON</a> &nbsp; <a href='run.log'>실행 기록</a></p><small>이 페이지는 3.7 중간 처리 기록입니다. 최종 결과는 이상화 후 report.html에서 확인하세요.</small></main></html>");
   }
  }
  void RunIdealizer(){

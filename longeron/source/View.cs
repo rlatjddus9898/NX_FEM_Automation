@@ -80,7 +80,7 @@ partial class SceneView : Control {
    }
    var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
    using(var big=new Font(Font.FontFamily,12,FontStyle.Bold))TextRenderer.DrawText(g,Label,big,new Rectangle(22,y+24,w-44,34),Color.FromArgb(18,57,78),flags);
-   TextRenderer.DrawText(g,"NX ASSY 3.7     /     Longeron 판별     /     PRT + FEM",Font,new Rectangle(20,y+62,w-40,25),Color.FromArgb(68,100,119),flags);
+   TextRenderer.DrawText(g,"원본 PRT → 이상화 실행     /     I_PRT → FEM 생성",Font,new Rectangle(20,y+62,w-40,25),Color.FromArgb(68,100,119),flags);
    return;
   }
   using(var pen=new Pen(Color.FromArgb(222,232,237)))for(int x=w/2%24;x<w;x+=24)for(int y=h/2%24;y<h;y+=24)g.DrawLine(pen,x,y,x+.7f,y);

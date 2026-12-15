@@ -12,7 +12,51 @@ class Patch {
 }
 class Shell {
  public List<Patch> Patches=new List<Patch>();public bool[] Mid=new bool[2];
- public List<Solid> Geometry(){return Patches.GroupBy(p=>p.Region).Select(g=>new Solid(g.Key){Faces=g.Select(p=>p.Face()).ToList()}).ToList();}
+ // A separate planar STEP sheet for every four-sided boundary. Keeping the
+ // individual faces prevents STEP import from sewing away the partition lines.
+ public List<Solid> Geometry(){
+  return Patches.Select(p=>new Solid(p.Region){Faces=new List<Face>{p.Face()}}).ToList();
+ }
+ public void Write(string path){
+  File.WriteAllLines(path,Patches.Select(p=>string.Join("|",new[]{
+    p.Region,G.F(p.X),G.F(p.T),G.F(p.U),p.Inner?"1":"0",p.Normal.ToString(),
+    p.P[0].ToString(),p.P[1].ToString(),p.P[2].ToString(),p.P[3].ToString()})),G.Utf);
+ }
+ static V Vector(string text){
+  G.Require(text.Split(' ').Length==3,"셸 좌표 형식 오류");return V.From(text);
+ }
+ public static Shell Read(string path){
+  var sh=new Shell();var snap=new Snap();
+  foreach(string line in File.ReadLines(path)){
+   string[] a=line.Split('|');
+   G.Require(a.Length==10&&(a[4]=="1"||a[4]=="0")&&System.Text.RegularExpressions.Regex.IsMatch(a[0],@"^[FR][1-9][0-9]*$"),
+    "이상화 PRT의 분할 정보가 올바르지 않습니다.");
+   var p=new Patch{Region=a[0],X=G.D(a[1]),T=G.D(a[2]),U=G.D(a[3]),Inner=a[4]=="1",
+                   Normal=Vector(a[5]).Unit,P=a.Skip(6).Select(Vector).Select(snap.Point).ToArray()};
+   var f=p.Face();
+   G.Require(p.T>0&&p.U>0&&f.Area>G.E&&p.P.Select(v=>v.Key).Distinct().Count()==4&&
+     p.P.All(v=>Math.Abs((v-p.P[0]).Dot(f.N))<G.E)&&Math.Abs(f.N.Dot(p.Normal))>G.E,
+     "두께 또는 분할 면 좌표가 유효하지 않습니다. "+p.Region);
+   sh.Patches.Add(p);
+   G.Require(sh.Patches.Count<=500000,"분할 면 50만 개 초과");
+  }
+  G.Require(sh.Patches.Count>0,"저장된 분할 면이 없습니다.");return sh;
+ }
+ // Add common cross sections to avoid very elongated unpartitioned faces.
+ // Every flange uses the same cuts, including on both sides of a rib.
+ public static List<double> Blocks(List<double> boundaries,double width,Settings cfg){
+  if(!cfg.Split)return boundaries;
+  var result=new List<double>{boundaries[0]};
+  double target=Math.Max(4*cfg.Size,2*width);
+  for(int j=1;j<boundaries.Count;j++){
+   double a=boundaries[j-1],b=boundaries[j];
+   double count=Math.Max(1,Math.Ceiling((b-a)/target));
+   G.Require(count+result.Count<=50000,"분할 면이 너무 많습니다. 요소 크기를 확인하세요.");
+   for(int i=1;i<count;i++)result.Add(G.Mix(a,b,i/count));
+   result.Add(b);
+  }
+  return result;
+ }
  public static Shell Create(Model m,List<double> cuts,Settings cfg,Audit audit){
   var shell=new Shell();var items=shell.Patches;
   var fractions=new List<double>[2];var W=m.W;
@@ -46,7 +90,7 @@ class Shell {
     }
    }
   }
-  stations=G.Dist(stations);
+  stations=Blocks(G.Dist(stations),W.Min(w=>w.Widths.Min(q=>Math.Min(q.T,q.U))),cfg);
   for(int j=1;j<stations.Count;j++){
    double a=stations[j-1],b=stations[j];
    for(int i=0;i<2;i++){
@@ -84,7 +128,7 @@ class Sets {
  public void Link(int a,int b){p[Root(b)]=Root(a);}
 }
 class Quad {
- public int[] N;public int Id,Pid;public string Region;public double X,T,Offset,Aspect,Skew,Jac,Warp,Area,Min;public bool Good;
+ public int[] N;public int Id,Pid,PatchId;public string Region;public double X,T,Offset,Aspect,Skew,Jac,Warp,Area,Min;public bool Good;
  public void Check(List<V> nodes,V norm,Settings cfg){
   var v=N.Select(n=>nodes[n-1]).ToArray();
   if((v[1]-v[0]).Cross(v[3]-v[0]).Dot(norm)<0){int tmp=N[1];N[1]=N[3];N[3]=tmp;v=N.Select(n=>nodes[n-1]).ToArray();}
@@ -102,15 +146,85 @@ class Quad {
 }
 class Mesh {
  public List<V> Nodes=new List<V>();public List<Quad> Q=new List<Quad>();public int Components,Duplicates,Orphans,Joined,Unpaired;
- public Dictionary<double,int> Properties=new Dictionary<double,int>();public List<string> Pairs=new List<string>();
+ public Dictionary<double,int> Properties=new Dictionary<double,int>();public List<string> Pairs=new List<string>(),Mates=new List<string>();
+ // Each face initially owns its complete grid. Only matching *edges* can
+ // identify nodes. Mere coordinate coincidence must not join unrelated faces.
+ static int[] Chain(Patch patch,int first,int edge){
+  int a=patch.Seeds[0],b=patch.Seeds[1],stride=b+1;
+  int count=patch.Seeds[edge%2];
+  var row=new int[count+1];
+  for(int i=0;i<=count;i++)
+   row[i]=first+(edge==0?i*stride:edge==1?a*stride+i:edge==2?(a-i)*stride+b:b-i);
+  return row;
+ }
+ static Mesh Bind(List<Patch> pp,Dictionary<string,List<int>> edges,Settings cfg){
+  var m=new Mesh();int total=0;
+  int[] start=new int[pp.Count];
+  for(int k=0;k<pp.Count;k++){
+   start[k]=total;total+=(pp[k].Seeds[0]+1)*(pp[k].Seeds[1]+1);
+  }
+  var joined=new Sets(total);
+  var pairs=new List<Tuple<int,int,int[],int[]>>();
+  m.Pairs.Add("regions,divisions,method,edge");
+  foreach(var entry in edges.Where(e=>e.Value.Count>1)){
+   var refs=entry.Value;
+   var regs=refs.Select(h=>pp[h/4].Region).Distinct().ToArray();
+   foreach(var group in refs.GroupBy(h=>cfg.Mating?"":pp[h/4].Region)){
+    int h=group.First();var p=pp[h/4];var a=Chain(p,start[h/4],h%4);
+    foreach(int other in group.Skip(1)){
+     var q=pp[other/4];var b=Chain(q,start[other/4],other%4);
+     G.Require(a.Length==b.Length,"분할면 경계 절점 수 불일치");
+     if(!p.P[h%4].Near(q.P[other%4]))Array.Reverse(b);
+     for(int i=0;i<a.Length;i++)joined.Link(a[i],b[i]);
+     pairs.Add(Tuple.Create(h,other,a,b));
+    }
+   }
+   bool paired=cfg.Mating||regs.Length==1;
+   if(paired)m.Joined++;else m.Unpaired++;
+   m.Pairs.Add(G.Csv(string.Join("/",regs),pp[refs[0]/4].Seeds[refs[0]%2],paired?"shared GRID":"disconnected",entry.Key));
+  }
+  var assigned=new int[total];var physical=new HashSet<string>();
+  for(int k=0;k<pp.Count;k++){
+   Patch p=pp[k];int a=p.Seeds[0],b=p.Seeds[1];int[,] grid=new int[a+1,b+1];
+   for(int i=0;i<=a;i++)for(int j=0;j<=b;j++){
+    V v=p.Map((double)i/a,(double)j/b);
+    int root=joined.Root(start[k]+i*(b+1)+j);
+    if(assigned[root]==0){
+     if(!physical.Add(v.Key))m.Duplicates++;
+     m.Nodes.Add(v);assigned[root]=m.Nodes.Count;
+    }else G.Require(m.Nodes[assigned[root]-1].Near(v),"Mesh Mating 경계 좌표 불일치");
+    grid[i,j]=assigned[root];
+   }
+   for(int i=0;i<a;i++)for(int j=0;j<b;j++){
+    double t=Math.Round(G.Mix(p.T,p.U,(i+.5)/a),7);
+    if(!m.Properties.ContainsKey(t))m.Properties.Add(t,m.Properties.Count+1);
+    var q=new Quad{N=new[]{grid[i,j],grid[i+1,j],grid[i+1,j+1],grid[i,j+1]},PatchId=k+1,T=t,
+      Pid=m.Properties[t],Region=p.Region,X=p.X,Offset=p.Inner?t*.5:0,Id=m.Q.Count+1};
+    q.Check(m.Nodes,p.Normal,cfg);m.Q.Add(q);
+   }
+  }
+  foreach(var pair in pairs){
+   var ids=pair.Item3.Select(i=>assigned[joined.Root(i)]).ToArray();
+   G.Require(ids.Distinct().Count()==ids.Length&&ids.SequenceEqual(pair.Item4.Select(i=>assigned[joined.Root(i)])),
+             "Mesh Mating 공통 절점 연결 실패");
+   m.Mates.Add((pair.Item1/4+1)+"|"+pair.Item1%4+"|"+(pair.Item2/4+1)+"|"+pair.Item2%4+"|"+string.Join(" ",ids));
+  }
+  var cc=new Sets(m.Nodes.Count+1);var used=new HashSet<int>();
+  foreach(var q in m.Q)foreach(int id in q.N){cc.Link(q.N[0],id);used.Add(id);}
+  m.Components=used.Select(id=>cc.Root(id)).Distinct().Count();m.Orphans=m.Nodes.Count-used.Count;
+  return m;
+ }
  public int Failed{get{return Q.Count(q=>!q.Good);}}
  public bool Good{get{return Failed==0&&Duplicates==0&&Orphans==0&&Components==1&&Unpaired==0;}}
  public static Mesh Generate(Shell sh,Settings cfg,Audit audit){
   var pp=sh.Patches;var links=new Sets(pp.Count*2);var edge=new Dictionary<string,List<int>>();
+  G.Require(pp.Count>0,"분할 면이 없습니다.");
+  var faces=new HashSet<string>();
+  foreach(var p in pp)G.Require(faces.Add(string.Join("/",p.P.Select(v=>v.Key).OrderBy(k=>k))),"중복 분할면");
   for(int i=0;i<pp.Count;i++)for(int k=0;k<4;k++){
    string a=pp[i].P[k].Key,b=pp[i].P[(k+1)%4].Key;string key=String.CompareOrdinal(a,b)<0?a+"/"+b:b+"/"+a;
    if(!edge.ContainsKey(key))edge[key]=new List<int>();var owners=edge[key];
-   if(owners.Count>0)links.Link(owners[0],2*i+k%2);owners.Add(2*i+k%2);
+   if(owners.Count>0)links.Link(2*(owners[0]/4)+owners[0]%2,2*i+k%2);owners.Add(4*i+k);
   }
   var groups=Enumerable.Range(0,pp.Count*2).GroupBy(i=>links.Root(i)).ToList();
   Mesh best=null;int[][] seeds=null;
@@ -131,38 +245,13 @@ class Mesh {
     foreach(var g in groups){int max=g.Max(i=>pp[i/2].Seeds[i%2]);foreach(int i in g)pp[i/2].Seeds[i%2]=max;}
    }
    if(pp.Sum(p=>(long)p.Seeds[0]*p.Seeds[1])>500000){if(best!=null)break;throw new InvalidDataException("요소 50만 개 초과 • Target Size를 늘리세요.");}
-   Mesh m=new Mesh();var ids=new Dictionary<string,int>();var physical=new HashSet<string>();
-   foreach(var p in pp){
-    int a=p.Seeds[0],b=p.Seeds[1];int[,] grid=new int[a+1,b+1];
-    for(int i=0;i<=a;i++)for(int j=0;j<=b;j++){
-     V v=p.Map((double)i/a,(double)j/b);
-     string key=(!cfg.Mating?p.Region:"")+"#"+v.Key;
-     int id;if(!ids.TryGetValue(key,out id)){
-      if(!physical.Add(v.Key))m.Duplicates++;m.Nodes.Add(v);ids.Add(key,id=m.Nodes.Count);
-     }grid[i,j]=id;
-    }
-    for(int i=0;i<a;i++)for(int j=0;j<b;j++){
-     double t=Math.Round(G.Mix(p.T,p.U,(i+.5)/a),7);
-     if(!m.Properties.ContainsKey(t))m.Properties.Add(t,m.Properties.Count+1);
-     var q=new Quad{N=new[]{grid[i,j],grid[i+1,j],grid[i+1,j+1],grid[i,j+1]},T=t,Pid=m.Properties[t],Region=p.Region,X=p.X,Offset=p.Inner?t*.5:0,Id=m.Q.Count+1};
-     q.Check(m.Nodes,p.Normal,cfg);m.Q.Add(q);
-    }
-   }
-   var cc=new Sets(m.Nodes.Count+1);var used=new HashSet<int>();
-   foreach(var q in m.Q)foreach(int k in q.N){cc.Link(q.N[0],k);used.Add(k);}
-   m.Components=used.Select(i=>cc.Root(i)).Distinct().Count();m.Orphans=m.Nodes.Count-used.Count;
-   m.Pairs.Add("regions,divisions,method,edge");
-   foreach(var entry in edge.Where(x=>x.Value.Count>1)){
-    var regs=entry.Value.Select(h=>pp[h/2].Region).Distinct().ToList();int h0=entry.Value[0];
-    bool join=regs.Count>1;
-    if(join){if(cfg.Mating)m.Joined++;else m.Unpaired++;}
-    m.Pairs.Add(G.Csv(string.Join("/",regs),pp[h0/2].Seeds[h0%2],!join?"common":cfg.Mating?"shared GRID":"disconnected",entry.Key));
-   }
+   Mesh m=Bind(pp,edge,cfg);
    audit.Log("QUAD 시도 "+(pass+1)+"   /   "+m.Q.Count+" 요소   /   기준 미달 "+m.Failed+"   /   연결 성분 "+m.Components);
    if(best==null||m.Failed/(double)m.Q.Count<best.Failed/(double)best.Q.Count){best=m;seeds=pp.Select(p=>(int[])p.Seeds.Clone()).ToArray();}
-   if(m.Failed==0)break;
+   if(m.Good)break;
   }
   for(int j=0;j<pp.Count;j++)pp[j].Seeds=seeds[j];
+  audit.Log("면 분할 "+pp.Count+"개 · Mesh Mating "+best.Mates.Count+"쌍 · 미접합 "+best.Unpaired+"개");
   if(!best.Good)audit.Warn("메시 검증 실패 • 실패 요소 및 접합 내역은 quality.csv, interfaces.csv 참조");
   return best;
  }

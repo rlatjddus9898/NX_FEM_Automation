@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Test double for the licensed NX process. Executes the embedded unaltered 3.7 controller."""
-import os,sys,types,importlib.util,json,hashlib,shutil,time
+import os,sys,types,importlib.util,json,hashlib,shutil,time,math
+from collections import Counter, defaultdict
 from pathlib import Path as P
 from types import SimpleNamespace as NS
 sys.dont_write_bytecode=True
@@ -8,9 +9,17 @@ env=os.environ
 mode=env['LONG_MODE']
 case=env.get('TEST_CASE','normal')
 root=P(env['TEST_DATA'])
-reference=root/'입력 자료'
+reference=P(env["TEST_REFERENCE"])
+assert P.cwd()==P(env["LONG_DIR"])
+assert P(sys.argv[1]).is_file()
+if mode not in ("idealizer", "cleanup"):
+    assert "NX_IDEALIZE_JOB" not in env
+    assert P(sys.argv[1]).name == "Longeron.vb"
 assert env['LONG_REFERENCE_DIR']==str(reference), (mode,env['LONG_REFERENCE_DIR'])
-with (root/(case+'-calls.log')).open('a') as f:f.write(mode+' '+env.get('LONG_SOURCE_PRT','')+'\n')
+with P(env["TEST_LOG"]).open("a",encoding="utf-8") as f:
+    f.write(json.dumps(dict(mode=mode, source=env.get("LONG_SOURCE_PRT",""),
+                            tmp=env.get("LONG_OUTPUT_FEM",""),work=str(P.cwd())))+"\n")
+
 if mode=='idealizer':
     journal=P(sys.argv[1])
     assert hashlib.sha256(journal.read_bytes()).hexdigest()=='48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03'
@@ -76,39 +85,157 @@ if mode=='idealizer':
 elif mode=='cleanup':
     assert P(sys.argv[1]).name=='legacy.vb' and P(sys.argv[-1]).name=='input_copy.prt'
 elif mode in ('extract','steps','fem'):
+    # Legacy independent STEP and external-cleaner routes.
     if mode=='extract':
         assert P('input_copy.prt').is_file() or P(env['LONG_SOURCE_PRT']).is_file()
         shutil.copyfile(root/'90.poly','source.poly')
     P(mode+'.ok').write_text('OK')
 elif mode=='scan':
-    assert 'NX_IDEALIZE_JOB' not in env
     for line in P('scan.txt').read_text(encoding='utf-8-sig').splitlines():
         seq,cad,component=line.split('|')
         assert P(component) in (reference,reference/'other')
         dest=P('work')/('%05d'%int(seq))
-        key=P(cad).read_text().split(':')[1]
-        if case=='scan_error' and key=='120':
-            (dest/'extract.error').write_text('simulated load failure')
-            continue
-        shutil.copyfile(root/(key+'.poly'),dest/'source.poly')
+        content=P(cad).read_text(encoding='utf-8-sig')
+        if content.startswith('mock:'):
+            key=content.split(':')[1]
+            if case=='scan_error' and key=='120':
+                (dest/'extract.error').write_text('simulated load failure')
+                continue
+            shutil.copyfile(root/(key+'.poly'),dest/'source.poly')
+        else:
+            # Reopen the actual saved mock PRT, independent of the earlier job directory.
+            obj=json.loads(content)
+            assert obj['type']=='split-prt'
+            if case=='missing_map':
+                (dest/'extract.error').write_text('no shell metadata')
+                continue
+            text=obj['map']
+            if case=='bad_map':text='nonsense|truncated\n'
+            if case=='empty_map':text=''
+            if case=='bad_corner':
+                lines=text.splitlines()
+                row=lines[0].split('|')
+                row[6]=row[7]
+                lines[0]='|'.join(row)
+                text='\n'.join(lines)+'\n'
+            (dest/'shell.map').write_text(text,encoding='utf-8-sig')
         (dest/'extract.ok').write_text('OK')
     P('scan.ok').write_text('OK')
+elif mode=='publish':
+    # Only the final split sheets are passed to the CAD writer. No mesh is needed.
+    sheet=P('05_sheets.step').read_text(encoding='ascii')
+    text=P('shell.map').read_text(encoding='utf-8-sig')
+    faces=text.splitlines()
+    assert faces and all(len(line.split('|'))==10 for line in faces)
+    assert sheet.count('ADVANCED_FACE(')==len(faces)
+    assert not P('nx_mesh.txt').exists() and not P('06_longeron.bdf').exists()
+    if len(faces)>1:
+        assert P('04_split.step').stat().st_size>0
+    if case=='publish_error':sys.exit(6)
+    cad=P('idealized.prt')
+    assert not cad.exists()
+    if case!='no_prt':
+        body=dict(type='split-prt',map=text,sheet_faces=len(faces))
+        if P('split.poly').exists():body['poly']=P('split.poly').read_text(encoding='utf-8-sig')
+        cad.write_text('' if case=='empty_prt' else json.dumps(body),encoding='utf-8')
+    if case!='no_ack':P('publish.ok').write_text('OK')
 elif mode=='pair':
-    assert 'NX_IDEALIZE_JOB' not in env and env['LONG_PROMOTE']=='0'
+    assert env['LONG_PROMOTE']=='0'
     cad=P(env['LONG_SOURCE_PRT'])
     assert P(env['LONG_COMPONENT_DIR']) in (reference,reference/'other')
-    assert cad.parent.name=='pairs' and cad.name.endswith('_i.prt')
-    fem=cad.with_suffix('.fem')
-    assert not fem.exists()
-    lines=P('nx_mesh.txt').read_text(encoding='utf-8-sig').splitlines()
-    n=sum(l.startswith('N|') for l in lines)
-    q=sum(l.startswith('Q|') for l in lines)
-    assert n>0 and q>0
+    assert cad.is_file() and cad.name.lower().endswith('_i.prt')
+    fem=P(env['LONG_OUTPUT_FEM'])
+    assert fem.is_absolute() and fem.parent==P.cwd() and not fem.exists()
+    assert fem.suffix.lower()=='.fem'
+    content=cad.read_text(encoding='utf-8-sig')
+    faces=P('shell.map').read_text(encoding='utf-8-sig').splitlines()
+    if not content.startswith('mock:'):
+        saved=json.loads(content)
+        assert saved['map'].splitlines()==faces and len(faces)==saved['sheet_faces']
+    # Independently inspect the actual C# mesh and its edge-to-edge mating table.
+    def vector(value):
+        xyz=tuple(map(float,value.split()))
+        assert len(xyz)==3 and all(map(math.isfinite,xyz))
+        return xyz
+    patches={}
+    owners=defaultdict(list)
+    for index,line in enumerate(faces,1):
+        cols=line.split('|')
+        assert len(cols)==10 and min(float(cols[2]),float(cols[3]))>0
+        points=list(map(vector,cols[6:]))
+        assert len(set(points))==4
+        patches[index]=points
+        for edge in range(4):
+            owners[tuple(sorted((points[edge],points[(edge+1)%4])))].append((index,edge))
+    nodes={}
+    quads={}
+    segments=defaultdict(Counter)
+    for line in P('nx_mesh.txt').read_text(encoding='utf-8-sig').splitlines():
+        fields=line.split('|')
+        if fields[0]=='N':
+            nid=int(fields[1])
+            assert nid not in nodes
+            nodes[nid]=vector(' '.join(fields[2:]))
+        elif fields[0]=='Q':
+            assert len(fields)==10 and int(fields[1]) not in quads
+            ids=list(map(int,fields[5:9]))
+            quads[int(fields[1])]=ids
+            patch=int(fields[9])
+            assert patch in patches and len(set(ids))==4 and set(ids)<=nodes.keys()
+            for a,b in zip(ids,ids[1:]+ids[:1]):
+                segments[patch][tuple(sorted((a,b)))]+=1
+    n,q=len(nodes),len(quads)
+    assert n and q and set(segments)==set(patches)
+    assert len({tuple(round(v,6) for v in xyz) for xyz in nodes.values()})==n
+    assert set(nodes)=={i for seen in segments.values() for pair in seen for i in pair}
+    # Match every exported large-field GRID and CQUAD4 against the NX handoff.
+    deck=P('06_longeron.bdf').read_text(encoding='ascii').splitlines()
+    deck_nodes={}
+    deck_quads={}
+    for pos,line in enumerate(deck):
+        if not line.startswith(('GRID*','CQUAD4*')):continue
+        tail=deck[pos+1]
+        assert tail.startswith('*')
+        data=[row[i:i+16].strip() for row in (line,tail) for i in (8,24,40,56)]
+        label=int(data[0])
+        if line.startswith('GRID*'):
+            assert label not in deck_nodes
+            deck_nodes[label]=tuple(1000*float(value) for value in data[2:5])
+        else:
+            assert label not in deck_quads
+            deck_quads[label]=list(map(int,data[2:6]))
+    assert deck_nodes.keys()==nodes.keys() and deck_quads==quads
+    assert all(math.dist(deck_nodes[i],nodes[i])<1e-5 for i in nodes)
+    linked=defaultdict(set)
+    counts=Counter()
+    for line in P('mating.txt').read_text(encoding='utf-8-sig').splitlines():
+        left,e,right,f,labels=line.split('|')
+        left,e,right,f=map(int,(left,e,right,f))
+        ids=list(map(int,labels.split()))
+        assert left!=right and e in range(4) and f in range(4)
+        assert len(ids)>=2 and len(ids)==len(set(ids))
+        a,b=patches[left][e],patches[left][(e+1)%4]
+        key=tuple(sorted((a,b)))
+        assert (right,f) in owners[key]
+        linked[key].update([(left,e),(right,f)])
+        counts[key]+=1
+        for j,label in enumerate(ids):
+            expected=tuple(x+(y-x)*j/(len(ids)-1) for x,y in zip(a,b))
+            assert math.dist(nodes[label],expected)<1e-5
+        for i,j in zip(ids,ids[1:]):
+            shared=tuple(sorted((i,j)))
+            assert segments[left][shared]==segments[right][shared]==1
+    for key,expected in owners.items():
+        if len(expected)>1:
+            assert linked[key]==set(expected) and counts[key]==len(expected)-1,(expected,linked[key])
     primary=cad.name.startswith('품번')
-    if not(primary and case=='nofem'):fem.write_text('mock')
+    if not(primary and case=='nofem'):
+        fem.write_text('' if case=='empty_fem' else 'mock FEM',encoding='utf-8')
     if primary and case=='failure':sys.exit(6)
     if primary and case=='mismatch':n+=3
     if primary and case=='modified':cad.write_text('modified')
-    if not(primary and case=='novalidation'):P('verified.txt').write_text(f'{n}|{q}|{cad}',encoding='utf-8-sig')
+    if case=='wrong_link':cad=cad.with_name('wrong_i.prt')
+    if not(primary and case=='novalidation'):
+        P('verified.txt').write_text(f'{n}|{q}|{cad}',encoding='utf-8-sig')
     P('pair.ok').write_text('OK')
 else:raise ValueError(mode)

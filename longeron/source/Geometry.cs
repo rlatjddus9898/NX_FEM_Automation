@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Globalization;
 namespace Longeron {
 static class G {
@@ -136,8 +137,11 @@ class Span {
  public Span(double a,double b,double t,double u,string tag="",Face f=null){A=a;B=b;T=t;U=u;Tag=tag;Src=f;}
  public double H(double x){return G.Mix(T,U,(x-A)/(B-A));}
  public bool Flat{get{return G.Eq(T,U);}}
- public bool Protected{get{return new[]{"KEEP","CONTACT","THERM","BOLT","LIGHT","RIB","INTERFACE","방열","접촉","체결","경량"}.Any(k=>Tag.ToUpperInvariant().Contains(k));}}
- public bool Assembly{get{return new[]{"ASM_STEP","ASSEMBLY_STEP","조립단차"}.Any(k=>Tag.ToUpperInvariant().Contains(k));}}
+ // Only explicit labels protect a plateau. An unnamed recess is a step.
+ static readonly Regex FixedArea=new Regex(@"(^|[^A-Z])(KEEP|CONTACT|THERM|BOLT|RIB|INTERFACE)|방열|접촉|체결",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+ static readonly Regex Relief=new Regex(@"(^|[^A-Z])LIGHT(ENING)?([^A-Z]|$)|경량",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+ public bool Locked{get{return FixedArea.IsMatch(Tag??"");}}
+ public bool Protected{get{return Locked||Relief.IsMatch(Tag??"");}}
  public Span Copy(){return (Span)MemberwiseClone();}
 }
 class Wing {
@@ -152,7 +156,27 @@ class Wing {
    vol+=(r-l)*(AreaAt(l,h(l))+4*AreaAt(mid,h(mid))+AreaAt(r,h(r)))/6;
   }return vol;
  }
- public Wing Copy(){var w=(Wing)MemberwiseClone();w.Profile=Profile.Select(p=>p.Copy()).ToList();return w;}
+ // Removing a level must remove its artificial cuts as well. A true width
+ // kink survives even if it sits on a former step. Never mutate the source.
+ static void Join(List<Span> spans,bool profile){
+  int count=0;
+  for(int i=0;i<spans.Count;i++){
+   Span b=spans[i],a=count==0?null:spans[count-1];
+   if(a!=null&&G.Eq(a.B,b.A)&&G.Eq(a.U,b.T)&&
+      (!profile||a.Tag==b.Tag||(!a.Protected&&!b.Protected))&&
+      G.Eq(G.Mix(a.T,b.U,(a.B-a.A)/(b.B-a.A)),a.U)){
+    a.B=b.B;a.U=b.U;a.Src=null;
+    if(profile&&a.Tag!=b.Tag)a.Tag="MERGED";
+   }else spans[count++]=b;
+  }
+  spans.RemoveRange(count,spans.Count-count);
+ }
+ public void Simplify(){Join(Profile,true);Join(Widths,false);}
+ public Wing Copy(){
+  var w=(Wing)MemberwiseClone();
+  w.Profile=Profile.Select(p=>p.Copy()).ToList();w.Widths=Widths.Select(p=>p.Copy()).ToList();
+  return w;
+ }
 }
 class Rib {
  public double X,T,Y,Z;public Solid Body;public bool Tri;

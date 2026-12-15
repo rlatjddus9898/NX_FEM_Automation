@@ -114,6 +114,15 @@ Module LongeronJournal
         If Not String.Equals(Path.GetFullPath(src.FullPath),Path.GetFullPath(sourceFile),StringComparison.OrdinalIgnoreCase) Then Throw New Exception("Wrong source part loaded.")
         LoadFully(src)
         If src.PartUnits <> BasePart.Units.Millimeters Then Throw New Exception("Only millimetre parts are supported.")
+        Dim stored() As String=SplitSheets(src,New List(Of Body)())
+        If stored IsNot Nothing Then
+            File.WriteAllLines(Local("shell.map"),stored,Encoding.UTF8)
+            Dim hasSolids As Boolean=False
+            For Each solid As Body In src.Bodies
+                If solid.IsSolidBody AndAlso Not solid.IsOccurrence Then hasSolids=True
+            Next
+            If Not hasSolids Then Return
+        End If
         Dim chosen As New List(Of Body)
         Using w As New StreamWriter(Local("source.poly"),False,Encoding.UTF8)
             For Each b As Body In src.Bodies
@@ -124,7 +133,7 @@ Module LongeronJournal
                 w.WriteLine("B|B" & chosen.Count.ToString())
                 For Each f As Face In b.GetFaces()
                     If f.SolidFaceType <> Face.FaceType.Planar Then Throw New Exception("Non-planar face " & f.Tag.ToString() & ". Run cleanup first.")
-                    Dim title As String = f.Name.Replace("|","_").Replace(ChrW(10)," "c).Replace(ChrW(13)," "c)
+                    Dim title As String = f.Name.Replace("|","_").Replace(Convert.ToChar(10)," "c).Replace(Convert.ToChar(13)," "c)
                     w.WriteLine("F|" & title)
                     For Each e As Edge In f.GetEdges()
                         If e.SolidEdgeType <> Edge.EdgeType.Linear Then Throw New Exception("Nonlinear edge " & e.Tag.ToString())
@@ -137,7 +146,7 @@ Module LongeronJournal
         End Using
         If chosen.Count=0 Then Throw New Exception("No solid bodies in work part.")
         Trace("Planar solid extraction: " & chosen.Count.ToString())
-        If scanning OrElse Environment.GetEnvironmentVariable("LONG_PROMOTE") <> "1" Then Return
+        If stored IsNot Nothing OrElse scanning OrElse Environment.GetEnvironmentVariable("LONG_PROMOTE") <> "1" Then Return
         Dim ideal As Part = sess.Parts.NewDisplay(Local("01_promoted.prt"),Part.Units.Millimeters)
         Dim rot As New Matrix3x3()
         rot.Xx=1
@@ -225,6 +234,211 @@ Module LongeronJournal
             End If
         Next
     End Sub
+    Private Sub ImportGeometry(ByVal n As String,ByVal sheet As Boolean)
+        Dim imp As Step214Importer=sess.DexManager.CreateStep214Importer()
+        Try
+            Dim settingsDir As String=Environment.GetEnvironmentVariable("UGII_STEP214_DIR")
+            If Not String.IsNullOrEmpty(settingsDir) Then
+                Dim def As String=Path.Combine(settingsDir,"step214ug.def")
+                If File.Exists(def) Then imp.SettingsFile=def
+            End If
+            imp.InputFile=Local(n & ".step")
+            imp.ImportTo=Step214Importer.ImportToOption.WorkPart
+            imp.FileOpenFlag=False
+            imp.ObjectTypes.Solids=Not sheet
+            imp.ObjectTypes.Surfaces=sheet
+            imp.ObjectTypes.Curves=False
+            imp.SewSurfaces=False
+            imp.Optimize=False
+            imp.SimplifyGeometry=False
+            imp.ProcessHoldFlag=True
+            imp.Commit()
+        Finally
+            imp.Destroy()
+        End Try
+    End Sub
+    ' Each native sheet face carries its patch row, including the original corner order,
+    ' thickness and offsets. NX may reorder faces or reverse edges on STEP translation.
+    Private Const ShellId As String="LONGERON_SHELL_23"
+    Private Const PatchId As String="LONGERON_PATCH_23"
+    Private Const Tol As Double=0.0001
+
+    Private Function Near(ByVal a As Point3d,ByVal b As Point3d) As Boolean
+        Return Math.Abs(a.X-b.X)<=Tol AndAlso Math.Abs(a.Y-b.Y)<=Tol AndAlso Math.Abs(a.Z-b.Z)<=Tol
+    End Function
+    Private Function Corners(ByVal row As String) As Point3d()
+        Dim fields() As String=row.Split("|"c)
+        If fields.Length<>10 Then Throw New InvalidDataException("Invalid shell patch.")
+        Dim p(3) As Point3d
+        For j As Integer=0 To 3
+            Dim v() As String=fields(j+6).Split(" "c)
+            If v.Length<>3 Then Throw New InvalidDataException("Invalid patch point.")
+            p(j)=New Point3d(Double.Parse(v(0),ci),Double.Parse(v(1),ci),Double.Parse(v(2),ci))
+        Next
+        Return p
+    End Function
+    Private Function SameEdge(ByVal a As Point3d,ByVal b As Point3d,ByVal c As Point3d,ByVal d As Point3d) As Boolean
+        Return (Near(a,c) AndAlso Near(b,d)) OrElse (Near(a,d) AndAlso Near(b,c))
+    End Function
+    Private Function MatchesFace(ByVal points() As Point3d,ByVal ends() As Point3d) As Boolean
+        Dim seen(3) As Boolean
+        For k As Integer=0 To 3
+            Dim found As Boolean=False
+            For j As Integer=0 To 3
+                If Not seen(j) AndAlso SameEdge(points(k),points((k+1) Mod 4),ends(2*j),ends(2*j+1)) Then
+                    seen(j)=True
+                    found=True
+                    Exit For
+                End If
+            Next
+            If Not found Then Return False
+        Next
+        Return True
+    End Function
+    Private Function PatchKey(ByVal points() As Point3d) As String
+        Dim keys As New List(Of String)
+        For Each p As Point3d In points
+            Dim label As String=CoordKey(p)
+            If Not keys.Contains(label) Then keys.Add(label)
+        Next
+        Return FaceKey(keys)
+    End Function
+    Private Function ShellHash(ByVal rows() As String) As String
+        Using sha As System.Security.Cryptography.SHA256=System.Security.Cryptography.SHA256.Create()
+            Return Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(String.Join(Convert.ToChar(10).ToString(),rows))))
+        End Using
+    End Function
+    Private Sub StampFace(ByVal face As Face,ByVal id As Integer,ByVal row As String)
+        Const block As Integer=96
+        Dim data As String=Convert.ToBase64String(Encoding.UTF8.GetBytes(row))
+        Dim n As Integer=(data.Length+block-1) \ block
+        face.SetUserAttribute(PatchId,-1,id.ToString(ci) & "|" & n.ToString(ci),NXOpen.Update.Option.Later)
+        For k As Integer=0 To n-1
+            face.SetUserAttribute(PatchId & "_" & k.ToString(ci),-1,data.Substring(k*block,Math.Min(block,data.Length-k*block)),NXOpen.Update.Option.Later)
+        Next
+    End Sub
+    Private Function UnstampFace(ByVal face As Face,ByVal rows() As String) As Integer
+        Dim fields() As String=face.GetStringUserAttribute(PatchId,-1).Split("|"c)
+        Dim id As Integer=Integer.Parse(fields(0),ci), n As Integer=Integer.Parse(fields(1),ci)
+        If id<1 OrElse id>rows.Length OrElse rows(id-1) IsNot Nothing OrElse n<1 OrElse n>64 Then Throw New InvalidDataException("Invalid or duplicate patch attribute.")
+        Dim data As New StringBuilder()
+        For k As Integer=0 To n-1
+            data.Append(face.GetStringUserAttribute(PatchId & "_" & k.ToString(ci),-1))
+        Next
+        rows(id-1)=Encoding.UTF8.GetString(Convert.FromBase64String(data.ToString()))
+        Return id
+    End Function
+    Private Function SplitSheets(ByVal cad As Part,ByVal used As List(Of Body),Optional ByVal publishRows() As String=Nothing) As String()
+        Dim writing As Boolean=publishRows IsNot Nothing
+        Dim marked As Boolean=cad.HasUserAttribute(ShellId,NXObject.AttributeType.[String],-1)
+        Dim sheets As New List(Of Face)
+        For Each b As Body In cad.Bodies
+            If b.IsOccurrence OrElse (b.OwningPart IsNot Nothing AndAlso b.OwningPart.Tag<>cad.Tag) OrElse Not b.IsSheetBody Then Continue For
+            If writing OrElse marked Then CheckBody(b)
+            used.Add(b)
+            sheets.AddRange(b.GetFaces())
+        Next
+        If Not writing AndAlso Not marked Then
+            For Each f As Face In sheets
+                If f.HasUserAttribute(PatchId,NXObject.AttributeType.[String],-1) Then Throw New InvalidDataException("Missing Longeron part attribute.")
+            Next
+            used.Clear()
+            Return Nothing
+        End If
+        If sheets.Count=0 OrElse (writing AndAlso sheets.Count<>publishRows.Length) Then Throw New InvalidDataException("Split face count mismatch.")
+        Dim rows(sheets.Count-1) As String
+        Dim patches As New List(Of Point3d())
+        Dim index As New Dictionary(Of String,Integer)
+        If writing Then
+            For Each row As String In publishRows
+                Dim points() As Point3d=Corners(row)
+                patches.Add(points)
+                index.Add(PatchKey(points),patches.Count)
+            Next
+        End If
+        For Each f As Face In sheets
+            Dim edges() As Edge=f.GetEdges()
+            If edges.Length<>4 OrElse f.SolidFaceType<>Face.FaceType.Planar Then Throw New InvalidDataException("Expected four-sided planar sheet faces.")
+            Dim ends(7) As Point3d
+            For j As Integer=0 To 3
+                If edges(j).SolidEdgeType<>Edge.EdgeType.Linear Then Throw New InvalidDataException("Curved split edge.")
+                edges(j).GetVertices(ends(2*j),ends(2*j+1))
+            Next
+            If writing Then
+                Dim id As Integer=0
+                If Not index.TryGetValue(PatchKey(ends),id) OrElse rows(id-1) IsNot Nothing OrElse Not MatchesFace(patches(id-1),ends) Then
+                    ' STEP roundoff can put a coordinate on the other side of a key boundary.
+                    id=0
+                    For i As Integer=0 To patches.Count-1
+                        If rows(i) Is Nothing AndAlso MatchesFace(patches(i),ends) Then
+                            id=i+1
+                            Exit For
+                        End If
+                    Next
+                End If
+                If id=0 Then Throw New InvalidDataException("Imported sheet boundary differs from shell.map.")
+                rows(id-1)=publishRows(id-1)
+                StampFace(f,id,rows(id-1))
+            Else
+                Dim id As Integer=UnstampFace(f,rows)
+                If Not MatchesFace(Corners(rows(id-1)),ends) Then Throw New InvalidDataException("Changed sheet boundary, patch " & id.ToString(ci))
+            End If
+        Next
+        Dim signature As String=rows.Length.ToString(ci) & "|" & ShellHash(rows)
+        If writing Then
+            cad.SetUserAttribute(ShellId,-1,signature,NXOpen.Update.Option.Now)
+        ElseIf cad.GetStringUserAttribute(ShellId,-1)<>signature Then
+            Throw New InvalidDataException("Changed or missing split patch data.")
+        End If
+        Trace("Verified split sheets: " & sheets.Count.ToString(ci) & " faces")
+        Return rows
+    End Function
+    Private Sub Publish()
+        Dim pathName As String=Local("idealized.prt")
+        If File.Exists(pathName) Then Throw New IOException("Refusing to overwrite idealized.prt.")
+        Dim rows() As String=File.ReadAllLines(Local("shell.map"))
+        Dim work As Part=sess.Parts.NewDisplay(pathName,Part.Units.Millimeters)
+        ' Preserve the simplified, split volume for inspection when one exists.
+        ' Only the unblanked reference sheets participate in the associated shell FEM.
+        Dim expectedSolids As Integer=0
+        If File.Exists(Local("04_split.step")) Then
+            For Each line As String In File.ReadLines(Local("04_split.step"))
+                If line.Contains("=MANIFOLD_SOLID_BREP(") Then expectedSolids+=1
+            Next
+            ImportGeometry("04_split",False)
+            Dim count As Integer=0
+            For Each b As Body In work.Bodies
+                If Not b.IsSolidBody Then Throw New Exception("Unexpected split solid type.")
+                CheckBody(b)
+                b.Blank()
+                count+=1
+            Next
+            If count=0 OrElse count<>expectedSolids Then Throw New Exception("STEP import lost split solids.")
+            Trace("Hidden split solids: " & count.ToString(ci))
+        End If
+        ImportGeometry("05_sheets",True)
+        SplitSheets(work,New List(Of Body)(),rows)
+        SaveChecked(work)
+        work.Close(BasePart.CloseWholeTree.True,BasePart.CloseModified.CloseModified,Nothing)
+        Dim status As PartLoadStatus=Nothing
+        Dim check As Part=sess.Parts.OpenDisplay(pathName,status)
+        If status IsNot Nothing Then status.Dispose()
+        LoadFully(check)
+        If Not SameFile(check.FullPath,pathName) OrElse check.PartUnits<>BasePart.Units.Millimeters Then Throw New Exception("Reopened the wrong idealization.")
+        Dim saved() As String=SplitSheets(check,New List(Of Body)())
+        If saved Is Nothing OrElse ShellHash(rows)<>ShellHash(saved) Then Throw New Exception("Failed to restore saved split sheets.")
+        Dim savedSolids As Integer=0
+        For Each b As Body In check.Bodies
+            If b.IsSolidBody Then
+                CheckBody(b)
+                If Not b.IsBlanked Then Throw New Exception("Split solid obscures shell faces.")
+                savedSolids+=1
+            End If
+        Next
+        If savedSolids<>expectedSolids Then Throw New Exception("Reopened split solid count mismatch.")
+        check.Close(BasePart.CloseWholeTree.True,BasePart.CloseModified.CloseModified,Nothing)
+        Trace("Verified idealized PRT: " & pathName)
+    End Sub
     Private Sub ImportSteps()
         Dim titles As Dictionary(Of String,String)=SourceNames()
         For Each row As String In File.ReadAllLines(Local("steps.txt"))
@@ -232,27 +446,7 @@ Module LongeronJournal
             Dim n As String=cols(0)
             Dim sheet As Boolean=cols(1)="sheet"
             Dim work As Part=sess.Parts.NewDisplay(Local(n & ".prt"),Part.Units.Millimeters)
-            Dim imp As Step214Importer=sess.DexManager.CreateStep214Importer()
-            Try
-                Dim settingsDir As String=Environment.GetEnvironmentVariable("UGII_STEP214_DIR")
-                If Not String.IsNullOrEmpty(settingsDir) Then
-                    Dim def As String=Path.Combine(settingsDir,"step214ug.def")
-                    If File.Exists(def) Then imp.SettingsFile=def
-                End If
-                imp.InputFile=Local(n & ".step")
-                imp.ImportTo=Step214Importer.ImportToOption.WorkPart
-                imp.FileOpenFlag=False
-                imp.ObjectTypes.Solids=Not sheet
-                imp.ObjectTypes.Surfaces=sheet
-                imp.ObjectTypes.Curves=False
-                imp.SewSurfaces=False
-                imp.Optimize=False
-                imp.SimplifyGeometry=False
-                imp.ProcessHoldFlag=True
-                imp.Commit()
-            Finally
-                imp.Destroy()
-            End Try
+            ImportGeometry(n,sheet)
             Dim count As Integer=0
             For Each b As Body In work.Bodies
                 If b.IsSolidBody=sheet Then Throw New Exception(n & " unexpected body type")
@@ -309,10 +503,61 @@ Module LongeronJournal
     Private Sub ConfirmCad(ByVal fp As FemPart,ByVal cadFile As String)
         If Not SameFile(fp.FullPathForAssociatedCadPart,cadFile) Then
             Dim part As Part=fp.AssociatedCadPart
-            If part Is Nothing OrElse Not SameFile(part.FullPath,cadFile) Then Throw New Exception("FEM is not associated with the requested 3.7 PRT. " & fp.FullPathForAssociatedCadPart)
+            If part Is Nothing OrElse Not SameFile(part.FullPath,cadFile) Then Throw New Exception("FEM is not associated with the requested PRT. " & fp.FullPathForAssociatedCadPart)
         End If
     End Sub
-    Private Sub VerifySaved(ByVal femFile As String,ByVal cadFile As String,ByVal nodes As Integer,ByVal quads As Integer)
+    Private Function Segment(ByVal a As Integer,ByVal b As Integer) As Long
+        Return (CLng(Math.Min(a,b)) << 32) Or CLng(Math.Max(a,b))
+    End Function
+
+    ' The sheets meet along edges, not on coincident face interiors. With explicit
+    ' CQUAD4s the connection is the shared GRID chain itself. Check every interface
+    ' against the reopened NX element boundaries, including both sides of rib joints.
+    Private Sub VerifyMating(ByVal rows() As String,ByVal positions() As Point3d,ByVal boundary() As HashSet(Of Long))
+        Dim first As New Dictionary(Of String,String)
+        Dim expected As New HashSet(Of String)
+        For i As Integer=1 To rows.Length
+            If boundary(i) Is Nothing Then Throw New InvalidDataException("No elements on patch " & i.ToString(ci))
+            Dim p() As Point3d=Corners(rows(i-1))
+            For j As Integer=0 To 3
+                Dim a As String=CoordKey(p(j)), b As String=CoordKey(p((j+1) Mod 4))
+                Dim edgeKey As String=If(String.CompareOrdinal(a,b)<0,a & "/" & b,b & "/" & a)
+                Dim side As String=i.ToString(ci) & "|" & j.ToString(ci)
+                If first.ContainsKey(edgeKey) Then
+                    expected.Add(first(edgeKey) & "|" & side)
+                Else
+                    first.Add(edgeKey,side)
+                End If
+            Next
+        Next
+        Dim count As Integer=expected.Count
+        For Each line As String In File.ReadLines(Local("mating.txt"))
+            Dim f() As String=line.Split("|"c)
+            If f.Length<>5 OrElse Not expected.Remove(String.Join("|",f,0,4)) Then Throw New InvalidDataException("Unexpected mating edge.")
+            Dim i As Integer=Integer.Parse(f(0),ci), j As Integer=Integer.Parse(f(1),ci)
+            Dim peer As Integer=Integer.Parse(f(2),ci), k As Integer=Integer.Parse(f(3),ci)
+            Dim p() As Point3d=Corners(rows(i-1)), q() As Point3d=Corners(rows(peer-1))
+            Dim a As Point3d=p(j), b As Point3d=p((j+1) Mod 4)
+            If i=peer OrElse Not SameEdge(a,b,q(k),q((k+1) Mod 4)) Then Throw New InvalidDataException("Non-coincident mating edges.")
+            Dim ids() As String=f(4).Split(" "c)
+            If ids.Length<2 Then Throw New InvalidDataException("Missing mating nodes.")
+            Dim previous As Integer=0
+            For n As Integer=0 To ids.Length-1
+                Dim id As Integer=Integer.Parse(ids(n),ci)
+                Dim t As Double=CDbl(n)/(ids.Length-1)
+                Dim point As New Point3d(a.X+(b.X-a.X)*t,a.Y+(b.Y-a.Y)*t,a.Z+(b.Z-a.Z)*t)
+                If id<=0 OrElse id>=positions.Length OrElse Not Near(positions(id),point) Then Throw New InvalidDataException("Mating node position mismatch " & ids(n))
+                If n>0 Then
+                    Dim partEdge As Long=Segment(previous,id)
+                    If Not boundary(i).Contains(partEdge) OrElse Not boundary(peer).Contains(partEdge) Then Throw New InvalidDataException("Missing shared GRID segment " & ids(n-1) & "-" & ids(n))
+                End If
+                previous=id
+            Next
+        Next
+        If expected.Count<>0 Then Throw New InvalidDataException("Incomplete mating chain list.")
+        Trace("Verified shared GRID edge pairs: " & count.ToString(ci))
+    End Sub
+    Private Sub VerifySaved(ByVal femFile As String,ByVal cadFile As String,ByVal nodes As Integer,ByVal quads As Integer,ByVal rows() As String)
         Dim st As PartLoadStatus=Nothing
         Dim fp As FemPart=DirectCast(sess.Parts.OpenBaseDisplay(femFile,st),FemPart)
         If st IsNot Nothing Then st.Dispose()
@@ -320,25 +565,49 @@ Module LongeronJournal
         If Not SameFile(fp.FullPath,femFile) Then Throw New Exception("Failed to reopen the saved FEM.")
         ConfirmCad(fp,cadFile)
         Dim fe As IFEModel=DirectCast(fp.BaseFEModel,IFEModel)
+        Dim positions(nodes) As Point3d, tags(nodes) As Tag
+        Dim boundary(rows.Length) As HashSet(Of Long)
+        Dim readNodes As Integer=0, readQuads As Integer=0
+        Dim locations As New HashSet(Of String)
         Using nodeMap As FENodeLabelMap=fe.FenodeLabelMap
             Using elementMap As FEElementLabelMap=fe.FeelementLabelMap
                 If nodeMap.NumNodes<>nodes OrElse elementMap.NumElements<>quads OrElse quads=0 Then Throw New Exception("Reopened FEM count mismatch")
                 For Each line As String In File.ReadLines(Local("nx_mesh.txt"))
                     Dim cols() As String=line.Split("|"c)
                     If cols(0)="N" Then
-                        Dim nodeAt As Point3d=nodeMap.GetNode(Integer.Parse(cols(1),ci)).Coordinates
-                        If Math.Abs(nodeAt.X-Double.Parse(cols(2),ci))>0.0001 OrElse Math.Abs(nodeAt.Y-Double.Parse(cols(3),ci))>0.0001 OrElse Math.Abs(nodeAt.Z-Double.Parse(cols(4),ci))>0.0001 Then Throw New Exception("Reopened node position mismatch " & cols(1))
+                        Dim id As Integer=Integer.Parse(cols(1),ci)
+                        Dim node As FENode=nodeMap.GetNode(id)
+                        readNodes+=1
+                        If id<>readNodes OrElse node Is Nothing OrElse node.Label<>id Then Throw New Exception("Reopened node label mismatch")
+                        positions(id)=node.Coordinates
+                        tags(id)=node.Tag
+                        If Not Near(positions(id),New Point3d(Double.Parse(cols(2),ci),Double.Parse(cols(3),ci),Double.Parse(cols(4),ci))) Then Throw New Exception("Reopened node position mismatch " & cols(1))
+                        If Not locations.Add(PointText(positions(id))) Then Throw New Exception("Duplicate GRID position " & cols(1))
                     ElseIf cols(0)="Q" Then
                         Dim element As FEElement=elementMap.GetElement(Integer.Parse(cols(1),ci))
+                        readQuads+=1
+                        If element Is Nothing OrElse element.Label<>readQuads OrElse element.Shape<>ElementTypes.Shape.Quad OrElse element.Order<>ElementTypes.Order.Linear Then Throw New Exception("Expected linear QUAD " & cols(1))
                         Dim actual() As FENode=element.GetNodes()
                         If actual.Length<>4 Then Throw New Exception("Non-QUAD connectivity")
+                        Dim patch As Integer=Integer.Parse(cols(9),ci)
+                        If patch<1 OrElse patch>rows.Length Then Throw New Exception("Invalid patch ID.")
+                        If boundary(patch) Is Nothing Then boundary(patch)=New HashSet(Of Long)()
+                        Dim labels(3) As Integer
                         For j As Integer=0 To 3
-                            If actual(j) Is Nothing OrElse actual(j).Label<>Integer.Parse(cols(j+5),ci) Then Throw New Exception("Reopened element connectivity mismatch " & cols(1))
+                            labels(j)=Integer.Parse(cols(j+5),ci)
+                            If actual(j) Is Nothing OrElse actual(j).Label<>labels(j) OrElse actual(j).Tag<>tags(labels(j)) Then Throw New Exception("Reopened element connectivity mismatch " & cols(1))
+                        Next
+                        ' Interior segments occur twice on the same patch and cancel out.
+                        For j As Integer=0 To 3
+                            Dim edgeId As Long=Segment(labels(j),labels((j+1) Mod 4))
+                            If Not boundary(patch).Add(edgeId) Then boundary(patch).Remove(edgeId)
                         Next
                     End If
                 Next
             End Using
         End Using
+        If readNodes<>nodes OrElse readQuads<>quads Then Throw New Exception("Incomplete mesh record.")
+        VerifyMating(rows,positions,boundary)
         Trace("Verified linked FEM " & femFile)
         File.WriteAllText(Local("verified.txt"),nodes.ToString(ci) & "|" & quads.ToString(ci) & "|" & cadFile,Encoding.UTF8)
     End Sub
@@ -347,22 +616,31 @@ Module LongeronJournal
         Dim femFile As String=Local("06_longeron.fem")
         Dim cad As Part=Nothing
         Dim used As New List(Of Body)
+        Dim shellRows() As String=Nothing
         If paired Then
-            If String.IsNullOrEmpty(cadFile) OrElse Not cadFile.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase) Then Throw New Exception("Missing 3.7 CAD reference")
-            femFile=Path.ChangeExtension(cadFile,".fem")
+            If String.IsNullOrEmpty(cadFile) OrElse Not cadFile.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase) Then Throw New Exception("Missing idealized CAD reference.")
+            femFile=Environment.GetEnvironmentVariable("LONG_OUTPUT_FEM")
+            If String.IsNullOrEmpty(femFile) OrElse Not femFile.EndsWith(".fem",StringComparison.OrdinalIgnoreCase) OrElse Not SameFile(Path.GetDirectoryName(femFile),root) Then Throw New Exception("Expected a staged FEM in the work folder.")
             If File.Exists(femFile) Then Throw New Exception("Refusing to overwrite existing FEM.")
             Dim st As PartLoadStatus=Nothing
             cad=sess.Parts.OpenDisplay(cadFile,st)
             If st IsNot Nothing Then st.Dispose()
             LoadFully(cad)
-            If Not SameFile(cad.FullPath,cadFile) OrElse cad.PartUnits<>BasePart.Units.Millimeters Then Throw New Exception("Invalid 3.7 CAD reference.")
-            For Each body As Body In cad.Bodies
-                If body.IsSolidBody AndAlso Not body.IsOccurrence AndAlso (body.OwningPart Is Nothing OrElse body.OwningPart.Tag=cad.Tag) Then
-                    CheckBody(body)
-                    used.Add(body)
-                End If
-            Next
-            If used.Count=0 Then Throw New Exception("No promoted local solids.")
+            If Not SameFile(cad.FullPath,cadFile) OrElse cad.PartUnits<>BasePart.Units.Millimeters Then Throw New Exception("Invalid idealized CAD reference.")
+            shellRows=File.ReadAllLines(Local("shell.map"))
+            Dim stored() As String=SplitSheets(cad,used)
+            If stored IsNot Nothing Then
+                If ShellHash(stored)<>ShellHash(shellRows) Then Throw New InvalidDataException("FEM patch map does not match the saved CAD.")
+            Else
+                Trace("Legacy PRT: face subdivision in FEM only.")
+                For Each body As Body In cad.Bodies
+                    If body.IsSolidBody AndAlso Not body.IsOccurrence AndAlso (body.OwningPart Is Nothing OrElse body.OwningPart.Tag=cad.Tag) Then
+                        CheckBody(body)
+                        used.Add(body)
+                    End If
+                Next
+            End If
+            If used.Count=0 OrElse shellRows.Length=0 Then Throw New Exception("No local geometry.")
         End If
         Dim fp As FemPart=DirectCast(sess.Parts.NewBaseDisplay(femFile,BasePart.Units.Millimeters),FemPart)
         Dim solver As String="NX NASTRAN"
@@ -372,7 +650,7 @@ Module LongeronJournal
             options.SetDescription(New String() {"Longeron QUAD shell"})
             If paired Then
                 Using sync As FemSynchronizeOptions=fp.NewFemSynchronizeOptions()
-                    ' 3.7 has already promoted and cleaned the part. Do not create a second idealization.
+                    ' Associate only the split sheets (legacy files use their local solids).
                     options.SetCadData(cad,String.Empty)
                     options.SetGeometryOptions(FemCreationOptions.UseBodiesOption.SelectedBodies,used.ToArray(),sync)
                     fp.FinalizeCreation(options)
@@ -471,7 +749,7 @@ Module LongeronJournal
         Trace("FEM saved: " & nodes.Count.ToString() & " GRID / " & total.ToString() & " CQUAD4")
         If paired Then
             fp.Close(BasePart.CloseWholeTree.False,BasePart.CloseModified.CloseModified,Nothing)
-            VerifySaved(femFile,cadFile,nodes.Count,total)
+            VerifySaved(femFile,cadFile,nodes.Count,total,shellRows)
         End If
     End Sub
     Public Sub Main()
@@ -492,6 +770,8 @@ Module LongeronJournal
                     WithReferences(Nothing,Nothing,Sub() Fem(False))
                 Case "scan"
                     ScanAssembly()
+                Case "publish"
+                    WithReferences(Nothing,Nothing,AddressOf Publish)
                 Case "pair"
                     WithReferences(Environment.GetEnvironmentVariable("LONG_COMPONENT_DIR"),Environment.GetEnvironmentVariable("LONG_SOURCE_PRT"),Sub() Fem(True))
                 Case Else

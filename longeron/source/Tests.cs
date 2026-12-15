@@ -6,22 +6,164 @@ namespace Longeron {
 static class Tests {
  static int checks;
  static void Is(bool v,string n){if(!v)throw new Exception(n);checks++;Console.WriteLine("ok "+checks+" "+n);}
+ static void ProfileTests(){
+  Action<string> quiet=s=>{};var cfg=new Settings();var log=new Audit{Log=quiet};
+  var rail=Model.Fixture(120,true);
+  rail.W[0].Widths=new List<Span>{new Span(0,150,60,60),new Span(150,270,60,60),
+    new Span(270,315,60,62.5),new Span(315,450,62.5,70),new Span(450,540,70,70)};
+  // Two bevel facets with different slopes, an unmarked deep pocket, a
+  // width change within the return bevel and a third level under a rib.
+  rail.W[0].Profile=new List<Span>{new Span(0,245,8,8),new Span(245,249,8,6),
+    new Span(249,251,6,1),new Span(251,268,1,1),new Span(268,272,1,4),
+    new Span(272,315,4,4),new Span(315,540,8,8)};
+  rail.W[1].Profile=new List<Span>{new Span(0,540,6,6)};
+  var detected=Model.Detect(rail.Build(),quiet);
+  var square=detected.Rectify(cfg,log);
+  Is(log.Ramps==2&&G.Eq(square.Vol,detected.Vol)&&square.W.All(w=>w.Profile.All(s=>s.Flat&&!s.Protected)),
+     "compound bevel volume, no inferred LIGHT");
+  var flat=square.Merge(cfg,log);
+  var cuts=flat.Stations(cfg,log);
+  Is(flat.W.All(w=>w.Profile.Count==1)&&G.Eq(flat.W[0].Profile[0].T,8)&&log.Merges==2,
+     "untagged multi-level steps removed without height cap, including at rib");
+  var originalX=cuts.Select(x=>(flat.O+flat.A*x-rail.O).Dot(rail.A)).OrderBy(x=>x);
+  Is(cuts.Count==5&&originalX.Zip(new double[]{0,270,294,450,540},G.Eq).All(x=>x)&&flat.Build(cuts).Count==9,
+     "only real width corners, end faces and rib station remain");
+  Is(rail.W[0].Widths.Count==5&&G.Eq(rail.W[0].Profile[3].T,1)&&detected.W[0].Profile.Any(s=>!s.Flat),
+     "source profiles and width records intact");
+  Is(!new CheckReport(detected,flat,null,cfg).Ok,"large thickness change still fails physical validation");
+  var repeat=new Audit{Log=quiet};
+  Is(G.Eq(flat.Merge(cfg,repeat).Vol,flat.Vol)&&repeat.Merges==0,"second merge is idempotent");
+
+  var raised=Model.Fixture(90);raised.Ribs.Clear();
+  raised.W[1].Profile=new List<Span>{new Span(0,540,6,6)};
+  raised.W[0].Profile=new List<Span>{new Span(0,100,5,5),new Span(100,106,8,8),
+    new Span(106,230,5,5),new Span(230,236,5,7),new Span(236,240,7,5),new Span(240,540,5,5)};
+  var raisedStart=Model.Detect(raised.Build(),quiet);
+  var trimmed=raisedStart.Rectify(cfg,log).Merge(cfg,log);
+  Is(trimmed.W[0].Profile.Count==1&&G.Eq(trimmed.W[0].Profile[0].T,5)&&trimmed.Vol<raisedStart.Vol,
+     "raised pad and triangular crown trimmed to common flanking plane");
+  raised.W[0].Profile=new List<Span>{new Span(0,50,6,6),new Span(50,70,2,2,"KEEP"),
+    new Span(70,90,6,6),new Span(90,100,4,4,"THERMAL_CONTACT"),new Span(100,540,6,6)};
+  var kept=Model.Detect(raised.Build(),quiet).Rectify(cfg,log).Merge(cfg,log);
+  Is(G.Eq(kept.Vol,raised.Vol)&&kept.W[0].Profile.Count(p=>p.Protected)==2&&
+     G.Eq(kept.W[0].At(60).T,2)&&G.Eq(kept.W[0].At(95).T,4),"explicit keep/contact protected");
+  var taper=new Span(0,540,5,7);
+  raised.W[0].Profile=new List<Span>{taper};
+  var sloped=Model.Detect(raised.Build(),quiet).Rectify(cfg,log).Merge(cfg,log);
+  Is(G.Eq(sloped.Vol,raised.Vol)&&sloped.W[0].Profile.Any(s=>!s.Flat),"free taper preserved");
+
+  // All horizontal edges are short relative to transverse edges. Extra
+  // steps and redundant width records must not create more split stations.
+  foreach(int n in new[]{12,48,96}){
+   var dense=Model.Fixture(90,true);dense.Ribs.Clear();
+   foreach(var w in dense.W){
+    w.Profile.Clear();w.Widths.Clear();
+    for(int j=0;j<n;j++){
+     double a=dense.L*j/n,b=dense.L*(j+1)/n,t=j%3==1?5:6;
+     w.Profile.Add(new Span(a,b,t,t));w.Widths.Add(new Span(a,b,60,60));
+    }
+   }
+   var ready=Model.Detect(dense.Build(),quiet).Rectify(cfg,log).Merge(cfg,log);
+   Is(ready.Stations(cfg,log).Count==2&&ready.W.All(w=>w.Widths.Count==1&&w.Profile.Count==1),
+      n+" subdivisions per flange collapse to two ends");
+   var panels=Shell.Create(ready,ready.Stations(cfg,log),cfg,log);
+   Is(panels.Patches.Count==10,n+" step records yield the same five quad blocks on each flange");
+   Is(dense.Merge(cfg,log).Stations(cfg,log).Count==2&&dense.W.All(w=>w.Widths.Count==n),
+      n+" width records are copied before simplification");
+  }
+ }
+ static bool SamePatch(Patch a,Patch b){
+  return a.Region==b.Region&&a.Inner==b.Inner&&G.Eq(a.X,b.X)&&G.Eq(a.T,b.T)&&G.Eq(a.U,b.U)&&
+   a.Normal.Near(b.Normal)&&a.P.Zip(b.P,(p,q)=>p.Near(q)).All(v=>v);
+ }
+ static bool CompleteMates(Shell shell,Mesh mesh){
+  var grids=mesh.Q.GroupBy(q=>q.PatchId).ToDictionary(g=>g.Key,g=>new HashSet<int>(g.SelectMany(q=>q.N)));
+  var groups=new Dictionary<string,HashSet<int>>();
+  foreach(var row in mesh.Mates){
+   var a=row.Split('|');var ids=a[4].Split(' ').Select(int.Parse).ToArray();
+   if(ids.Length<2||ids.Distinct().Count()!=ids.Length)return false;
+   var key=string.Join(",",ids.OrderBy(x=>x));
+   if(!groups.ContainsKey(key))groups[key]=new HashSet<int>();
+   for(int k=0;k<4;k+=2){
+    int f=int.Parse(a[k]),edge=int.Parse(a[k+1]);var patch=shell.Patches[f-1];
+    groups[key].Add(f);
+    V first=patch.P[edge],last=patch.P[(edge+1)%4];
+    if(ids.Length!=patch.Seeds[edge%2]+1||!grids[f].IsSupersetOf(ids))return false;
+    bool reverse=!first.Near(mesh.Nodes[ids[0]-1]);
+    for(int j=0;j<ids.Length;j++){
+     double u=j/(double)(ids.Length-1);
+     var v=mesh.Nodes[ids[reverse?ids.Length-1-j:j]-1];
+     if(!v.Near(first*(1-u)+last*u))return false;
+    }
+   }
+  }
+  // At a rib both pieces of a flange and the rib share the same GRID chain.
+  return groups.Values.Any(g=>g.Count==3&&g.Any(id=>shell.Patches[id-1].Region=="R1"));
+ }
+ static void MapTests(Shell shell,Settings cfg,Audit audit){
+  var sheets=shell.Geometry();
+  Is(sheets.Count==shell.Patches.Count&&sheets.All(s=>s.Faces.Count==1&&s.Faces[0].P.Count==4),
+     "each split patch is a separate four-sided sheet");
+  string path=Path.Combine("tests","shell.map");
+  shell.Write(path);var saved=Shell.Read(path);
+  Is(saved.Patches.Count==shell.Patches.Count&&saved.Patches.Zip(shell.Patches,SamePatch).All(v=>v),
+     "saved and reloaded split geometry, thickness, orientation and offsets");
+  var mesh=Mesh.Generate(saved,cfg,audit);
+  Is(mesh.Good&&mesh.Mates.Count>0&&CompleteMates(saved,mesh),"matching GRID chains on entire edges, including three-way rib");
+  var fields=File.ReadLines(path).First().Split('|');fields[2]="0";
+  File.WriteAllText(path,string.Join("|",fields),G.Utf);
+  bool invalid=false;try{Shell.Read(path);}catch(InvalidDataException){invalid=true;}
+  Is(invalid,"reject zero-thickness saved patch");
+  var pin=new Shell();
+  foreach(int j in new[]{0,1})pin.Patches.Add(new Patch{Region="F"+(j+1),Normal=new V(0,0,1),T=1,U=1,
+   P=new[]{new V(j,j,0),new V(j+1,j,0),new V(j+1,j+1,0),new V(j,j+1,0)}});
+  var disconnected=Mesh.Generate(pin,cfg,audit);
+  Is(!disconnected.Good&&disconnected.Components==2&&disconnected.Mates.Count==0&&disconnected.Duplicates==1,
+     "point contact alone does not create a joint");
+  pin.Patches.Add(pin.Patches.First());
+  invalid=false;try{Mesh.Generate(pin,cfg,audit);}catch(InvalidDataException){invalid=true;}
+  Is(invalid,"reject duplicate split faces");
+ }
+ static void PrismaticTests(){
+  var cfg=new Settings();var audit=new Audit{Log=s=>{}};
+  foreach(bool channel in new[]{false,true}){
+   V[] profile=channel
+     ?new[]{new V(0,0,0),new V(0,50,0),new V(0,50,20),new V(0,47,20),
+            new V(0,47,3),new V(0,3,3),new V(0,3,20),new V(0,0,20)}
+     :new[]{new V(0,0,0),new V(0,50,0),new V(0,50,3),new V(0,0,3)};
+   var rail=new Solid(channel?"channel":"strip");var sweep=new V(400,0,0);
+   rail.Add("A",-sweep,profile);rail.Add("B",sweep,profile.Select(x=>x+sweep).ToArray());
+   for(int j=0;j<profile.Length;j++){
+    V a=profile[j],b=profile[(j+1)%profile.Length];
+    rail.Add("Wall",(b-a).Cross(sweep),a,b,b+sweep,a+sweep);
+   }
+   rail.Check();var shell=Job.ConstantSection(new List<Solid>{rail},cfg);
+   Is(shell!=null&&shell.Patches.Select(p=>p.Region).Distinct().Count()==(channel?3:1)&&
+      shell.Patches.GroupBy(p=>p.Region).All(g=>g.Count()>1&&g.All(p=>G.Eq(p.T,3))),
+      rail.Name+" preserves wall count when split into shorter patches");
+   var mesh=Mesh.Generate(shell,cfg,audit);
+   Is(mesh.Good&&mesh.Mates.Count>0&&mesh.Q.Select(q=>q.PatchId).Distinct().Count()==shell.Patches.Count,
+      rail.Name+" joined across all split faces");
+  }
+ }
  static void Main(){
+  ProfileTests();PrismaticTests();
   Action<string> quiet=s=>{};
   var audit=new Audit{Log=quiet};
   var cfg=new Settings();Directory.CreateDirectory("tests");
   foreach(int deg in new[]{90,120,103,135,75})foreach(bool rotate in new[]{false,true}){
    string label=deg+" deg "+(rotate?"rotated":"axis aligned");
-   var m=Model.Fixture(deg,rotate);var bodies=m.Build();var path="tests/t.poly";Solid.Write(path,bodies);
-   m=Model.Detect(Solid.Read(path),quiet);
+   var fixture=Model.Fixture(deg,rotate);var bodies=fixture.Build();var path="tests/t.poly";Solid.Write(path,bodies);
+   var m=Model.Detect(Solid.Read(path),quiet);
    Is(G.Eq(m.Angle,deg)&&G.Eq(m.L,540)&&m.Ribs.Count==1,label+" angle, length, rib");
    audit=new Audit{Log=quiet};var sq=m.Rectify(cfg,audit);
    Is(Math.Abs(sq.Vol-m.Vol)<.001&&audit.Ramps==4,label+" four ramps, volume");
-   var r=sq.Merge(cfg,audit);Is(audit.Merges==1&&audit.Review==1&&r.Vol>m.Vol&&r.W.Sum(w=>w.Profile.Count(p=>p.Tag=="LIGHT"))==2,label+" selective step merge");
-   var xs=r.Stations(cfg,audit);Is(xs.Count==13&&r.Build(xs).Count==25,label+" split");
+   var r=sq.Merge(cfg,audit);Is(audit.Merges==2&&audit.Review==0&&r.Vol>m.Vol&&r.W.Sum(w=>w.Profile.Count(p=>p.Tag=="LIGHT"))==2,label+" tagged and untagged steps removed, LIGHT kept");
+   var xs=r.Stations(cfg,audit);var originalX=xs.Select(x=>(r.O+r.A*x-fixture.O).Dot(fixture.A));
+   Is(xs.Count==11&&r.Build(xs).Count==21&&!originalX.Any(x=>new[]{230,258,475,499}.Any(v=>G.Eq(v,x))),label+" no residual step cuts");
    foreach(int mode in new[]{0,1,2}){
     var sc=new Settings{Reference=mode};var sh=Shell.Create(r,xs,sc,audit);var mesh=Mesh.Generate(sh,sc,audit);
-    Is(mesh.Good&&mesh.Components==1&&mesh.Joined>0&&mesh.Q.All(q=>q.N.Distinct().Count()==4&&q.T>0),label+" ref "+mode+" all QUAD");
+    Is(mesh.Good&&mesh.Components==1&&mesh.Joined>0&&mesh.Mates.Count>0&&mesh.Q.All(q=>q.N.Distinct().Count()==4&&q.T>0),label+" ref "+mode+" all QUAD");
    }
   }
   var sample=Model.Detect(Model.Fixture(90).Build(),quiet);
@@ -33,6 +175,7 @@ static class Tests {
   Is(sample.Rectify(new Settings{Square=false},audit).W[0].Profile.Count(x=>!x.Flat)==4,"rectify disabled");
   Is(Math.Abs(sample.Rectify(new Settings{Position=1},audit).Vol-sample.Vol)>.01,"midpoint differs from volume method");
   var c=merge.Stations(cfg,audit);var shell=Shell.Create(merge,c,cfg,audit);
+  MapTests(shell,cfg,audit);
   var bad=Mesh.Generate(shell,new Settings{Mating=false},audit);Is(!bad.Good&&bad.Components==3&&bad.Duplicates>0,"disabled ties create a rejected, disconnected mesh");
   var skew=Mesh.Generate(shell,new Settings{Skew=.05},audit);Is(!skew.Good&&skew.Failed>0,"strict threshold rejects elements");
   var tri=Model.Detect(Model.Fixture(90,false,true).Build(),quiet).Rectify(cfg,audit).Merge(cfg,audit);

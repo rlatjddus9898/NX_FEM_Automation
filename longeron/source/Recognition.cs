@@ -11,12 +11,28 @@ partial class Model {
   public double Area{get{return F.Sum(f=>f.Area);}}
  }
  static double Range(IEnumerable<double> x){return x.Max()-x.Min();}
+ static V Forward(V vector){
+  V d=vector.Unit;
+  return new[]{d.X,d.Y,d.Z}.OrderByDescending(Math.Abs).First()<0?-d:d;
+ }
  static V Dominant(List<Solid> solids){
-  var ee=solids.SelectMany(s=>s.Faces).SelectMany(f=>f.Edges()).Select(t=>t.Item2-t.Item1).OrderByDescending(v=>v.Len).ToArray();
-  var pts=solids.SelectMany(s=>s.Points).ToArray();var dirs=new List<V>();
-  foreach(var e in ee.Take(150))if(dirs.All(d=>Math.Abs(d.Dot(e.Unit))<.9999999))dirs.Add(e.Unit);
-  V a=dirs.OrderByDescending(d=>Range(pts.Select(p=>p.Dot(d)))*ee.Where(e=>Math.Abs(d.Dot(e.Unit))>.9999999).Sum(e=>e.Len)).First();
-  double sign=new[]{a.X,a.Y,a.Z}.OrderByDescending(Math.Abs).First();return sign<0?-a:a;
+  // A rail cut into many short steps can have only transverse edges among
+  // its longest edges. Weight each direction once per face by supported area,
+  // so adding subdivisions does not multiply the vote of every cross-cut.
+  var pts=solids.SelectMany(s=>s.Points).ToArray();
+  var support=solids.SelectMany(s=>s.Faces).SelectMany(f=>{
+   double area=f.Area;
+   return f.Edges().Select(e=>Forward(e.Item2-e.Item1)).GroupBy(d=>d.Key)
+      .Select(g=>new{Direction=g.First(),Area=area});
+  }).GroupBy(x=>x.Direction.Key).Select(g=>new{D=g.First().Direction,Area=g.Sum(x=>x.Area)});
+  double diagonal=new V(Range(pts.Select(p=>p.X)),Range(pts.Select(p=>p.Y)),Range(pts.Select(p=>p.Z))).Len;
+  double best=0;V axis=new V();
+  foreach(var direction in support.OrderByDescending(x=>x.Area)){
+   if(direction.Area*diagonal<=best)break;
+   double score=Range(pts.Select(p=>p.Dot(direction.D)))*direction.Area;
+   if(score>best){best=score;axis=direction.D;}
+  }
+  G.Require(best>0,"길이 방향을 찾을 수 없습니다.");return axis;
  }
  public static Model Detect(List<Solid> ss,Action<string> log){
   var m=new Model();V axis=Dominant(ss);var points=ss.SelectMany(s=>s.Points).ToArray();

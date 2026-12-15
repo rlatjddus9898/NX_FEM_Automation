@@ -1,0 +1,25 @@
+Longeron 2.3 시험 범위
+
+배포 EXE는 Mono와 .NET Framework 4.8 참조 어셈블리로 빌드했다. 파일 버전은 2.3.0.0이다.
+빌드와 패키지 검증은 longeron 폴더에서 실행한다.
+  python tools/build.py build
+  python tools/build.py verify
+Windows에서 개별 빌드와 독립 시험을 실행할 때는 source 폴더에서 Build.cmd test를 사용한다.
+
+독립 검사
+  checks/test.txt                   C# 시험 135건. 단차 통합, 보호면, 분할, 접합, 오류 처리와 표시 자료 포함
+  checks/idealization_2.3.txt       Python 저널 11건. 원본 3.7 파일의 바이트 일치 포함
+  checks/assembly_2.3.txt           실제 EXE와 모의 NX 프로세스 34건. 단계 분리, 기존 결과 보존 및 재실행 포함
+  checks/cad_check.csv              Open CASCADE로 90도 및 120도 시험편 STEP 10개를 다시 읽어 형상과 체적 검사
+  checks/independent_check.txt      pyNastran으로 BDF의 GRID, CQUAD4, 재료, 요소 품질, 접합 목록 대조
+
+  python checks/scripts/test_idealize.py
+  python checks/scripts/test_assembly.py
+  python checks/scripts/validate.py --compare
+마지막 명령에는 CadQuery와 pyNastran이 필요하다. STEP만 검사할 때는 --cad-only 옵션을 사용한다.
+두 시험편은 각각 분할 셸 면 45개, GRID 684개, CQUAD4 617개다. 분할면 좌표와 실제 요소 경계의
+절점 번호를 비교하여 공통 경계 75쌍의 접합을 확인했다. 이 개수는 예제별 값이다.
+
+별도 모의 환경에서 VB 저널을 컴파일하고 저장 및 재검사 경로 15건을 시험했다.
+면 누락, 잘못된 CAD 연결, 절점 번호·태그·위치 불일치, 미접합, 잘못된 요소에 대한 검사를 포함한다.
+Windows GUI와 상용 Siemens NX에서 실제 조립품을 읽고 PRT·FEM을 저장하거나 해석한 결과는 아니다.

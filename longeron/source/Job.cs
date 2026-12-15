@@ -8,16 +8,19 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 namespace Longeron {
 partial class Job {
- public static readonly string[] Stages={"주축 · 플랜지 인식","경사 직각화","조립 단차 통합","폭 방향 Split","2D 셸 기준면","QUAD 메시 · 검증"};
+ public static readonly string[] Stages={"주축 · 플랜지 인식","경사 직각화","단차 제거","단면 분할","셸 면 분할","QUAD 메시 · 접합 검증"};
  public Settings Cfg;public Model Start,Final,Squared;public Mesh Mesh;public Shell Shell;public CheckReport Check;
  public Audit Audit=new Audit();public string Dir,Status,Phase="입력";public List<string> Steps=new List<string>();
  public List<List<Solid>> Scenes=new List<List<Solid>>();
  public Action<string> Update;public bool Failed;
+ public string OutputDir{get;private set;}
+ string StagedFem;
  public string PathOf(string file){return Path.Combine(Dir,file);}
  void Log(string msg){File.AppendAllText(PathOf("run.log"),DateTime.Now.ToString("HH:mm:ss")+"  "+msg+Environment.NewLine,G.Utf);if(Update!=null)Update(msg);}
  void Export(int id,List<Solid> bodies){
   string name=new[]{"00_source","02_rectified","03_replaced","04_split","05_sheets"}[id];
   string filename=PathOf(name+".step");new Step().Save(filename+".part",bodies,id==4);File.Move(filename+".part",filename);
+  if(id==3&&Cfg.Stage==4)Solid.Write(PathOf("split.poly"),bodies);
   Scenes.Add(bodies);Steps.Add(name+"|"+(id==4?"sheet":"solid")+"|"+bodies.Count);
   Log(name+".step   /   "+bodies.Count+(id==4?"개 셸":"개 솔리드"));
  }
@@ -25,11 +28,21 @@ partial class Job {
   string[] roots={Environment.GetEnvironmentVariable("UGII_BASE_DIR"),Environment.GetEnvironmentVariable("UGII_ROOT_DIR"),@"C:\Program Files\Siemens\NX2007",@"C:\Program Files\Siemens\NX"};
   foreach(string s in roots.Where(t=>!string.IsNullOrEmpty(t)))foreach(string sub in new[]{"NXBIN","UGII",""}){
    string f=Path.Combine(s,sub,"run_journal.exe");if(File.Exists(f))return f;
-  }return "";
+  }
+  foreach(string folder in (Environment.GetEnvironmentVariable("PATH")??"").Split(Path.PathSeparator)){
+   if(String.IsNullOrWhiteSpace(folder))continue;
+   try{
+    string dir=folder.Trim().Trim('"');
+    if(!Path.IsPathRooted(dir))continue;
+    string f=Path.Combine(dir,"run_journal.exe");
+    if(File.Exists(f))return Path.GetFullPath(f);
+   }catch(ArgumentException){}
+  }
+  return "";
  }
  void InvokeNX(string mode){
   Phase="NX Open · "+mode;
-  G.Require(File.Exists(Cfg.Runner)&&Path.GetFileName(Cfg.Runner).Equals("run_journal.exe",StringComparison.OrdinalIgnoreCase),"NX 설치 폴더의 NXBIN\\run_journal.exe를 선택하세요.");
+  G.Require(File.Exists(Cfg.Runner)&&Path.GetFileName(Cfg.Runner).Equals("run_journal.exe",StringComparison.OrdinalIgnoreCase),"NX run_journal.exe를 찾지 못했습니다. NX 설치 경로나 UGII_BASE_DIR을 확인하세요.");
   bool clean=mode=="cleanup",py=mode=="idealizer";
   string resource=py?"NX_Assy_37.py":"Bridge.vb";
   string journal=clean?Path.GetFullPath(Cfg.Cleaner):PathOf(py?resource:"Longeron.vb");
@@ -46,6 +59,8 @@ partial class Job {
   pi.EnvironmentVariables["LONG_PROMOTE"]=Cfg.Prt&&!alreadyIdeal?"1":"0";
   pi.EnvironmentVariables.Remove("NX_IDEALIZE_JOB");
   pi.EnvironmentVariables.Remove("LONG_SOURCE_PRT");
+  pi.EnvironmentVariables.Remove("LONG_OUTPUT_FEM");
+  if(mode=="pair")pi.EnvironmentVariables["LONG_OUTPUT_FEM"]=StagedFem;
   if(py)pi.EnvironmentVariables["NX_IDEALIZE_JOB"]=PathOf("job.json");
   if((mode=="extract"||mode=="pair")&&CleanPart!=null)pi.EnvironmentVariables["LONG_SOURCE_PRT"]=CleanPart;
   string bin=Path.GetDirectoryName(pi.FileName);
@@ -61,16 +76,32 @@ partial class Job {
   }
  }
  public void Execute(Settings s,Action<string> update=null){
-  Cfg=s;Update=update;Audit.Log=Log;s.Validate();
-  G.Require(!String.IsNullOrWhiteSpace(s.Output),"결과 폴더가 필요합니다.");
-  Dir=Path.GetFullPath(Path.Combine(s.Output,"Longeron_"+DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")+"_"+Guid.NewGuid().ToString("N").Substring(0,4)));
+  if(s.CleanupMode==Settings.FemOnly){ExecuteFem(s,new[]{s.Input},update);return;}
+  Run(s.Copy(),null,update);
+ }
+ public void ExecuteFem(Settings s,IEnumerable<string> idealizedPrts,Action<string> update=null){
+  var inputs=idealizedPrts.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+  G.Require(inputs.Length>0&&inputs.All(f=>f.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase)),"FEM 생성에는 이상화한 *_i.prt를 선택하세요.");
+  Run(s.ForFem(inputs[0]),inputs,update);
+ }
+ void Run(Settings s,string[] femInputs,Action<string> update){
+  Cfg=s;Update=update;Audit.Log=Log;
+  bool demo=s.Input=="demo90"||s.Input=="demo120";
+  if(!demo)s.Input=Path.GetFullPath(s.Input);
+  if(s.AssemblyRun&&s.CleanupMode==Settings.Chain)s.Stage=4;
+  if(s.Cad&&String.IsNullOrWhiteSpace(s.Runner))s.Runner=GuessRunner();
+  s.Validate();
+  if(String.IsNullOrWhiteSpace(s.Output))s.Output=demo?Path.Combine(Environment.CurrentDirectory,"Longeron_results"):Path.GetDirectoryName(s.Input);
+  OutputDir=s.Output=Path.GetFullPath(s.Output);
+  Dir=Path.Combine(OutputDir,"Longeron_"+DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")+"_"+Guid.NewGuid().ToString("N").Substring(0,8));
   Directory.CreateDirectory(Dir);
   try{
    File.WriteAllText(PathOf("settings.json"),new JavaScriptSerializer().Serialize(s),G.Utf);
-   Log("실행 폴더   "+Dir);
+   Log("결과 폴더   "+OutputDir);
+   Log("실행 기록   "+Dir);
    if(s.Cad)Log("참조 폴더   "+s.ReferenceDir+"   (입력 파일 위치)");
+   if(femInputs!=null){RunFem(femInputs);return;}
    string path=PathOf("source.poly");List<Solid> source;
-   bool demo=s.Input=="demo90"||s.Input=="demo120";
    if(demo){
     bool rotate=s.Input=="demo120";var test=Model.Fixture(rotate?120:90,rotate);
     Solid.Write(path,test.Build());Log(rotate?"120° 회전 시험편":"90° 시험편");
@@ -119,7 +150,9 @@ partial class Job {
    }
    Check=new CheckReport(Start,Final,Mesh,s);
    if(!Check.Ok)Audit.Warn("물리량 허용값 초과 • report.html에서 항목 확인");
-   Failed=!Check.Ok||(Mesh!=null&&!Mesh.Good);
+   // Requested step removal can change mass. Keep that comparison visible in the CAD report.
+   bool idealizing=s.Stage==4&&s.ComponentDir!=null;
+   Failed=(!idealizing&&!Check.Ok)||(Mesh!=null&&!Mesh.Good);
    Status=Failed?"검증 실패":Audit.Warnings.Count>0?"검토 필요":"검사 통과";
    Report.Save(this);
    if(s.Prt){File.WriteAllLines(PathOf("steps.txt"),Steps,G.Utf);InvokeNX("steps");}

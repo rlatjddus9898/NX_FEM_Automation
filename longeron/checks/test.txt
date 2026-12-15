@@ -1,103 +1,136 @@
-ok 1 90 deg axis aligned angle, length, rib
-ok 2 90 deg axis aligned four ramps, volume
-ok 3 90 deg axis aligned selective step merge
-ok 4 90 deg axis aligned split
-ok 5 90 deg axis aligned ref 0 all QUAD
-ok 6 90 deg axis aligned ref 1 all QUAD
-ok 7 90 deg axis aligned ref 2 all QUAD
-ok 8 90 deg rotated angle, length, rib
-ok 9 90 deg rotated four ramps, volume
-ok 10 90 deg rotated selective step merge
-ok 11 90 deg rotated split
-ok 12 90 deg rotated ref 0 all QUAD
-ok 13 90 deg rotated ref 1 all QUAD
-ok 14 90 deg rotated ref 2 all QUAD
-ok 15 120 deg axis aligned angle, length, rib
-ok 16 120 deg axis aligned four ramps, volume
-ok 17 120 deg axis aligned selective step merge
-ok 18 120 deg axis aligned split
-ok 19 120 deg axis aligned ref 0 all QUAD
-ok 20 120 deg axis aligned ref 1 all QUAD
-ok 21 120 deg axis aligned ref 2 all QUAD
-ok 22 120 deg rotated angle, length, rib
-ok 23 120 deg rotated four ramps, volume
-ok 24 120 deg rotated selective step merge
-ok 25 120 deg rotated split
-ok 26 120 deg rotated ref 0 all QUAD
-ok 27 120 deg rotated ref 1 all QUAD
-ok 28 120 deg rotated ref 2 all QUAD
-ok 29 103 deg axis aligned angle, length, rib
-ok 30 103 deg axis aligned four ramps, volume
-ok 31 103 deg axis aligned selective step merge
-ok 32 103 deg axis aligned split
-ok 33 103 deg axis aligned ref 0 all QUAD
-ok 34 103 deg axis aligned ref 1 all QUAD
-ok 35 103 deg axis aligned ref 2 all QUAD
-ok 36 103 deg rotated angle, length, rib
-ok 37 103 deg rotated four ramps, volume
-ok 38 103 deg rotated selective step merge
-ok 39 103 deg rotated split
-ok 40 103 deg rotated ref 0 all QUAD
-ok 41 103 deg rotated ref 1 all QUAD
-ok 42 103 deg rotated ref 2 all QUAD
-ok 43 135 deg axis aligned angle, length, rib
-ok 44 135 deg axis aligned four ramps, volume
-ok 45 135 deg axis aligned selective step merge
-ok 46 135 deg axis aligned split
-ok 47 135 deg axis aligned ref 0 all QUAD
-ok 48 135 deg axis aligned ref 1 all QUAD
-ok 49 135 deg axis aligned ref 2 all QUAD
-ok 50 135 deg rotated angle, length, rib
-ok 51 135 deg rotated four ramps, volume
-ok 52 135 deg rotated selective step merge
-ok 53 135 deg rotated split
-ok 54 135 deg rotated ref 0 all QUAD
-ok 55 135 deg rotated ref 1 all QUAD
-ok 56 135 deg rotated ref 2 all QUAD
-ok 57 75 deg axis aligned angle, length, rib
-ok 58 75 deg axis aligned four ramps, volume
-ok 59 75 deg axis aligned selective step merge
-ok 60 75 deg axis aligned split
-ok 61 75 deg axis aligned ref 0 all QUAD
-ok 62 75 deg axis aligned ref 1 all QUAD
-ok 63 75 deg axis aligned ref 2 all QUAD
-ok 64 75 deg rotated angle, length, rib
-ok 65 75 deg rotated four ramps, volume
-ok 66 75 deg rotated selective step merge
-ok 67 75 deg rotated split
-ok 68 75 deg rotated ref 0 all QUAD
-ok 69 75 deg rotated ref 1 all QUAD
-ok 70 75 deg rotated ref 2 all QUAD
-ok 71 maximum step limit applied
-ok 72 merge disabled
-ok 73 rectify disabled
-ok 74 midpoint differs from volume method
-ok 75 disabled ties create a rejected, disconnected mesh
-ok 76 strict threshold rejects elements
-ok 77 triangular rib quad subdivision
-ok 78 uniform unrestrained Auto reference
-ok 79 reject open solid
-ok 80 staged run stops after replace
-ok 81 missing NX logged, verified outputs retained
-ok 82 3.7 PRT promote defaults
-ok 83 STEP/STP dispatch
-ok 84 NX independent demo/POLY
-ok 85 bypass for precleaned PRT
-ok 86 3.7 standalone modes
-ok 87 reject invalid 3.7 mode or limits
-ok 88 reject invalid 3.7 mode or limits
-ok 89 reject invalid 3.7 mode or limits
-ok 90 reject invalid 3.7 mode or limits
-ok 91 reject invalid 3.7 mode or limits
-ok 92 review reads only final before+after assets
-ok 93 invalid review header
-ok 94 ignore uncommitted live row
-ok 95 draft uses .d and no result
-ok 96 idle read and draft exclusion
-ok 97 replace draft with final pair
-ok 98 preview never exposes a result
-ok 99 explicit same geometry flag
-ok 100 failed output never shown
-ok 101 do not match same basename
-ok 102 Windows path comparison
-PASS: 102 checks
+ok 1 compound bevel volume, no inferred LIGHT
+ok 2 untagged multi-level steps removed without height cap, including at rib
+ok 3 only real width corners, end faces and rib station remain
+ok 4 source profiles and width records intact
+ok 5 large thickness change still fails physical validation
+ok 6 second merge is idempotent
+ok 7 raised pad and triangular crown trimmed to common flanking plane
+ok 8 explicit keep/contact protected
+ok 9 free taper preserved
+ok 10 12 subdivisions per flange collapse to two ends
+ok 11 12 step records yield the same five quad blocks on each flange
+ok 12 12 width records are copied before simplification
+ok 13 48 subdivisions per flange collapse to two ends
+ok 14 48 step records yield the same five quad blocks on each flange
+ok 15 48 width records are copied before simplification
+ok 16 96 subdivisions per flange collapse to two ends
+ok 17 96 step records yield the same five quad blocks on each flange
+ok 18 96 width records are copied before simplification
+ok 19 strip preserves wall count when split into shorter patches
+ok 20 strip joined across all split faces
+ok 21 channel preserves wall count when split into shorter patches
+ok 22 channel joined across all split faces
+ok 23 90 deg axis aligned angle, length, rib
+ok 24 90 deg axis aligned four ramps, volume
+ok 25 90 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 26 90 deg axis aligned no residual step cuts
+ok 27 90 deg axis aligned ref 0 all QUAD
+ok 28 90 deg axis aligned ref 1 all QUAD
+ok 29 90 deg axis aligned ref 2 all QUAD
+ok 30 90 deg rotated angle, length, rib
+ok 31 90 deg rotated four ramps, volume
+ok 32 90 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 33 90 deg rotated no residual step cuts
+ok 34 90 deg rotated ref 0 all QUAD
+ok 35 90 deg rotated ref 1 all QUAD
+ok 36 90 deg rotated ref 2 all QUAD
+ok 37 120 deg axis aligned angle, length, rib
+ok 38 120 deg axis aligned four ramps, volume
+ok 39 120 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 40 120 deg axis aligned no residual step cuts
+ok 41 120 deg axis aligned ref 0 all QUAD
+ok 42 120 deg axis aligned ref 1 all QUAD
+ok 43 120 deg axis aligned ref 2 all QUAD
+ok 44 120 deg rotated angle, length, rib
+ok 45 120 deg rotated four ramps, volume
+ok 46 120 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 47 120 deg rotated no residual step cuts
+ok 48 120 deg rotated ref 0 all QUAD
+ok 49 120 deg rotated ref 1 all QUAD
+ok 50 120 deg rotated ref 2 all QUAD
+ok 51 103 deg axis aligned angle, length, rib
+ok 52 103 deg axis aligned four ramps, volume
+ok 53 103 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 54 103 deg axis aligned no residual step cuts
+ok 55 103 deg axis aligned ref 0 all QUAD
+ok 56 103 deg axis aligned ref 1 all QUAD
+ok 57 103 deg axis aligned ref 2 all QUAD
+ok 58 103 deg rotated angle, length, rib
+ok 59 103 deg rotated four ramps, volume
+ok 60 103 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 61 103 deg rotated no residual step cuts
+ok 62 103 deg rotated ref 0 all QUAD
+ok 63 103 deg rotated ref 1 all QUAD
+ok 64 103 deg rotated ref 2 all QUAD
+ok 65 135 deg axis aligned angle, length, rib
+ok 66 135 deg axis aligned four ramps, volume
+ok 67 135 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 68 135 deg axis aligned no residual step cuts
+ok 69 135 deg axis aligned ref 0 all QUAD
+ok 70 135 deg axis aligned ref 1 all QUAD
+ok 71 135 deg axis aligned ref 2 all QUAD
+ok 72 135 deg rotated angle, length, rib
+ok 73 135 deg rotated four ramps, volume
+ok 74 135 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 75 135 deg rotated no residual step cuts
+ok 76 135 deg rotated ref 0 all QUAD
+ok 77 135 deg rotated ref 1 all QUAD
+ok 78 135 deg rotated ref 2 all QUAD
+ok 79 75 deg axis aligned angle, length, rib
+ok 80 75 deg axis aligned four ramps, volume
+ok 81 75 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 82 75 deg axis aligned no residual step cuts
+ok 83 75 deg axis aligned ref 0 all QUAD
+ok 84 75 deg axis aligned ref 1 all QUAD
+ok 85 75 deg axis aligned ref 2 all QUAD
+ok 86 75 deg rotated angle, length, rib
+ok 87 75 deg rotated four ramps, volume
+ok 88 75 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 89 75 deg rotated no residual step cuts
+ok 90 75 deg rotated ref 0 all QUAD
+ok 91 75 deg rotated ref 1 all QUAD
+ok 92 75 deg rotated ref 2 all QUAD
+ok 93 maximum step limit applied
+ok 94 merge disabled
+ok 95 rectify disabled
+ok 96 midpoint differs from volume method
+ok 97 each split patch is a separate four-sided sheet
+ok 98 saved and reloaded split geometry, thickness, orientation and offsets
+ok 99 matching GRID chains on entire edges, including three-way rib
+ok 100 reject zero-thickness saved patch
+ok 101 point contact alone does not create a joint
+ok 102 reject duplicate split faces
+ok 103 disabled ties create a rejected, disconnected mesh
+ok 104 strict threshold rejects elements
+ok 105 triangular rib quad subdivision
+ok 106 uniform unrestrained Auto reference
+ok 107 reject open solid
+ok 108 staged run stops after replace
+ok 109 missing NX logged, verified outputs retained
+ok 110 3.7 PRT promote defaults
+ok 111 relative PRT uses its own parent
+ok 112 new PRT refreshes search folder
+ok 113 pair keeps input and nested component folders
+ok 114 STEP uses input folder
+ok 115 demo and standalone poly have no CAD references
+ok 116 STEP/STP dispatch
+ok 117 NX independent demo/POLY
+ok 118 bypass for precleaned PRT
+ok 119 3.7 standalone modes
+ok 120 reject invalid 3.7 mode or limits
+ok 121 reject invalid 3.7 mode or limits
+ok 122 reject invalid 3.7 mode or limits
+ok 123 reject invalid 3.7 mode or limits
+ok 124 reject invalid 3.7 mode or limits
+ok 125 review reads only final before+after assets
+ok 126 invalid review header
+ok 127 ignore uncommitted live row
+ok 128 draft uses .d and no result
+ok 129 idle read and draft exclusion
+ok 130 replace draft with final pair
+ok 131 preview never exposes a result
+ok 132 explicit same geometry flag
+ok 133 failed output never shown
+ok 134 do not match same basename
+ok 135 Windows path comparison
+PASS: 135 checks

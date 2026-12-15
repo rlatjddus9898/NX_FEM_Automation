@@ -46,11 +46,12 @@ static class Deck {
    foreach(var q in m.Q){
     Card(w,"CQUAD4",q.Id,q.Pid,q.N[0],q.N[1],q.N[2],q.N[3],0.0,q.Offset*.001);
     string key=q.Pid+"_"+G.F(q.Offset);if(!groups.ContainsKey(key))groups[key]=groups.Count+1;
-    nx.WriteLine("Q|"+q.Id+"|"+groups[key]+"|"+G.F(q.T)+"|"+G.F(q.Offset)+"|"+string.Join("|",q.N));
+    nx.WriteLine("Q|"+q.Id+"|"+groups[key]+"|"+G.F(q.T)+"|"+G.F(q.Offset)+"|"+string.Join("|",q.N)+"|"+q.PatchId);
     qc.WriteLine(G.Csv(q.Id,q.Region,q.X,q.Pid,q.T,q.Offset,q.Min,q.Aspect,q.Skew,q.Jac,q.Warp,q.Area,q.Good?"PASS":"FAIL"));
    }
    w.WriteLine("ENDDATA");
   }
+  File.WriteAllLines(Path.Combine(dir,"mating.txt"),m.Mates,G.Utf);
   File.WriteAllLines(Path.Combine(dir,"interfaces.csv"),m.Pairs,G.Utf);
  }
 }
@@ -125,7 +126,7 @@ static class Report {
     r.WriteLine("<table><tr><th>항목</th><th>최악값</th><th>허용 한계</th></tr>");
     metric("Aspect ratio",mesh.Q.Max(q=>q.Aspect),cfg.Aspect,"");metric("Skew",mesh.Q.Max(q=>q.Skew),cfg.Skew,"°");metric("Warpage",mesh.Q.Max(q=>q.Warp),cfg.Warp,"°");
     r.WriteLine("<tr><td>최소 scaled Jacobian</td><td>"+Num(mesh.Q.Min(q=>q.Jac))+"</td><td>≥ "+cfg.Jac+"</td></tr><tr><td>최소 모서리</td><td>"+Num(mesh.Q.Min(q=>q.Min))+" mm</td><td>≥ "+cfg.MinEdge+" mm</td></tr></table>");
-    r.WriteLine("<p>공유 경계 "+mesh.Joined+" &nbsp; · &nbsp; 미접합 "+mesh.Unpaired+" &nbsp; · &nbsp; 연결 성분 "+mesh.Components+" &nbsp; · &nbsp; 중복 노드 "+mesh.Duplicates+" &nbsp; · &nbsp; 고립 노드 "+mesh.Orphans+"</p>");
+    r.WriteLine("<p>Mesh Mating "+mesh.Mates.Count+"쌍 · 공유 경계 "+mesh.Joined+" &nbsp; · &nbsp; 미접합 "+mesh.Unpaired+" &nbsp; · &nbsp; 연결 성분 "+mesh.Components+" &nbsp; · &nbsp; 중복 노드 "+mesh.Duplicates+" &nbsp; · &nbsp; 고립 노드 "+mesh.Orphans+"</p>");
     r.WriteLine("<small>Skew는 내각과 90°의 최대 편차입니다. Jacobian은 코너에서 정규화한 부호 있는 면적의 최솟값입니다. Warpage는 두 대각선 기준 삼각형 법선의 최대 편차입니다.</small>");
    }
    r.WriteLine("<h2>상세 자료</h2>");

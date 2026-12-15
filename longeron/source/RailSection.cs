@@ -44,7 +44,14 @@ partial class Job {
      sh.Patches.Add(new Patch{Region="F"+(k+1),X=0,Inner=inner,T=thick[k],U=thick[k],
       Normal=normals[k]*(inner&&bl<al?-1:1),P=new[]{first,first+sweep,end+sweep,end}});
     }
-    return sh;
+    var cuts=Shell.Blocks(new List<double>{0,len},sh.Patches.Min(x=>x.Length(1)),cfg);
+    var faces=new List<Patch>();
+    foreach(Patch patch in sh.Patches)for(int j=1;j<cuts.Count;j++){
+     double u=cuts[j-1]/len,v=cuts[j]/len;
+     faces.Add(new Patch{Region=patch.Region,X=cuts[j-1],T=patch.T,U=patch.U,Inner=patch.Inner,Normal=patch.Normal,
+      P=new[]{patch.Map(u,0),patch.Map(v,0),patch.Map(v,1),patch.Map(u,1)}});
+    }
+    sh.Patches=faces;return sh;
    }
   }
   return null;
@@ -52,10 +59,14 @@ partial class Job {
  bool Prismatic(List<Solid> source){
   Shell=ConstantSection(source,Cfg);
   if(Shell==null)return false;
-  Export(0,source);Export(4,Shell.Geometry());
+  Export(0,source);Export(3,source);Export(4,Shell.Geometry());
   Audit.Warn("이름 일치 • 일정한 두께의 직선 레일 단면을 별도로 확인했습니다.");
   string side=Shell.Patches[0].Inner?"Inner":"Mid";
   if(Cfg.Reference==0&&side=="Mid")Audit.Warn("유일한 내측면이 없어 중앙면을 사용했습니다.");
+  if(Cfg.Stage<5){
+   Status="이상화 완료";Shell.Write(PathOf("shell.map"));
+   Log(Status+" · 분할 기준면 "+Shell.Patches.Count+"개");return true;
+  }
   Mesh=Mesh.Generate(Shell,Cfg,Audit);Deck.Save(Dir,Mesh,Cfg);
   double vol=source[0].Vol,eq=Mesh.Q.Sum(q=>q.T*q.Area),err=Math.Abs(G.Pct(vol,eq));
   Failed=!Mesh.Good||err>Cfg.ShellTol;

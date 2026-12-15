@@ -7,7 +7,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Longeron")]
 [assembly:AssemblyProduct("Longeron CAD & QUAD")]
 [assembly:AssemblyDescription("Planar shell meshing and NX Open journal launcher")]
-[assembly:AssemblyVersion("2.2.0.0")]
+[assembly:AssemblyVersion("2.3.0.0")]
 namespace Longeron {
 static class Program {
  [STAThread] public static int Main(string[] args){
@@ -18,7 +18,7 @@ static class Program {
   }
   Job job=new Job();
   try{
-   var settings=new Settings{Output=Path.Combine(Environment.CurrentDirectory,"Longeron_results")};
+   var settings=new Settings();
    for(int i=0;i<args.Length;i++)switch(args[i]){
     case "--input":settings.Input=Path.GetFullPath(args[++i]);break;
     case "--demo":settings.Input="demo"+args[++i];break;
@@ -38,7 +38,11 @@ static class Program {
     case "--cleanup":settings.Cleaner=Path.GetFullPath(args[++i]);settings.CleanupMode=Settings.Legacy;break;
     case "--cleaned":settings.CleanupMode=Settings.Cleaned;break;
     case "--preview":settings.CleanupMode=Settings.Preview;break;
-    case "--idealize-only":settings.CleanupMode=Settings.Only;break;
+    case "--idealize":
+    case "--idealize-only":settings.CleanupMode=Settings.Chain;break;
+    case "--fem-only":settings.CleanupMode=Settings.FemOnly;break;
+    case "--batch":settings.CleanupMode=Settings.Batch;break;
+    case "--cleanup-only":settings.CleanupMode=Settings.Only;break;
     case "--hole":settings.Hole=G.D(args[++i]);break;
     case "--blend":settings.Blend=G.D(args[++i]);break;
     case "--engraving":settings.Engraving=G.D(args[++i]);break;
@@ -49,7 +53,8 @@ static class Program {
     case "--no-promote":settings.Promote=false;break;
     default:throw new Exception("지원하지 않는 옵션 "+args[i]);
    }
-   if(settings.Cad&&string.IsNullOrWhiteSpace(settings.Runner))settings.Runner=Job.GuessRunner();
+   if(settings.Cad&&settings.CleanupMode==Settings.Chain&&settings.Fem)
+    settings.CleanupMode=settings.Prt?Settings.Batch:Settings.FemOnly;
    job.Execute(settings,Console.WriteLine);return job.Failed?2:0;
   }catch(Exception ex){Console.Error.WriteLine(ex.Message);return 1;}
  }

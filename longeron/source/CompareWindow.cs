@@ -18,7 +18,7 @@ partial class MainWindow {
  string selectedSource="";
  string info="",meshInfo="";
  void ComparisonControls(){
-  preview=Btn(right,"입력 미리보기",118,12,127,34,()=>BeginJob(true),true);
+  preview=Btn(right,"입력 미리보기",118,12,127,34,()=>BeginJob(Settings.Preview));
   loadReview=Btn(right,"비교 열기",253,12,100,34,OpenReview);
   scene=Choice(right,new[]{"입력 파일 선택"},365,16,260,0);
   scene.DropDownWidth=510;
@@ -62,11 +62,6 @@ partial class MainWindow {
   after.LoadScene(null,null,null,"");quads.LoadScene(null,null,null,"");
   info=meshInfo="";Mode(1);
  }
- void UpdatePreviewButton(){
-  preview.Enabled=run.Enabled&&CadFile();
-  preview.BackColor=preview.Enabled?teal:paper;
-  preview.Text=!run.Enabled&&active!=null&&active.Cfg!=null&&active.Cfg.CleanupMode==Settings.Preview?"읽는 중…":"입력 미리보기";
- }
  void ShowAsset(SceneView pane,ReviewScene data,string title){
   if(data==null)return;
   try{pane.LoadReview(data);pane.Label=title+(pane.Label.Contains("5,000")?"   ·   5,000개 표시":"");}
@@ -82,55 +77,49 @@ partial class MainWindow {
   ClearViews("");
   if(item!=null){
    ShowAsset(view,item.Before,"입력 형상   ·   "+item.Name);
-   string title=item.Same?"변경 없음":part!=null?Path.GetFileName(part.Prt):item.State=="partial"?"3.7 일부 처리":"3.7 정리 후";
-   ShowAsset(after,item.After,"출력 형상   ·   "+title);
-   string state=item.Preview?"입력 미리보기":item.Draft?"출력 대기 중":item.Same?"변경 없음":item.State=="partial"?"일부 처리":
-    item.State=="error"?"저장 실패":item.State=="stopped"?"중지":!after.HasData?"출력 형상 없음":!view.HasData?"입력 형상 없음":part!=null?"PRT + FEM":"3.7 형상";
-   info=state+"      /      "+item.Summary;
-   if(!item.Draft&&!item.Preview&&(item.State=="error"||!after.HasData||!view.HasData||item.Summary.Contains("경고")))
-    log.AppendText(item.Name+"   "+item.Message+"\r\n");
-   if(!view.HasData&&!after.HasData)view.LoadScene(null,null,null,"비교 파일을 확인하세요");
+   if(part==null){
+    string title=item.Same?"변경 없음":item.State=="partial"?"일부 처리":"형상 처리 후";
+    ShowAsset(after,item.After,"출력 형상   ·   "+title);
+    string state=item.Preview?"입력 미리보기":item.Draft?"출력 대기 중":item.Same?"변경 없음":item.State=="partial"?"일부 처리":
+     item.State=="error"?"저장 실패":item.State=="stopped"?"중지":!after.HasData?"출력 형상 없음":!view.HasData?"입력 형상 없음":"형상 처리";
+    info=state+"      /      "+item.Summary;
+    if(!item.Draft&&!item.Preview&&(item.State=="error"||!after.HasData||!view.HasData||item.Summary.Contains("경고")))
+     log.AppendText(item.Name+"   "+item.Message+"\r\n");
+   }
   }
   if(part!=null){
-   if(!after.HasData)try{
-    var solids=Solid.Read(Path.Combine(part.Work,"source.poly"));
-    after.LoadScene(part.Orientation,solids,null,"출력 형상   ·   PRT 경계");
-   }catch(Exception ex){log.AppendText(ex.Message+"\r\n");}
-   if(item==null)info="입력 표시 자료 없음   ·   "+part.Note;
+   // The 3.7 preview precedes step removal and splitting. Show the final shell here.
+   if(part.Idealized!=null&&part.Idealized.Count>0){
+    after.LoadScene(part.Orientation,part.Idealized,null,"이상화   ·   "+Path.GetFileName(part.Prt));
+    info="분할 면 "+part.Idealized.Sum(s=>s.Faces.Count)+"개   /   "+part.Reason;
+   }else{
+    ShowAsset(after,item==null?null:item.After,"분할 전 형상");
+    info="분할 형상 표시 자료 없음   ·   "+part.Note;
+   }
    view.Align(part.Orientation);after.Align(part.Orientation);
-   try{
+   if(!string.IsNullOrWhiteSpace(part.Fem))try{
     quads.LoadScene(part.Orientation,null,part.Display(),"QUAD   ·   "+Path.GetFileName(part.Fem));
     meshInfo=part.Note+"   /   "+part.Reason;
    }catch(Exception ex){log.AppendText(ex.Message+"\r\n");}
-  }else if(item==null&&active!=null&&active.Scenes.Count>0){
-   i=Array.IndexOf(Job.Stages,scene.SelectedItem as string);if(i<0)return;
-   var data=active.Scenes;
-   view.LoadScene(active.Start,data[0],null,"입력 형상   ·   "+(active.Cfg.Cad?"정리 후 경계":"원본"));
-   Mesh m=i==5?active.Mesh:null;
-   var shapes=i<data.Count?data[i]:null;
-   if(i>0&&shapes!=null)after.LoadScene(active.Start,shapes,null,"출력 형상   ·   "+Job.Stages[i]);
-   if(m!=null){
-    after.LoadScene(active.Start,null,m,"출력 형상   ·   QUAD");
-    quads.LoadScene(active.Start,null,m,"QUAD   ·   "+m.Q.Count+"개 요소");
-    info=meshInfo=m.Nodes.Count+" 노드    /    "+m.Q.Count+" QUAD    /    연결 성분 "+m.Components+"    /    미달 "+m.Failed;
-   }else if(shapes!=null)info=i==4?shapes.Sum(a=>a.Faces.Count)+" 셸 영역   /   "+shapes.Count+" 기준면":shapes.Count+" 솔리드   /   "+shapes.Sum(a=>a.Vol).ToString("N2")+" mm³";
   }
-  Mode(item==null&&part!=null&&quads.HasData?3:0);
+  if(!view.HasData&&!after.HasData&&!quads.HasData)view.LoadScene(null,null,null,"비교 파일을 확인하세요");
+  Mode(quads.HasData?3:0);
  }
  void FillResults(){
+  bool femResult=active.Cfg!=null&&active.Cfg.CleanupMode==Settings.FemOnly;
   var entries=new List<ComparePart>();
-  try{entries=CompareBook.Final(active.ReviewIndex);}
-  catch(Exception e){log.AppendText("3.7 비교 목록 오류 • "+e.Message+"\r\n");}
+  try{entries=CompareBook.Final(femResult&&idealized!=null?idealized.ReviewIndex:active.ReviewIndex);}
+  catch(Exception e){log.AppendText("비교 목록 오류 • "+e.Message+"\r\n");}
   var rows=new List<object>();
   foreach(var part in active.Parts.Where(p=>p.Ready)){
-   var match=entries.FirstOrDefault(c=>c.Rail==null&&ComparePart.Matches(c.Source,part.Master));
+   // FEM jobs receive the generated PRT, whereas the preview index uses the original input path.
+   var prior=femResult?ReadyParts().FirstOrDefault(p=>ComparePart.Matches(p.Prt,part.Prt)):null;
+   string source=prior==null?part.Master:prior.Master;
+   var match=entries.FirstOrDefault(c=>c.Rail==null&&ComparePart.Matches(c.Source,source));
    if(match!=null){match.Rail=part;rows.Add(match);}else rows.Add(part);
   }
-  rows.AddRange(entries.Where(c=>c.Rail==null));
+  if(!femResult)rows.AddRange(entries.Where(c=>c.Rail==null));
   int chosen=0;
-  if(rows.Count==0)chosen=active.Mesh!=null?5:Math.Max(0,active.Scenes.Count-1);
-  for(int k=0;k<active.Scenes.Count;k++)rows.Add(Job.Stages[k]);
-  if(active.Mesh!=null)rows.Add(Job.Stages[5]);
   if(!following){
    int prior=rows.FindIndex(o=>o is ComparePart&&ComparePart.Matches(((ComparePart)o).Source,selectedSource));
    if(prior>=0)chosen=prior;
@@ -176,7 +165,7 @@ partial class MainWindow {
   catch(Exception e){if(live!=null)log.AppendText("미리보기 확인   "+e.Message+"\r\n");live=null;}
  }
  void OpenReview(){
-  using(var picker=new OpenFileDialog{Filter="NX ASSY 3.7 비교 자료|*.nxcmp",CheckFileExists=true}){
+  using(var picker=new OpenFileDialog{Filter="NX ASSY 3.7 비교 자료|*.nxcmp",CheckFileExists=true,RestoreDirectory=true}){
    if(picker.ShowDialog()!=DialogResult.OK)return;
    try{
     var rows=CompareBook.Final(picker.FileName);

@@ -19,7 +19,10 @@ class PreviewUI {
   Func<string,Button> button=n=>(Button)field(n);
   var view=(Control)field("view");var after=(Control)field("after");
   var modes=(Button[])field("modes");var scene=(ComboBox)field("scene");
-  var run=button("run");var pre=button("preview");
+  var run=button("run");var pre=button("preview");var fem=button("fem");
+  var target=(ComboBox)field("target");var tabs=(TabControl)field("tabs");
+  string input=Path.GetFullPath("입력 자료");
+  Func<string,int> count=pattern=>Directory.GetFiles(input,pattern,SearchOption.TopDirectoryOnly).Length;
   var timer=new Timer{Interval=140};int k=0;bool live=false,draft=false,complete=false;int settle=0;
   Func<int> dots=()=> (int)view.GetType().GetProperty("PinCount").GetValue(view,null);
   Action<string> shot=n=>{
@@ -29,10 +32,10 @@ class PreviewUI {
     bmp.Save(Path.Combine(args[1],n+".png"),System.Drawing.Imaging.ImageFormat.Png);
    }
   };
-  form.Shown+=(s,e)=>{box("folder").Text="Longeron_results";box("runner").Text=Path.GetFullPath("NXBIN/run_journal.exe");timer.Start();};
+  form.Shown+=(s,e)=>{timer.Start();};
   timer.Tick+=(s,e)=>{
    try{
-    if(!run.Enabled){
+    if((bool)field("busy")){
      settle=3;
      if(k==4){
       if(view.Visible&&modes[1].Enabled)live=true;
@@ -43,14 +46,21 @@ class PreviewUI {
     }
     if(settle>0){settle--;return;}
     switch(k++){
-     case 0:shot("finalhome");box("file").Text="입력 자료/lframe_ASSY.prt";break;
-     case 1:Check(pre.Enabled,"input preview available");pre.PerformClick();break;
+     case 0:
+      Check(tabs.TabPages.Count==2&&tabs.TabPages[0].Text=="작업"&&tabs.TabPages[1].Text=="FEM 설정","only work and FEM settings tabs");
+      Check(!pre.Enabled&&!run.Enabled&&!fem.Enabled,"empty input disables execution");
+      shot("finalhome");box("file").Text=Path.Combine(input,"lframe_ASSY.prt");break;
+     case 1:Check(pre.Enabled&&run.Enabled&&!fem.Enabled,"source enables preview and idealization only");
+      Check(box("folder").Text==input,"input directory selected automatically");pre.PerformClick();break;
      case 2:Check(view.Visible&&dots()==7&&!after.Visible&&!modes[2].Enabled,"preview only shows input and 7 candidates");
-      Check(Directory.GetFiles("Longeron_results","*.fem",SearchOption.AllDirectories).Length==0&&Directory.GetFiles("Longeron_results","*_i.prt",SearchOption.AllDirectories).Length==0,"no PRT or FEM published by preview");
+      Check(count("*.fem")==0&&count("*_i.prt")==0,"no PRT or FEM published by preview");
       shot("input");break;
-     case 3:Check(run.Text=="이상화 및 FEM 생성","normal run still selected");run.PerformClick();break;
+     case 3:Check(run.Text=="이상화 실행"&&fem.Text=="FEM 생성","independent action buttons");
+      run.PerformClick();break;
      case 4:Check(live&&draft&&complete,"input, draft markers and verified output during the run");
-      Check(scene.Items.Count==3&&view.Visible&&after.Visible&&dots()==7&&modes[3].Enabled,"source matched with the correct output and mesh");
+      Check(scene.Items.Count==3&&view.Visible&&after.Visible&&dots()==7&&!modes[3].Enabled,"source and final split result before meshing");
+      Check(count("*_i.prt")==3&&count("*.fem")==0,"idealize saves only split parts");
+      Check(fem.Enabled&&target.Items.Count==4&&target.SelectedIndex==0,"FEM can process all or one idealized part");
       Check(ReferenceEquals(view.GetType().GetField("Eye").GetValue(view),after.GetType().GetField("Eye").GetValue(after)),"shared camera");
       Check(view.Width==after.Width&&view.Height==after.Height,"equal viewports");
       var eye=view.GetType().GetField("Eye").GetValue(view);
@@ -61,15 +71,25 @@ class PreviewUI {
       button("fit").PerformClick();
       Check((double)eye.GetType().GetField("zoom",flags).GetValue(eye)==1,"fit restores scale");modes[1].PerformClick();break;
      case 5:Check(view.Visible&&!after.Visible,"input alone");modes[2].PerformClick();break;
-     case 6:Check(!view.Visible&&after.Visible,"output alone");modes[3].PerformClick();break;
-     case 7:Check(((Control)field("quads")).Visible,"QUAD alone");shot("mesh");scene.SelectedIndex=1;break;
-     case 8:Check(!modes[1].Enabled&&dots()==0&&modes[2].Enabled,"fallback PRT boundary without stale input");
+     case 6:Check(!view.Visible&&after.Visible,"output alone");shot("split");scene.SelectedIndex=1;break;
+     case 7:Check(!modes[1].Enabled&&dots()==0&&modes[2].Enabled,"no stale input when only output is available");
       scene.SelectedIndex=0;modes[0].PerformClick();((CheckBox)field("pins")).Checked=false;
       form.Size=form.MinimumSize;break;
-     case 9:Check(view.Visible&&after.Visible&&!((CheckBox)field("pins")).Checked,"comparison at minimum size");shot("small");
-      form.ClientSize=new Size(1250,820);((ComboBox)field("source")).SelectedIndex=0;run.PerformClick();break;
-     case 10:Check(scene.Items.Count==6&&view.Visible&&after.Visible,"demo stage pair");scene.SelectedIndex=3;break;
-     case 11:Check(view.Visible&&after.Visible,"split stage comparison");shot("split");timer.Stop();form.Close();break;
+     case 8:Check(view.Visible&&after.Visible&&!((CheckBox)field("pins")).Checked,"comparison at minimum size");shot("small");
+      form.ClientSize=new Size(1250,820);target.SelectedIndex=1;fem.PerformClick();break;
+     case 9:
+      Check(scene.Items.Count==1&&count("*.fem")==1&&count("*_i.prt")==3,"only selected idealized part was meshed");
+      Check(modes[3].Enabled&&((Control)field("quads")).Visible,"QUAD shown after FEM generation");shot("mesh");
+      target.SelectedIndex=0;fem.PerformClick();break;
+     case 10:
+      Check(scene.Items.Count==3&&count("*.fem")==4,"all parts meshed and earlier FEM preserved");
+      box("file").Text=Path.Combine(input,"Longeron-B_i.prt");break;
+     case 11:
+      Check(!run.Enabled&&!pre.Enabled&&fem.Enabled&&target.Items.Count==1,"existing PRT enables direct FEM only");
+      fem.PerformClick();break;
+     case 12:
+      Check(((Control)field("quads")).Visible&&count("*.fem")==5&&count("*_i.prt")==3,"direct FEM preserves PRT files");
+      timer.Stop();form.Close();break;
     }
    }catch(Exception ex){Console.Error.WriteLine(ex+"\n"+box("log").Text);timer.Stop();Environment.ExitCode=1;form.Close();}
   };Application.Run(form);

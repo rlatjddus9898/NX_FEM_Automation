@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT/'dist'
 ALIAS = 'Longeron.exe'
 KIT = 'Longeron_TestKit.zip'
-VERSION = '2.2'
+VERSION = '2.3'
 SMALL = f'Longeron_{VERSION}_Windows.zip'
 EXE = f'Longeron_{VERSION}.exe'
 JOURNAL = 'NX_Assy_37.py'
@@ -25,7 +25,7 @@ JOURNAL_SHA = '48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03'
 OUTPUTS = (EXE, ALIAS, SMALL, KIT)
 EXAMPLES = ('source.poly','00_source.step','02_rectified.step','03_replaced.step',
             '04_split.step','05_sheets.step','06_longeron.bdf','sections.csv',
-            'interfaces.csv','shell_regions.csv','stations.csv','changes.csv','quality.csv')
+            'interfaces.csv','mating.txt','nx_mesh.txt','shell_regions.csv','stations.csv','changes.csv','quality.csv')
 
 
 def sha(data):
@@ -107,7 +107,7 @@ def compile_app(files, tmp):
         command(tmp,*base,'-target:exe','-main:Longeron.Tests','-out:Tests.exe',*cs,'src/Tests.cs')
         report = command(tmp,'mono','Tests.exe')
     passed = re.search(r'PASS: (\d+) checks',report)
-    check(passed and int(passed[1])>=107,'Incomplete core test run')
+    check(passed and int(passed[1])>=135,'Incomplete core test run')
     env = dict(os.environ,LONGERON_TEST_EXE=str(exe))
     tests = command(ROOT,sys.executable,'checks/scripts/test_idealize.py',env=env)
     check('Ran 11 tests' in tests and 'OK' in tests,'3.7 checks failed')
