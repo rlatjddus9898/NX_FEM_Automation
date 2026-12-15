@@ -37,6 +37,7 @@ internal static class QuickFemTests
                         File.WriteAllText(Path.Combine(folder, "materials.applied"), "OK");
                     break;
                 case "verify":
+                    Tests.Assert(plus.Contains("WorkPart=") && plus.EndsWith("_layers.prt"), "FEM 연결 경로 전달");
                     if (FailVerify || !File.Exists(src)) throw new Exception("모의 재확인 실패");
                     break;
                 default: throw new Exception(act);
@@ -46,6 +47,12 @@ internal static class QuickFemTests
 
     public static void Run(string folder, Action<string> log)
     {
+        Tests.Assert(Flow.RetryLoad("Direct", "Nested", false) && Flow.RetryLoad("Nested", "AsSaved", false)
+                     && Flow.RetryLoad("Direct", "Previous", false) && !Flow.RetryLoad("AsSaved", "Nested", false)
+                     && !Flow.RetryLoad("Nested", "Nested", false) && !Flow.RetryLoad("Direct", "Nested", true)
+                     && !Flow.RetryLoad("Direct", "Unknown", false) && !Flow.RetryLoad("Previous", "AsSaved", false),
+                     "로드 재시도 순서와 기존 파일 보호");
+        log("PASS  로드 재시도 · 하위 폴더 / 저장 경로 / 중복 실행 차단 / 출력 보호");
         string a = Directory.CreateDirectory(Path.Combine(folder, "첫 패널")).FullName;
         string b = Directory.CreateDirectory(Path.Combine(folder, "두 번째")).FullName;
         string input = Path.Combine(a, "part_i.prt");

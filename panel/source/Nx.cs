@@ -96,25 +96,87 @@ public class PanelJournal
                  "NX Save 오류");
         }
     }
-    static void Loaded(PartLoadStatus st)
+    // Only the initial open is retryable. Each attempt runs in a new NX process,
+    // so an earlier partial assembly can never satisfy a later component lookup.
+    sealed class LoadRetry : Exception
+    {
+        public readonly string Next;
+        public LoadRetry(string next, string why) : base(why) { Next = next; }
+    }
+    static string LoadStrategy()
+    {
+        string mode = Val("LoadStrategy");
+        return mode == "" ? "Direct" : mode;
+    }
+    static Exception LoadFailure(string why, bool missing)
+    {
+        string mode = LoadStrategy();
+        string message = why + " · 상세 기록 " + FileAt("nx.log");
+        if (missing && (mode == "Direct" || mode == "Nested"))
+            return new LoadRetry(mode == "Direct" ? "Nested" : "AsSaved", message);
+        return new Exception(message);
+    }
+    static void Loaded(PartLoadStatus st, string phase, bool opening)
     {
         if (st == null)
             return;
         using (st)
         {
+            string missing = null, fatal = null;
+            int failures = 0;
             for (int i = 0; i < st.NumberUnloadedParts; i++)
-                Log(st.GetPartName(i) + " " + st.GetStatusDescription(i));
-            Need(st.NumberUnloadedParts == 0, "일부 부품 로드 실패");
+            {
+                int code = st.GetStatus(i);
+                string name = "", reason = "";
+                try { name = st.GetPartName(i); }
+                catch (NXException ex) { Log("파일명 조회 실패 · " + ex.Message); }
+                try { reason = st.GetStatusDescription(i) ?? ""; }
+                catch (NXException ex) { reason = "상태 설명 조회 실패 · " + ex.Message; }
+                string detail = phase + " · NX " + code + " · " +
+                                (String.IsNullOrWhiteSpace(name) ? "(파일명 없음)" : name) + " · " + reason;
+                Log(detail);
+                bool notFound = code == 641044 ||
+                    (reason.IndexOf("find file using current search options", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                     reason.IndexOf("unloaded", StringComparison.OrdinalIgnoreCase) >= 0);
+                // Like the 3.7 idealizer, distinguish read-only notifications from failed loads.
+                if (!notFound && (code == 0 || code == 641058)) continue;
+                failures++;
+                if (notFound) missing = missing ?? detail;
+                else fatal = fatal ?? detail;
+            }
+            if (failures != 0)
+                throw LoadFailure("부품 로드 실패 " + failures + "건 · " + (fatal ?? missing),
+                                  opening && fatal == null);
+        }
+    }
+    static bool SamePath(string actual, string expected)
+    {
+        return !String.IsNullOrWhiteSpace(actual) && !String.IsNullOrWhiteSpace(expected) &&
+               String.Equals(Path.GetFullPath(actual), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);
+    }
+    static BasePart OpenDocument(string path, bool isFem)
+    {
+        string phase = (isFem ? "FEM 재열기" : "PRT 열기") + " · " + Path.GetFileName(path);
+        Log(phase + " · " + path);
+        try
+        {
+            PartLoadStatus st;
+            BasePart doc = isFem ? session.Parts.OpenBaseDisplay(path, out st) : session.Parts.OpenDisplay(path, out st);
+            Loaded(st, phase, true);
+            Need(doc != null && SamePath(doc.FullPath, path), phase + " · 요청한 파일과 NX가 연 파일이 다릅니다.");
+            if (!doc.IsFullyLoaded)
+                Loaded(doc.LoadFully(), phase + " · 전체 로드", true);
+            Need(doc.IsFullyLoaded, phase + " · 부분 로드 상태입니다. " + path);
+            return doc;
+        }
+        catch (NXException e)
+        {
+            throw LoadFailure(phase + " · NX " + e.ErrorCode + " · " + e.Message, e.ErrorCode == 641044);
         }
     }
     static Part Open(string path)
     {
-        PartLoadStatus st;
-        var p = session.Parts.OpenDisplay(path, out st);
-        Loaded(st);
-        if (!p.IsFullyLoaded)
-            Loaded(p.LoadFully());
-        return p;
+        return (Part)OpenDocument(path, false);
     }
     static Unit len, area;
     static void CheckUnits()
@@ -193,7 +255,8 @@ public class PanelJournal
         Part src = c.Prototype as Part;
         Need(src != null, "Component 로드 오류 " + c.DisplayName);
         if (!src.IsFullyLoaded)
-            Loaded(src.LoadThisPartFully());
+            Loaded(src.LoadThisPartFully(), "하위 부품 · " + c.DisplayName, false);
+        Need(src.IsFullyLoaded, "하위 부품 부분 로드 · " + c.DisplayName);
         foreach (Body b in src.Bodies.ToArray().Where(t => t.IsSolidBody))
         {
             Body occ = c.FindOccurrence(b) as Body;
@@ -813,10 +876,14 @@ public class PanelJournal
     }
     static void Verify()
     {
-        PartLoadStatus status;
-        FemPart fem = session.Parts.OpenBaseDisplay(Val("Source"), out status) as FemPart;
-        Loaded(status);
+        FemPart fem = OpenDocument(Val("Source"), true) as FemPart;
         Need(fem != null, "FEM 다시 열기 실패");
+        string expected = Val("WorkPart");
+        Need(File.Exists(expected), "FEM 참조 PRT가 없습니다. " + expected);
+        var linked = fem.AssociatedCadPart;
+        string actualPath = linked == null ? fem.FullPathForAssociatedCadPart : linked.FullPath;
+        Need(SamePath(actualPath, expected), "FEM 참조 PRT 불일치 · 예상 " + expected + " · 실제 " + actualPath);
+        Log("FEM 참조 확인 · " + actualPath);
         using (FENodeLabelMap nodes = fem.BaseFEModel.FenodeLabelMap) using (FEElementLabelMap cells =
                                                                                  fem.BaseFEModel.FeelementLabelMap)
         {
@@ -843,19 +910,18 @@ public class PanelJournal
     }
     // Each journal invocation uses the selected input first. Include generated
     // parts and the original assembly as fallbacks, then restore the NX session.
-    static void WithInputReferences(string action)
+    static void SearchFolders(NXOpen.LoadOptions opts, bool nested, Stack<System.Action> undo)
     {
-        var opts = session.Parts.LoadOptions;
         string[] prior;
         bool[] deep;
         opts.GetSearchDirectories(out prior, out deep);
-        var method = opts.ComponentLoadMethod;
-        bool substitute = opts.AllowSubstitution;
+        prior = prior ?? new string[0];
+        deep = deep ?? new bool[0];
+        Need(prior.Length == deep.Length, "NX 검색 폴더와 하위 폴더 설정 수가 다릅니다.");
         var paths = new List<string>();
         var flags = new List<bool>();
-        Action<string, bool> add = delegate(string value, bool recurse) {
-            if (String.IsNullOrWhiteSpace(value))
-                return;
+        System.Action<string, bool> add = delegate(string value, bool recurse) {
+            if (String.IsNullOrWhiteSpace(value)) return;
             int index = paths.FindIndex(p => String.Equals(p.TrimEnd('\\','/'), value.TrimEnd('\\','/'),
                                                           StringComparison.OrdinalIgnoreCase));
             if (index < 0)
@@ -866,19 +932,64 @@ public class PanelJournal
             else if (recurse)
                 flags[index] = true;
         };
-        add(Val("ReferenceDir"), false);
+        // Do not expand an entire drive or network share, or the user's other NX paths.
+        System.Action<string> addInput = delegate(string value) {
+            if (String.IsNullOrWhiteSpace(value)) return;
+            string folder = Path.GetFullPath(value);
+            bool root = String.Equals(folder.TrimEnd('\\','/'), Path.GetPathRoot(folder).TrimEnd('\\','/'),
+                                      StringComparison.OrdinalIgnoreCase);
+            add(value, nested && !root);
+        };
+        addInput(Val("ReferenceDir"));
         if (Val("Source") != "") add(Path.GetDirectoryName(Val("Source")), false);
         if (Val("WorkPart") != "") add(Path.GetDirectoryName(Val("WorkPart")), false);
-        add(Val("OriginalDir"), false);
+        addInput(Val("OriginalDir"));
         add(dir, false);
-        for (int i = 0; i < prior.Length; i++)
-            add(prior[i], deep[i]);
+        for (int i = 0; i < prior.Length; i++) add(prior[i], deep[i]);
+        for (int i = 0; i < paths.Count; i++)
+            Log("검색 폴더 " + (i + 1) + " · " + paths[i] + (flags[i] ? " (하위 포함)" : ""));
+        undo.Push(delegate { opts.SetSearchDirectories(prior, deep); });
+        opts.SetSearchDirectories(paths.ToArray(), flags.ToArray());
+        opts.ComponentLoadMethod = NXOpen.LoadOptions.LoadMethod.SearchDirectories;
+    }
+    static void WithInputReferences(string action)
+    {
+        string mode = LoadStrategy();
+        Need(mode == "Direct" || mode == "Nested" || mode == "AsSaved" || mode == "Previous",
+             "알 수 없는 부품 검색 방식 · " + mode);
+        Log("로드 방식 · " + mode);
+        var opts = session.Parts.LoadOptions;
+        var undo = new Stack<System.Action>();
         try
         {
+            // Ask NX for all load diagnostics rather than aborting at the first part.
+            // Loaded() must accept every status before any SaveAs or body modification.
+            bool substitute = opts.AllowSubstitution, abort = opts.AbortOnFailure;
+            var detail = opts.PartLoadOption;
+            undo.Push(delegate { opts.AllowSubstitution = substitute; });
             opts.AllowSubstitution = false;
-            opts.SetSearchDirectories(paths.ToArray(), flags.ToArray());
-            opts.ComponentLoadMethod = NXOpen.LoadOptions.LoadMethod.SearchDirectories;
-            Log("Reference folder " + paths[0]);
+            undo.Push(delegate { opts.AbortOnFailure = abort; });
+            opts.AbortOnFailure = false;
+            undo.Push(delegate { opts.PartLoadOption = detail; });
+            opts.PartLoadOption = NXOpen.LoadOptions.LoadOption.FullyLoad;
+            if (mode != "Previous")
+            {
+                try
+                {
+                    var method = opts.ComponentLoadMethod;
+                    undo.Push(delegate { opts.ComponentLoadMethod = method; });
+                    if (mode == "AsSaved")
+                        opts.ComponentLoadMethod = NXOpen.LoadOptions.LoadMethod.AsSaved;
+                    else
+                        SearchFolders(opts, mode == "Nested", undo);
+                }
+                catch (Exception ex)
+                {
+                    if (mode == "AsSaved") throw;
+                    throw new LoadRetry("Previous", "NX 검색 폴더 설정 실패 · " + ex.Message);
+                }
+            }
+            Need(!opts.AllowSubstitution, "NX 대체 부품 로드 차단 설정 실패");
             if (action == "fem")
                 Fem();
             else if (action == "verify")
@@ -888,12 +999,13 @@ public class PanelJournal
         }
         finally
         {
-            try { opts.SetSearchDirectories(prior, deep); }
-            finally
+            var errors = new List<string>();
+            foreach (var restore in undo)
             {
-                try { opts.ComponentLoadMethod = method; }
-                finally { opts.AllowSubstitution = substitute; }
+                try { restore(); }
+                catch (Exception e) { errors.Add(e.Message); }
             }
+            if (errors.Count > 0) throw new Exception("NX 로드 옵션 복원 실패 · " + String.Join(" / ", errors.ToArray()));
         }
     }
     public static void Main(string[] args)
@@ -922,6 +1034,9 @@ public class PanelJournal
         {
             Log(e.ToString());
             File.WriteAllText(FileAt("__ACTION__.error"), e.Message, Encoding.UTF8);
+            var retry = e as LoadRetry;
+            if (retry != null && (Val("Output") == "" || !File.Exists(Val("Output"))))
+                File.WriteAllText(FileAt("__ACTION__.retry"), retry.Next, Encoding.UTF8);
         }
     }
 }

@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.14"
+VERSION = "0.15"
 EXE, ALIAS = f"PanelLab_{VERSION}.exe", "PanelLab.exe"
 KIT = "PanelLab_TestKit.zip"
 TEST_EXE = "PanelLabChecks.exe"
@@ -22,7 +22,7 @@ PORTABLE = f"PanelLab_{VERSION}_Win64.zip"
 ARTIFACTS = (EXE, ALIAS, KIT, PORTABLE)
 OUTPUTS = (*ARTIFACTS, "SHA256SUMS", MANIFEST)
 FIXED = {"Build.cmd", "Panel.ico", "Guide.txt", "NX_Assy_37.py", "Example37.txt", "README.txt"}
-CHECKS = ("docs/verification_0.14.txt", "checks/string_api_0.13.txt", "checks/legacy_review_0.13.txt", "checks/comparison_0.13.png",
+CHECKS = ("docs/verification_0.15.txt", "docs/verification_0.14.txt", "checks/string_api_0.13.txt", "checks/legacy_review_0.13.txt", "checks/comparison_0.13.png",
           "docs/verification_0.13.txt", "checks/scripts/test_idealize.py", "checks/idealization_0.12.txt", "checks/journal_0.12.txt",
           "checks/bridge_0.12.txt", "checks/comparison_0.12.png", "docs/verification_0.12.txt", "checks/idealization_0.10.txt",
           "checks/journal_0.11.txt", "checks/removal_0.11.txt", "checks/removal_0.11.png")
@@ -101,7 +101,7 @@ def check_release(binary):
 
 def check_summary(summary):
     required = [f"{i:02d} " for i in range(1, 11)] + [
-        "승인", "NXCM1", "비교", "삭제", "저널", "참조 폴더", "물성 분리", "FEM 생성"]
+        "승인", "NXCM1", "비교", "삭제", "저널", "참조 폴더", "로드 재시도", "물성 분리", "FEM 생성"]
     missing = [name for name in required if "PASS  " + name not in summary]
     if missing:
         raise ValueError("Missing test results: " + ", ".join(missing))

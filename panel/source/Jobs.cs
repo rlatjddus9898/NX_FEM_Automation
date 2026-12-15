@@ -21,7 +21,7 @@ public class Job
                   MasterHash = "", LastCheck = "", Boundary = "";
     public string Comparison = "", LastPreview = "", PreviewReport = "";
     public bool Direct;
-    public string QuickGeometry = "", AssemblyOutput = "";
+    public string QuickGeometry = "", AssemblyOutput = "", OriginalFolder = "";
     public bool HasQuickMesh
     {
         get { return CanGenerate && !String.IsNullOrEmpty(QuickGeometry) && File.Exists(Fem); }
@@ -279,9 +279,49 @@ public partial class Flow
             throw new Exception("중복 출력 파일 " + dst);
         var content = s.Serialize() + "Action=" + act + "\r\nSource=" + src + "\r\nOutput=" + dst +
                       "\r\nDirect=" + direct + "\r\n" + plus;
-        File.WriteAllText(Path.Combine(folder, act + ".ini"), content, Encoding.UTF8);
         string script = InstallJournal(folder, act);
-        log("NX Open · " + act + "  " + Path.GetFileName(src));
+        string strategy = "Direct", prefix = Path.Combine(folder, act);
+        string error = prefix + ".error", retry = prefix + ".retry", ok = prefix + ".ok";
+        for (;;)
+        {
+            Cancelled();
+            if ((dst != "" && (File.Exists(dst) || Directory.Exists(dst))) ||
+                File.Exists(error) || File.Exists(retry) || File.Exists(ok))
+                throw new IOException("기존 NX 결과 또는 상태 파일이 있습니다. " + folder);
+            File.WriteAllText(prefix + ".ini", content + "\r\nLoadStrategy=" + strategy + "\r\n", Encoding.UTF8);
+            log("NX Open · " + act + "  " + Path.GetFileName(src) + "  " + strategy);
+            int exit = JournalProcess(runner, script, folder, act);
+            Cancelled();
+            if (File.Exists(error))
+            {
+                string reason = File.ReadAllText(error).Trim();
+                string next = File.Exists(retry) ? File.ReadAllText(retry).Trim() : "";
+                bool written = File.Exists(ok) || (dst != "" && (File.Exists(dst) || Directory.Exists(dst)));
+                if (!RetryLoad(strategy, next, written))
+                    throw new Exception(act + " · " + reason + Environment.NewLine + "기록 폴더 " + folder);
+                // Only the opening phase can request a retry. Start a fresh NX process
+                // to discard any partially loaded components and preserve diagnostics.
+                File.Move(error, prefix + "." + strategy + ".error");
+                File.Move(retry, prefix + "." + strategy + ".retry");
+                log("참조 부품 다시 찾는 중 · " + next + " · " + reason);
+                strategy = next;
+                continue;
+            }
+            if (exit != 0 || !File.Exists(ok) || File.Exists(retry) ||
+                dst != "" && (!File.Exists(dst) || new FileInfo(dst).Length == 0))
+                throw new Exception(act + " 확인 실패 · " + exit + " · " + prefix + ".stdout.txt");
+            return;
+        }
+    }
+    internal static bool RetryLoad(string current, string next, bool written)
+    {
+        if (written) return false;
+        if (current == "Direct") return next == "Nested" || next == "AsSaved" || next == "Previous";
+        if (current == "Nested") return next == "AsSaved" || next == "Previous";
+        return false;
+    }
+    int JournalProcess(string runner, string script, string folder, string act)
+    {
         var pi = new ProcessStartInfo(runner, "\"" + script + "\"") { WorkingDirectory = folder, UseShellExecute = false,
                                                                   CreateNoWindow = true, RedirectStandardError = true,
                                                                   RedirectStandardOutput = true };
@@ -319,16 +359,8 @@ public partial class Flow
                 }
             }
             p.WaitForExit();
-            File.WriteAllText(Path.Combine(folder, act + ".stdout.txt"), b.ToString(), Encoding.UTF8);
-            Cancelled();
-            string error = Path.Combine(folder, act + ".error");
-            if (File.Exists(error))
-                throw new Exception(act + " · " + File.ReadAllText(error));
-            if (p.ExitCode != 0 || !File.Exists(Path.Combine(folder, act + ".ok")) ||
-                dst != "" && (!File.Exists(dst) || new FileInfo(dst).Length == 0))
-                throw new Exception(act + " 확인 실패 · " + p.ExitCode + " · " +
-                                    b.ToString().Trim().Substring(0, Math.Min(b.ToString().Trim().Length, 480)) + "  " +
-                                    folder);
+            File.AppendAllText(Path.Combine(folder, act + ".stdout.txt"), b.ToString() + Environment.NewLine, Encoding.UTF8);
+            return p.ExitCode;
         }
     }
     public Action<int, string> FemProgress = delegate {};
@@ -379,7 +411,8 @@ public partial class Flow
         if (stem.Length > 2 && stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
             stem = stem.Substring(0, stem.Length - 2);
         string parent = Path.GetDirectoryName(Path.GetFullPath(j.Ideal));
-        string refs = "ReferenceDir=" + parent + "\r\nOriginalDir=" + Path.GetDirectoryName(j.Source) + "\r\n";
+        string origin = Directory.Exists(j.OriginalFolder) ? j.OriginalFolder : Path.GetDirectoryName(j.Source);
+        string refs = "ReferenceDir=" + parent + "\r\nOriginalDir=" + origin + "\r\n";
         string folder = Fresh(quick ? parent : settings.Folder, stem + "_fem");
         log("작업 폴더 · " + folder);
         try
@@ -446,7 +479,7 @@ public partial class Flow
             Run(folder, "fem", "", target, false, refs + "MeshOnly=" + meshOnly + "\r\nWorkPart=" + part);
             check();
             FemProgress(90, "저장된 FEM의 절점과 요소 확인 중");
-            Run(folder, "verify", target, "", false, refs);
+            Run(folder, "verify", target, "", false, refs + "WorkPart=" + part);
             check();
             string stat = Path.Combine(folder, "material-status.txt");
             if (File.Exists(stat))

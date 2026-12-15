@@ -15,8 +15,8 @@ using System.Reflection;
 [assembly:AssemblyTitle("Panel Lab")]
 [assembly:AssemblyProduct("Panel Lab | NX 2007")]
 [assembly:AssemblyDescription("Panel CAD inspection, approval and swept thermal mesh")]
-[assembly:AssemblyVersion("0.14.0.0")]
-[assembly:AssemblyFileVersion("0.14.0.0")]
+[assembly:AssemblyVersion("0.15.0.0")]
+[assembly:AssemblyFileVersion("0.15.0.0")]
 namespace PanelCore
 {
 class Entry
@@ -187,7 +187,7 @@ partial class Home : Form
     public Home()
     {
         data = DataStore.Load();
-        Text = "NX ASSY Idealizer 3.7.7    |    Panel Lab 0.14    ·    NX 2007";
+        Text = "NX ASSY Idealizer 3.7.7    |    Panel Lab 0.15    ·    NX 2007";
         BackColor = Paper;
         ForeColor = Ink;
         Font = Ft(9);
@@ -412,7 +412,7 @@ partial class Home : Form
         DrawList();
         Ready();
         CreateDesk();
-        Log("Panel Lab 0.14   |   NX ASSY 3.7.7 지원   ·   I_PRT에서 바로 FEM을 생성할 수 있습니다.");
+        Log("Panel Lab 0.15   |   NX ASSY 3.7.7 지원   ·   I_PRT에서 바로 FEM을 생성할 수 있습니다.");
         Log("NX 저장 결과는 메시 단계까지 확인합니다. 열물성과 접촉 조건은 별도 검토가 필요합니다.");
     }
     void Phase(Panel p, string t, int y)

@@ -86,6 +86,7 @@ partial class Home
                 if (!Flow.AssemblyIdeals(j.AssemblyOutput).Contains(box.FileName, StringComparer.OrdinalIgnoreCase))
                     throw new Exception("해당 조립품 결과 폴더의 *_i.prt를 선택하세요.");
                 Add(new[] { box.FileName }, true, false);
+                currentJob.OriginalFolder = Path.GetDirectoryName(j.Source);
                 j = currentJob;
             }
         }
