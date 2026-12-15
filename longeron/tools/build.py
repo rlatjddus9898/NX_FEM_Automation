@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,14 +15,14 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT/'dist'
-EXE = 'Longeron.exe'
+ALIAS = 'Longeron.exe'
 KIT = 'Longeron_TestKit.zip'
 VERSION = '2.2'
 SMALL = f'Longeron_{VERSION}_Windows.zip'
-VER = f'Longeron_{VERSION}.exe'
+EXE = f'Longeron_{VERSION}.exe'
 JOURNAL = 'NX_Assy_37.py'
 JOURNAL_SHA = '48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03'
-OUTPUTS = (EXE, SMALL, KIT)
+OUTPUTS = (EXE, ALIAS, SMALL, KIT)
 EXAMPLES = ('source.poly','00_source.step','02_rectified.step','03_replaced.step',
             '04_split.step','05_sheets.step','06_longeron.bdf','sections.csv',
             'interfaces.csv','shell_regions.csv','stations.csv','changes.csv','quality.csv')
@@ -126,16 +127,22 @@ def sums(hashes):
 
 def verify(files, dest):
     manifest = json.loads((dest/'build.json').read_text(encoding='utf-8'))
+    check(manifest['version']==VERSION,'Release version mismatch')
     check(source_hash(files)==manifest['source_sha256'],'Source mismatch')
     hashes={n:sha((dest/n).read_bytes()) for n in OUTPUTS}
     check(hashes==manifest['artifacts'] and (dest/'SHA256SUMS').read_bytes()==sums(hashes),'Checksum mismatch')
     exe=(dest/EXE).read_bytes()
+    check((dest/ALIAS).read_bytes()==exe,'Compatibility EXE mismatch')
     offset=int.from_bytes(exe[60:64],'little')
     check(exe[:2]==b'MZ' and exe[offset:offset+4]==b'PE\0\0','Windows PE header')
+    major,minor=map(int,VERSION.split('.'))
+    version=(major<<16)|minor
+    # VS_FIXEDFILEINFO signature, structure version, file version and product version.
+    check(struct.pack('<6I',0xFEEF04BD,0x10000,version,0,version,0) in exe,'Windows version mismatch')
     for resource in (JOURNAL,'Bridge.vb'):
         check(files['source/'+resource] in exe,resource+' resource mismatch')
     with ZipFile(dest/SMALL) as z:
-        check(z.namelist()==[VER] and z.read(VER)==exe,'Single EXE package mismatch')
+        check(z.namelist()==[EXE] and z.read(EXE)==exe,'Single EXE package mismatch')
     with ZipFile(dest/KIT) as z:
         expected = set(files)|{EXE,'SHA256.txt'}|{'examples/'+a+'/'+n for a in ('90','120') for n in EXAMPLES}
         check(set(z.namelist())==expected and len(z.namelist())==len(expected) and not z.testzip(),'Test kit inventory')
@@ -154,8 +161,9 @@ def build(files):
         stage=Path(scratch)
         exe,compiler,count,examples=compile_app(files,Path(work))
         (stage/EXE).write_bytes(exe)
+        (stage/ALIAS).write_bytes(exe)
         with ZipFile(stage/SMALL,'w',ZIP_DEFLATED) as z:
-            z.writestr(VER,exe)
+            z.writestr(EXE,exe)
         with ZipFile(stage/KIT,'w',ZIP_DEFLATED) as z:
             z.writestr(EXE,exe)
             z.writestr('SHA256.txt',sha(exe)+'  '+EXE+'\r\n')

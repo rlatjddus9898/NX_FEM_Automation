@@ -6,6 +6,7 @@ Linux에서 Mono mcs와 Microsoft .NET Framework 4.8 참조 DLL로 Windows용 �
 1. 독립 시험
 C# 검사 107개를 통과했습니다. 입력 경로 변경, 한글 파일명, 하위 부품 처리 시 최초 입력 폴더 유지, STEP과 내장 예제 처리를 포함합니다.
 90°와 120° 예제를 생성했습니다. tools/build.py verify로 소스와 내장 저널, Windows 실행 파일, 두 ZIP의 내용과 SHA-256을 확인했습니다.
+Longeron_2.2.exe의 Windows 파일 버전과 제품 버전은 2.2.0.0입니다. 기존 링크용 Longeron.exe와 두 ZIP에 포함된 Longeron_2.2.exe의 내용이 모두 같은지 대조했습니다.
 checks/idealization_2.2.txt에 있는 저널 검사 11개를 통과했습니다. 원본 3.7 저널의 검색 순서와 설정 복원은 모의 NX 객체로 확인했습니다.
 
 2. 실행 파일 모의 시험

@@ -4,7 +4,7 @@ import csv, json, shutil, os, subprocess, sys, tempfile
 if os.name != 'posix' or not __debug__:
     sys.exit("Run in Linux with Python assertions enabled and Mono installed.")
 root = P(__file__).resolve().parents[2]
-default = root/'dist'/'Longeron.exe' if (root/'dist'/'Longeron.exe').is_file() else root/'Longeron.exe'
+default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.2.exe'
 exe = P(os.getenv('LONGERON_TEST_EXE',default)).resolve()
 temp = tempfile.TemporaryDirectory(prefix='longeron-assembly-')
 base = P(temp.name)

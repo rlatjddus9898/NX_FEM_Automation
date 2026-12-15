@@ -1,7 +1,7 @@
 ﻿Longeron 2.2 사용 안내
 
 실행 준비
-Windows와 .NET Framework 4.8을 사용합니다. EXE에는 디지털 서명이 없습니다.
+Windows와 .NET Framework 4.8을 사용합니다. Longeron_2.2.exe에는 디지털 서명이 없습니다.
 NX 작업에는 Siemens NX 2007, NX Open Python과 VB 저널 실행 환경, 해당 CAD 및 CAE 라이선스가 필요합니다.
 실행 파일에 저널이 포함되어 있습니다. 별도 Python 설치는 개발용 시험을 할 때 필요합니다.
 
