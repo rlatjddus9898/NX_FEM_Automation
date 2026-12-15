@@ -1,0 +1,40 @@
+﻿Longeron 2.1 검증 범위
+
+Linux에서 Mono와 Roslyn 4.8로 Windows용 .NET Framework 4.8 AnyCPU 프로그램을 빌드했습니다.
+실제 Windows NX 2007, 사용자 조립품, 네이티브 PRT와 FEM 저장 및 열해석 결과는 미검증입니다.
+NX Open VB 저널은 1980 계열 참조 DLL로 컴파일을 확인했습니다. 2007에서 실제로 실행한 결과는 아닙니다.
+
+기록
+checks/test.txt             C# 검사 102개. 각도·회전·체적·메시·경로·실시간 비교 목록 처리
+checks/idealization_2.1.txt 3.7 원본 및 내장 저널 일치, 홀·블렌드, 제외어, 취소 등 10개
+checks/assembly_2.1.txt     19개 모의 시나리오. 중복, 순환, 동명 파일, 누락, 검증 실패 및 미리보기
+checks/ui.log               Mono WinForms와 Xvfb 화면 시험. 모의 입력과 결과, 카메라 동기화, 보기 전환
+checks/cad_check.csv        CadQuery와 Open CASCADE로 90°·120° 예제의 STEP 10개 재개방 및 체적 대조
+checks/independent_check.txt  pyNastran으로 두 BDF의 연결, CQUAD4, 물성, 요소 수와 질량 확인
+
+모의 시험은 내장한 3.7의 실행 및 조립품 순회 코드와 C# 메시 계산을 사용합니다.
+NX의 모델 열기·편집, 경계 추출과 FEM 입출력은 모의 처리합니다. 시험용 PRT와 FEM 대체물은 임시 폴더에만 생성합니다.
+비교 예제는 90° 내장 모델의 STEP에 CadQuery로 지름 22 mm의 홀 7개를 추가하고 3.7 ReviewBook으로 기록했습니다.
+비교 자료의 삼각형은 화면 전용입니다. CAD 및 메시 계산의 입력으로 사용하지 않습니다.
+
+재현
+저장소의 longeron 폴더에서 Python 3.9 이상을 사용하세요.
+python tools/build.py verify
+python tools/build.py build
+python checks/scripts/test_idealize.py
+python checks/scripts/test_assembly.py
+python checks/scripts/validate.py --compare
+
+build는 Windows의 .NET Framework 컴파일러 또는 Linux의 Mono와 mcs를 사용합니다.
+Linux에서 Roslyn으로 재현하려면 LONGERON_CSC에 csc.exe 경로, LONGERON_FX에 .NET Framework 4.8 참조 DLL 폴더를 지정합니다.
+test_assembly는 Linux에서 Mono와 실행 가능한 임시 폴더를 사용합니다. validate는 CadQuery 및 pyNastran이 필요합니다.
+화면 시험에는 Mono WinForms, Xvfb, 한글 글꼴이 필요합니다.
+mcs -r:System.Windows.Forms -r:System.Drawing -out:/tmp/LongeronUI.exe checks/scripts/PreviewUI.cs
+python checks/scripts/test_assembly.py --ui /tmp/LongeronUI.exe /tmp/LongeronScreens
+
+업무망 확인 순서
+1. source\Check-NX.cmd에 설치본의 NXOpen.dll 폴더를 넘겨 VB 참조를 확인합니다.
+2. 시험용 조립품의 후보를 확인합니다. 원본과 하위 PRT의 수정 시각 및 크기를 대조합니다.
+3. 한 부품으로 먼저 생성합니다. NX에서 PRT와 연결 FEM을 다시 열고 노드·요소 수와 접합, 두께 및 단위를 확인합니다.
+4. 전체 조립품에 적용한 뒤 assembly.csv의 검토·실패·중복 내역과 pairs 파일 수를 확인합니다.
+5. 결과를 해석에 사용하기 전 재료, 열접촉, 오프셋과 경계조건을 검토합니다.

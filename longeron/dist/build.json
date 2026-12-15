@@ -1,0 +1,18 @@
+{
+  "version": "2.1",
+  "source_sha256": "65411ff06c556c642cd5686aedd24a39db39e40221dee35852f4c09d587954d7",
+  "artifacts": {
+    "Longeron.exe": "314238dde6255dbe766dabc88cbca2b0d2b88ce6116e7dfe4887b96249638453",
+    "Longeron_2.1_Windows.zip": "6aeb01fffa06956efafca870c4f05ef9f802b2f4f7f6522cc2f397eb201dd64c",
+    "Longeron_TestKit.zip": "89df53b099aa6581617d17247a3f2625b9dc44fb21d1021cdb62dc87fc715d39"
+  },
+  "compiler": "Roslyn 4.8.0-7.23558.1 (e0917286) on Mono",
+  "journal_sha256": "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03",
+  "independent_tests": 102,
+  "journal_tests": 10,
+  "demo_degrees": [
+    90,
+    120
+  ],
+  "nx2007": "not run"
+}

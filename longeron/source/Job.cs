@@ -1,0 +1,129 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Reflection;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Web.Script.Serialization;
+namespace Longeron {
+partial class Job {
+ public static readonly string[] Stages={"주축 · 플랜지 인식","경사 직각화","조립 단차 통합","폭 방향 Split","2D 셸 기준면","QUAD 메시 · 검증"};
+ public Settings Cfg;public Model Start,Final,Squared;public Mesh Mesh;public Shell Shell;public CheckReport Check;
+ public Audit Audit=new Audit();public string Dir,Status,Phase="입력";public List<string> Steps=new List<string>();
+ public List<List<Solid>> Scenes=new List<List<Solid>>();
+ public Action<string> Update;public bool Failed;
+ public string PathOf(string file){return Path.Combine(Dir,file);}
+ void Log(string msg){File.AppendAllText(PathOf("run.log"),DateTime.Now.ToString("HH:mm:ss")+"  "+msg+Environment.NewLine,G.Utf);if(Update!=null)Update(msg);}
+ void Export(int id,List<Solid> bodies){
+  string name=new[]{"00_source","02_rectified","03_replaced","04_split","05_sheets"}[id];
+  string filename=PathOf(name+".step");new Step().Save(filename+".part",bodies,id==4);File.Move(filename+".part",filename);
+  Scenes.Add(bodies);Steps.Add(name+"|"+(id==4?"sheet":"solid")+"|"+bodies.Count);
+  Log(name+".step   /   "+bodies.Count+(id==4?"개 셸":"개 솔리드"));
+ }
+ public static string GuessRunner(){
+  string[] roots={Environment.GetEnvironmentVariable("UGII_BASE_DIR"),Environment.GetEnvironmentVariable("UGII_ROOT_DIR"),@"C:\Program Files\Siemens\NX2007",@"C:\Program Files\Siemens\NX"};
+  foreach(string s in roots.Where(t=>!string.IsNullOrEmpty(t)))foreach(string sub in new[]{"NXBIN","UGII",""}){
+   string f=Path.Combine(s,sub,"run_journal.exe");if(File.Exists(f))return f;
+  }return "";
+ }
+ void InvokeNX(string mode){
+  Phase="NX Open · "+mode;
+  G.Require(File.Exists(Cfg.Runner)&&Path.GetFileName(Cfg.Runner).Equals("run_journal.exe",StringComparison.OrdinalIgnoreCase),"NX 설치 폴더의 NXBIN\\run_journal.exe를 선택하세요.");
+  bool clean=mode=="cleanup",py=mode=="idealizer";
+  string resource=py?"NX_Assy_37.py":"Bridge.vb";
+  string journal=clean?Path.GetFullPath(Cfg.Cleaner):PathOf(py?resource:"Longeron.vb");
+  if(!clean&&!File.Exists(journal))using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+   using(var target=new FileStream(journal,FileMode.CreateNew,FileAccess.Write))input.CopyTo(target);
+  if(py)G.Require(HashFile(journal)==JournalHash,"NX ASSY 3.7 원본 해시 불일치");
+  var pi=new ProcessStartInfo(Path.GetFullPath(Cfg.Runner),"\""+journal+"\""+(clean?" -args \""+PathOf("input_copy.prt")+"\"":"")){
+   UseShellExecute=false,WorkingDirectory=Dir,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true
+  };
+  pi.EnvironmentVariables["LONG_DIR"]=Dir;pi.EnvironmentVariables["LONG_MODE"]=mode;
+  bool alreadyIdeal=Cfg.Python||(Cfg.CleanupMode==Settings.Cleaned&&Cfg.Input.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase));
+  pi.EnvironmentVariables["LONG_PROMOTE"]=Cfg.Prt&&!alreadyIdeal?"1":"0";
+  pi.EnvironmentVariables.Remove("NX_IDEALIZE_JOB");
+  pi.EnvironmentVariables.Remove("LONG_SOURCE_PRT");
+  if(py)pi.EnvironmentVariables["NX_IDEALIZE_JOB"]=PathOf("job.json");
+  if((mode=="extract"||mode=="pair")&&CleanPart!=null)pi.EnvironmentVariables["LONG_SOURCE_PRT"]=CleanPart;
+  string bin=Path.GetDirectoryName(pi.FileName);
+  pi.EnvironmentVariables["PATH"]=bin+";"+pi.EnvironmentVariables["PATH"];
+  if(string.IsNullOrEmpty(pi.EnvironmentVariables["UGII_BASE_DIR"]))pi.EnvironmentVariables["UGII_BASE_DIR"]=Directory.GetParent(bin).FullName;
+  Log(Phase+" 실행");
+  using(Process p=new Process{StartInfo=pi}){
+   var buf=new StringBuilder();DataReceivedEventHandler handler=(sender,e)=>{if(e.Data!=null)lock(buf)buf.AppendLine(e.Data);};
+   p.OutputDataReceived+=handler;p.ErrorDataReceived+=handler;p.Start();p.BeginOutputReadLine();p.BeginErrorReadLine();
+   if(py)Watch(p);
+   p.WaitForExit();File.AppendAllText(PathOf("nx_runner.log"),mode+Environment.NewLine+buf.ToString(),G.Utf);
+   G.Require(p.ExitCode==0&&(clean||py||File.Exists(PathOf(mode+".ok"))),"NX 저널 실패 (exit "+p.ExitCode+") • NX.log 및 nx_runner.log 확인");
+  }
+ }
+ public void Execute(Settings s,Action<string> update=null){
+  Cfg=s;Update=update;Audit.Log=Log;s.Validate();
+  G.Require(!String.IsNullOrWhiteSpace(s.Output),"결과 폴더가 필요합니다.");
+  Dir=Path.GetFullPath(Path.Combine(s.Output,"Longeron_"+DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")+"_"+Guid.NewGuid().ToString("N").Substring(0,4)));
+  Directory.CreateDirectory(Dir);
+  try{
+   File.WriteAllText(PathOf("settings.json"),new JavaScriptSerializer().Serialize(s),G.Utf);
+   Log("실행 폴더   "+Dir);
+   string path=PathOf("source.poly");List<Solid> source;
+   bool demo=s.Input=="demo90"||s.Input=="demo120";
+   if(demo){
+    bool rotate=s.Input=="demo120";var test=Model.Fixture(rotate?120:90,rotate);
+    Solid.Write(path,test.Build());Log(rotate?"120° 회전 시험편":"90° 시험편");
+   }else if(s.Cad){
+    G.Require(File.Exists(s.Input),"입력 CAD 파일이 없습니다.");
+    if(s.Python){
+     RunIdealizer();
+     if(s.StopAfterCleanup||s.AssemblyRun)return;
+    }else{
+     File.Copy(s.Input,PathOf("input_copy.prt"));
+     if(s.CleanupMode==Settings.Legacy)InvokeNX("cleanup");else Log("정리된 PRT 복사본 사용");
+    }
+    InvokeNX("extract");
+   }else if(Path.GetExtension(s.Input).ToLowerInvariant()==".poly")File.Copy(s.Input,path);
+   else throw new InvalidDataException("지원 입력 • .prt, .step, .stp, .poly 또는 내장 시험편");
+   Phase=Stages[0];source=Solid.Read(path);CheckHandoff(source.Sum(x=>x.Vol));Export(0,source);Start=Final=Model.Detect(source,Log);
+   Compute(s);
+  }catch(Exception ex){
+   Failed=true;Status="실행 실패";Log(Phase+" 실패 • "+ex.Message);
+   File.WriteAllText(PathOf("failure.log"),Phase+Environment.NewLine+ex,G.Utf);
+   File.WriteAllLines(PathOf("changes.csv"),Audit.Events,G.Utf);
+   if(Check!=null){Audit.Warnings.Add(Phase+" • "+ex.Message);Report.Save(this);}
+   throw;
+  }
+ }
+ void Compute(Settings s){
+   if(s.Stage>=1){
+    Phase=Stages[1];Squared=Final=Start.Rectify(s,Audit);Export(1,Final.Build());
+   }
+   if(s.Stage>=2){
+    Phase=Stages[2];Final=Squared.Merge(s,Audit);Export(2,Final.Build());
+   }
+   List<double> cuts=null;
+   if(s.Stage>=3){
+    Phase=Stages[3];cuts=Final.Stations(s,Audit);Export(3,Final.Build(s.Split?cuts:null));
+    File.WriteAllLines(PathOf("stations.csv"),new[]{"station_mm,plane_origin_x_mm,plane_origin_y_mm,plane_origin_z_mm,nx,ny,nz"}.Concat(cuts.Select(x=>{
+     V v=Final.O+Final.A*x;return G.Csv(x,v.X,v.Y,v.Z,Final.A.X,Final.A.Y,Final.A.Z);
+    })),G.Utf);
+   }
+   if(s.Stage>=4){
+    Phase=Stages[4];Shell=Shell.Create(Final,cuts,s,Audit);Export(4,Shell.Geometry());
+    File.WriteAllLines(PathOf("shell_regions.csv"),new[]{"id,region,station_mm,thickness_start_mm,thickness_end_mm,reference,point1_mm,point2_mm,point3_mm,point4_mm"}.Concat(Shell.Patches.Select((p,i)=>G.Csv(i+1,p.Region,p.X,p.T,p.U,p.Inner?"Inner":"Mid",p.P[0],p.P[1],p.P[2],p.P[3]))),G.Utf);
+   }
+   if(s.Stage>=5){
+    Phase=Stages[5];Mesh=Mesh.Generate(Shell,s,Audit);Deck.Save(Dir,Mesh,s);
+   }
+   Check=new CheckReport(Start,Final,Mesh,s);
+   if(!Check.Ok)Audit.Warn("물리량 허용값 초과 • report.html에서 항목 확인");
+   Failed=!Check.Ok||(Mesh!=null&&!Mesh.Good);
+   Status=Failed?"검증 실패":Audit.Warnings.Count>0?"검토 필요":"검사 통과";
+   Report.Save(this);
+   if(s.Prt){File.WriteAllLines(PathOf("steps.txt"),Steps,G.Utf);InvokeNX("steps");}
+   if(s.Fem&&s.Stage>=5){
+    if(!Failed)InvokeNX("fem");else Log("검증 실패로 NX FEM 생성 중단");
+   }
+   Log(Status+"   /   report.html");Report.Save(this);
+ }
+}
+}

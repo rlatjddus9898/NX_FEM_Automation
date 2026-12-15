@@ -1,0 +1,14 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.exe binary
+*.zip binary
+*.ico binary
+*.png binary
+# Preserve the original 3.7 CRLF bytes. The application checks its SHA-256.
+source/NX_Assy_37.py -text
+README.txt -text
+docs/guide.txt -text
+dist/SHA256SUMS text eol=lf
+checks/preview/00000001.* binary
+checks/preview/review.nxcmp -text
+docs/verification_2.1.txt -text

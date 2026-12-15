@@ -1,0 +1,55 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Windows.Forms;
+using System.Threading;
+using System.Reflection;
+[assembly:AssemblyTitle("Longeron")]
+[assembly:AssemblyProduct("Longeron CAD & QUAD")]
+[assembly:AssemblyDescription("Planar shell meshing and NX Open journal launcher")]
+[assembly:AssemblyVersion("2.1.0.0")]
+namespace Longeron {
+static class Program {
+ [STAThread] public static int Main(string[] args){
+  Thread.CurrentThread.CurrentCulture=G.CI;
+  if(args.Length==0){
+   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+   Application.Run(new MainWindow());return 0;
+  }
+  Job job=new Job();
+  try{
+   var settings=new Settings{Output=Path.Combine(Environment.CurrentDirectory,"Longeron_results")};
+   for(int i=0;i<args.Length;i++)switch(args[i]){
+    case "--input":settings.Input=Path.GetFullPath(args[++i]);break;
+    case "--demo":settings.Input="demo"+args[++i];break;
+    case "--out":settings.Output=Path.GetFullPath(args[++i]);break;
+    case "--size":settings.Size=G.D(args[++i]);break;
+    case "--limit":settings.StepLimit=G.D(args[++i]);break;
+    case "--stage":settings.Stage=int.Parse(args[++i]);break;
+    case "--mid":settings.Reference=1;break;
+    case "--auto":settings.Reference=2;break;
+    case "--no-mating":settings.Mating=false;break;
+    case "--no-split":settings.Split=false;break;
+    case "--no-square":settings.Square=false;break;
+    case "--no-merge":settings.Replace=false;break;
+    case "--nx":settings.Runner=Path.GetFullPath(args[++i]);break;
+    case "--prt":settings.Prt=true;break;
+    case "--fem":settings.Fem=true;break;
+    case "--cleanup":settings.Cleaner=Path.GetFullPath(args[++i]);settings.CleanupMode=Settings.Legacy;break;
+    case "--cleaned":settings.CleanupMode=Settings.Cleaned;break;
+    case "--preview":settings.CleanupMode=Settings.Preview;break;
+    case "--idealize-only":settings.CleanupMode=Settings.Only;break;
+    case "--hole":settings.Hole=G.D(args[++i]);break;
+    case "--blend":settings.Blend=G.D(args[++i]);break;
+    case "--engraving":settings.Engraving=G.D(args[++i]);break;
+    case "--exclude":settings.Exclude=args[++i];break;
+    case "--ref-dir":settings.ReferenceDir=Path.GetFullPath(args[++i]);break;
+    case "--no-promote":settings.Promote=false;break;
+    default:throw new Exception("지원하지 않는 옵션 "+args[i]);
+   }
+   if(settings.Cad&&string.IsNullOrWhiteSpace(settings.Runner))settings.Runner=Job.GuessRunner();
+   job.Execute(settings,Console.WriteLine);return job.Failed?2:0;
+  }catch(Exception ex){Console.Error.WriteLine(ex.Message);return 1;}
+ }
+}
+}

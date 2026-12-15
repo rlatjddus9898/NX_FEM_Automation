@@ -1,0 +1,11 @@
+case_deg,file,valid,solids,shells,faces,volume_mm3
+90,00_source.step,PASS,3,3,88,342558.71453
+90,02_rectified.step,PASS,3,3,76,342558.71453
+90,03_replaced.step,PASS,3,3,66,346198.71453
+90,04_split.step,PASS,25,25,150,346198.71453
+90,05_sheets.step,PASS,0,3,49,0.00000
+120,00_source.step,PASS,3,3,88,334937.24839
+120,02_rectified.step,PASS,3,3,76,334937.24840
+120,03_replaced.step,PASS,3,3,66,338458.90648
+120,04_split.step,PASS,25,25,150,338458.90644
+120,05_sheets.step,PASS,0,3,49,0.00000

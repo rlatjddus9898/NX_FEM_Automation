@@ -1,0 +1,17 @@
+PASS input preview available
+PASS preview only shows input and 7 candidates
+PASS no PRT or FEM published by preview
+PASS normal run still selected
+PASS input, draft markers and verified output during the run
+PASS source matched with the correct output and mesh
+PASS shared camera
+PASS equal viewports
+PASS linked mouse wheel zoom
+PASS fit restores scale
+PASS input alone
+PASS output alone
+PASS QUAD alone
+PASS fallback PRT boundary without stale input
+PASS comparison at minimum size
+PASS demo stage pair
+PASS split stage comparison
