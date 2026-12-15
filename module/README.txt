@@ -1,8 +1,8 @@
-﻿NX Module 3.7  |  3D 비교 및 FEM 생성
+﻿NX Module 3.7.8  |  3D 비교 및 FEM 생성
 
 준비  Windows 64비트, NX 2007과 CAE 라이선스, 하위 부품이 연결된 원본 PRT
 
-1. EXE를 열고 MODULE_ASSY.prt를 끌어 놓습니다. NX 위치를 물으면 NXBIN의 run_journal.exe를 선택합니다.
+1. NX_Module_3.7.8.exe를 열고 MODULE_ASSY.prt를 끌어 놓습니다. NX 위치를 물으면 NXBIN의 run_journal.exe를 선택합니다.
    원본 PRT가 있는 폴더를 참조 부품의 첫 검색 위치로 자동 지정합니다.
 2. 왼쪽 원본에서 Box를 클릭하거나 목록에서 선택합니다. 오른쪽에서 선택한 Box를 확인하고 [이상화 시작]을 누릅니다.
 3. 원본과 새 MODULE_ASSY_i.prt를 비교합니다. [승인 후 FEM 생성]을 누르면 같은 폴더에 MODULE_ASSY_i.fem이 저장됩니다.
@@ -19,16 +19,26 @@ D:\설계\MODULE_ASSY.prt를 열면 D:\설계 폴더를 먼저 검색하고 기�
 기존 _i.prt를 다시 여는 경우도 동일합니다. 각 시도 후 NX 로드 설정을 복원합니다.
 같은 이름의 부품이 여러 폴더에 있으면 승인 전 3D 비교에서 선택한 부품을 확인하세요.
 
+3.7.8 변경 사항
+• 조립품 Master 연결 오류를 수정했습니다. NX가 반환한 Idealized Part, 연결된 CAD 파트,
+  UF 태그와 현재 실행의 파트를 확인합니다. 새 이상화 파트가 하나이고 입력 폴더와 Master가
+  일치할 때 실제 생성된 경로로 작업합니다. 다른 원본이나 기존 파일은 편집하지 않습니다.
+• 연결에 실패하면 요청 경로와 NX가 반환한 후보 경로 및 거부 사유를 기록합니다.
+• 크기가 0이거나 이번 버전에서 저장 후 검증에 실패한 FEM은 정상 결과로 열지 않습니다.
+  기존 파일은 보존합니다. 해당 FEM을 다른 이름으로 보관한 후 원본 PRT를 다시 선택하세요.
+• NX_Module_37.exe는 기존 링크용으로 최신 EXE와 내용이 같습니다.
+
 개발 및 검증
-Windows 실행기와 기존 저장 로직은 유지하고 내장 Python 저널의 open_design 함수만 수정했습니다.
-기준 파일은 커밋 e3659ab의 서명되지 않은 module/NX_Module_37.exe입니다.
-module 폴더에서 원본 EXE와 서로 다른 새 경로를 지정하여 동일한 결과를 재생성할 수 있습니다.
-  python tools/update_reference.py Original.exe Rebuilt.exe
-NX 없이 실행하는 모의 로드 테스트
-  python -B checks/test_reference.py -v
-Windows에서 내장 저널과 결과 이름을 확인하는 자체 검사
-  NX_Module_37.exe --self-test
-실제 참조 부품 연결과 FEM 생성은 NX 2007 및 CAE 라이선스가 있는 환경에서 검증해야 합니다.
+내장 Python 저널 원본은 source/NX_Module.py입니다. 전용 실행기의 원래 코드는 유지했습니다.
+기준 실행기는 커밋 e3659ab 또는 3eb1ec75의 서명되지 않은 module/NX_Module_37.exe입니다.
+기준 파일을 배포 경로와 별도로 준비하고 module 폴더에서 다음 명령으로 재빌드합니다.
+  python tools/build.py build --base Original.exe
+  python tools/build.py verify
+  python -B -m unittest discover -s checks -v
+  NX_Module_3.7.8.exe --self-test
+
+이상화 파트 확인과 참조 폴더 검사 19건, 출력 경로 검사 168건, 모의 실행 20건을 통과했습니다.
+실제 Windows 실행과 Siemens NX 2007에서의 조립품 연결, 형상 편집 및 FEM 생성은 미검증입니다.
 
 Windows에서 실제 저장 위치를 검사할 때는 Python 3.8 이상으로 checks\folder\run.bat를 실행하세요.
 기존 및 입력 폴더 우선 참조 EXE를 지원합니다. 별도 시험용 PRT 사본을 선택해 실행한 뒤

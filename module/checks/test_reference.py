@@ -7,10 +7,10 @@ from types import ModuleType, SimpleNamespace as NS
 
 MODULE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE / 'tools'))
-from update_reference import journal, sha
+from build import FILENAME, journal, packed_source
 
-source = journal((MODULE / 'NX_Module_37.exe').read_bytes())
-if sha(source) != '7ea12a5d848d52b097147ee366a6af0a5289ff9e9234725681e90194dd28cfe2':
+source = journal((MODULE / FILENAME).read_bytes())
+if source != packed_source():
     raise RuntimeError('Unexpected embedded journal')
 nx = ModuleType('NX_Module_37')
 exec(compile(source, 'NX_Module_37.py', 'exec'), nx.__dict__)

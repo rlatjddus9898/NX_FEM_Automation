@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 3.7의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 3.7.8 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,12 +12,18 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.7.8 호환 파일명
+VERSIONED_EXE = "NX_Module_3.7.8.exe"
+EXE_NAMES = (VERSIONED_EXE, EXE)
+RELEASE_SHA256 = "b5384ec630fd11bf2fb0075181b01404430c6be7a9df3afc15bfb2fd238bfcca"
 ALLOWED_BUILDS = {
+    RELEASE_SHA256: "NX Module 3.7.8",
     "056d4d40f86ab0eb383b8efe7473cc79a3a875a50d4acf8c2b348fd48744cd4c": "기존 버전 e3659ab",
     "a4a73d8aaaf80a519d50a814a88c0218f6e1752d70056382ea9d1da6f276db88": "입력 폴더 우선 참조 버전",
 }
-STAGING = re.compile(r"nxmod_[0-9a-f]{32}(?:_cad)?\.(?:prt|fem)", re.I)
+STAGING = re.compile(
+    r"nxmod_[0-9a-f]{32}(?:(?:_i|_cad)?\.prt(?:\.prt)?|(?:_cad)?\.fem)", re.I
+)
 
 
 def digest(path):
@@ -42,8 +48,11 @@ def choose(title, pattern):
 
 
 def check_exe(exe):
-    build = ALLOWED_BUILDS.get(digest(exe))
-    if exe.name.lower() != EXE.lower() or build is None:
+    fingerprint = digest(exe)
+    build = ALLOWED_BUILDS.get(fingerprint)
+    alias = exe.name.casefold() == EXE.casefold()
+    current = exe.name.casefold() == VERSIONED_EXE.casefold() and fingerprint == RELEASE_SHA256
+    if build is None or not (alias or current):
         raise ValueError("검사 대상과 파일명 또는 SHA-256이 다릅니다. 실행을 중단했습니다.")
     result = subprocess.run([str(exe), "--self-test"], cwd=str(exe.parent),
                             timeout=30, capture_output=True)
@@ -139,10 +148,10 @@ def inspect_run(exe, source):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 3.7 동일 폴더 검사")
-    exe = HERE / EXE
-    if not exe.is_file():
-        exe = choose(EXE + " 선택", "*.exe")
+    print("NX Module 3.7.8 및 이전 버전 동일 폴더 검사")
+    exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
+    if exe is None:
+        exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")
     build = check_exe(exe)
     print("하위 부품 참조가 연결된 별도 테스트 사본을 선택하면 NX Module이 실행됩니다.")
     source = choose("새 테스트 폴더의 원본 조립품 사본 선택 · 선택 즉시 실행", "*.prt")
