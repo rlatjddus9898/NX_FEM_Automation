@@ -1,13 +1,12 @@
-﻿NX Module 3.7 실행 방법
+﻿NX Module 3.7  |  3D 비교 및 FEM 생성
 
-준비  Windows 64비트, Siemens NX 2007 및 CAE 라이선스, 하위 부품을 열 수 있는 원본 조립품
+준비  Windows 64비트, NX 2007과 CAE 라이선스, 하위 부품이 연결된 원본 PRT
 
-1. NX_Module_37.exe를 실행하고 MODULE_ASSY.prt를 선택합니다.
-   NX 위치를 묻는 경우 NXBIN 폴더의 run_journal.exe를 선택합니다.
-2. Box와 요소 크기를 확인하고 [이상화 시작]을 누릅니다.
-3. CAD 승인 창에서 [예]를 누르면 원본 폴더에 두 파일이 저장됩니다.
-   MODULE_ASSY_i.prt   이상화 형상
-   MODULE_ASSY_i.fem   HEXA8 메시
+1. EXE를 열고 MODULE_ASSY.prt를 끌어 놓습니다. NX 위치를 물으면 NXBIN의 run_journal.exe를 선택합니다.
+2. 왼쪽 원본에서 Box를 클릭하거나 목록에서 선택합니다. 오른쪽에서 선택한 Box를 확인하고 [이상화 시작]을 누릅니다.
+3. 원본과 새 MODULE_ASSY_i.prt를 비교합니다. [승인 후 FEM 생성]을 누르면 같은 폴더에 MODULE_ASSY_i.fem이 저장됩니다.
 
-[아니요]를 누르면 PRT만 남습니다. 같은 원본을 다시 선택하면 FEM 단계부터 이어집니다.
-기존 FEM은 덮어쓰지 않습니다. 해석 전 재질과 물성을 NX에서 지정하세요.
+왼쪽 드래그로 회전, 오른쪽 드래그로 이동, 휠로 확대합니다. [맞춤]으로 돌아옵니다.
+[PRT만 유지] 후 같은 원본을 다시 열면 이어서 진행합니다. 기존 FEM이 있으면 비교만 합니다.
+[비교 저장]으로 보관한 자료는 [비교 열기]에서 review.nxcmp를 선택합니다.
+해석 전 NX에서 재질과 물성을 지정하세요.
