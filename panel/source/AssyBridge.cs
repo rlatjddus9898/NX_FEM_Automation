@@ -12,6 +12,12 @@ public partial class Flow
     public Action<int, string> OnProgress37 = delegate {};
     public Action<Job, string, string> OnReview = delegate {};
 
+    internal static string[] AssemblyIdeals(string folder)
+    {
+        return Array.FindAll(Directory.GetFiles(folder, "*.prt"), file =>
+            file.EndsWith("_i.prt", StringComparison.OrdinalIgnoreCase) && new FileInfo(file).Length > 0);
+    }
+
     public class Request37
     {
         public string input, output_dir, reference_dir, exclude_text;
@@ -27,7 +33,9 @@ public partial class Flow
         {
             input = Path.GetFullPath(src);
             output_dir = dir;
-            reference_dir = s.ReferenceFolder ?? "";
+            // The stock journal tries SearchDirectories first for a nonempty reference_dir.
+            // Use the actual input of this run, including direct I_PRTs and batch entries.
+            reference_dir = Path.GetDirectoryName(input);
             exclude_text = s.Exclusions ?? "";
             hole_mm = s.AssyHole;
             blend_mm = s.AssyBlend;
@@ -146,6 +154,9 @@ public partial class Flow
             if (!File.Exists(wire + ".result.json"))
                 throw new Exception("NX 결과가 없습니다. 종료 코드 " + process.ExitCode + " · " + folder);
             var result = ReadReply(wire + ".result.json");
+            if (result.message != null)
+                result.message = result.message.Replace("위 파일이 들어 있는 폴더를 [참조 폴더]에 지정하세요.",
+                                                        "입력 PRT 폴더에서 누락된 참조 파일을 확인하세요.");
             result.review = String.IsNullOrEmpty(result.review) ? index : result.review;
             if (request.preview)
             {
@@ -201,6 +212,15 @@ public partial class Flow
             if (!inspect)
             {
                 string output = reply.output ?? "";
+                if (Directory.Exists(output))
+                {
+                    output = Path.GetFullPath(output);
+                    if (!output.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        throw new Exception("조립품 결과 폴더를 확인하십시오.");
+                    string[] parts = AssemblyIdeals(output);
+                    if (parts.Length == 1) output = parts[0];
+                    if (parts.Length == 0) output = "";
+                }
                 if (File.Exists(output))
                 {
                     if (!output.EndsWith(".prt", StringComparison.OrdinalIgnoreCase) ||
@@ -209,16 +229,25 @@ public partial class Flow
                         throw new Exception("생성된 I_PRT 경로를 확인하십시오.");
                     j.MasterHash = j.Direct ? "" : hash;
                     j.Attach(output);
-                    j.Result = reply.status == "partial" ? "일부 처리 · CSV 검토 필요" : "PRT 저장 · 검토 대기";
+                    note += " · [FEM 생성]을 누르세요.";
+                    j.Result = reply.status == "partial" ? "일부 처리 · CSV 검토 필요" : "I_PRT 저장 완료";
                 }
                 else if (Directory.Exists(output))
                 {
+                    j.AssemblyOutput = Path.GetFullPath(output);
                     j.Result = "조립품 · 개별 결과 검토";
-                    note += " · 패널 검토 및 FEM에서 원하는 부품을 I_PRT 추가로 등록하세요. " + output;
+                    note += " · [FEM 생성]을 누르고 결과 폴더에서 원하는 부품의 I_PRT를 선택하세요. " + output;
                     j.Ideal = j.Hash = j.MasterHash = "";
                 }
                 else if (reply.status == "unchanged")
+                {
                     j.Result = "변경 없음";
+                    if (j.Direct)
+                    {
+                        j.Attach(src);
+                        note += " · 기존 I_PRT로 [FEM 생성]을 누르세요.";
+                    }
+                }
                 else
                     throw new Exception("결과 PRT 경로를 확인하십시오. " + note);
             }

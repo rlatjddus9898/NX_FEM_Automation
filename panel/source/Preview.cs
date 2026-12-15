@@ -123,27 +123,18 @@ class Preview : Form
 {
     ModelView canvas = new ModelView();
     TextBox report = new TextBox();
-    ComboBox names = new ComboBox();
-    string current;
-    public Preview(string folder, bool demo)
+    public Preview(string folder)
     {
-        Text = "Panel Lab    |    " + (demo ? "독립 시험 결과" : "메시 검증 결과");
+        Text = "Panel Lab    |    메시 검증 결과";
         BackColor = Home.Paper;
         ClientSize = new Size(1160, 700);
         MinimumSize = new Size(890, 590);
         StartPosition = FormStartPosition.CenterScreen;
         Font = Home.Ft(9);
-        names.DropDownStyle = ComboBoxStyle.DropDownList;
-        names.SetBounds(16, 18, 268, 32);
-        Controls.Add(names);
-        if (demo)
-            for (int i = 1; i <= 10; i++)
-                names.Items.Add(i.ToString("00") + "     " + Fixtures.Names[i]);
-        else
-            names.Items.Add("승인 형상 메시");
+        Home.L(this, "패널 메시", 16, 12, 268, 34, Home.Ft(11, true), Home.Ink);
         Home.B(this, "분리 / 조립", 297, 14, 113, () => canvas.Explode(), Home.Teal);
         Home.B(this, "결과 폴더", 418, 14, 106,
-               () => Process.Start(new ProcessStartInfo(current) { UseShellExecute = true }));
+               () => Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true }));
         Home.L(this, "독립 수치 계산  ·  NX Solver 검증 전", 546, 12, 450, 34, Home.Ft(10, true), Home.Muted);
         canvas.SetBounds(16, 60, Width - 500, Height - 116);
         canvas.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom;
@@ -158,14 +149,8 @@ class Preview : Form
         report.SetBounds(Width - 468, 60, 433, Height - 116);
         report.Anchor = AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom;
         Controls.Add(report);
-        names.SelectedIndexChanged += (o, e) =>
-        {
-            current = demo ? Path.Combine(folder, "TC" + (names.SelectedIndex + 1).ToString("00")) : folder;
-            report.Text =
-                File.ReadAllText(Path.Combine(current, "quality.txt")).Replace("\r\n", "\n").Replace("\n", "\r\n");
-            canvas.LoadMesh(current);
-        };
-        names.SelectedIndex = demo ? 4 : 0;
+        report.Text = File.ReadAllText(Path.Combine(folder, "quality.txt")).Replace("\r\n", "\n").Replace("\n", "\r\n");
+        canvas.LoadMesh(folder);
     }
 }
 }

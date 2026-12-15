@@ -1,8 +1,9 @@
-Panel Lab 0.13  |  Windows 64비트 · .NET Framework 4.8 · Siemens NX 2007
+Panel Lab 0.14  |  Windows 64비트 · .NET Framework 4.8 · Siemens NX 2007
 
-1. 이전 버전을 닫고 PanelLab.exe를 실행합니다.
-2. 처음 한 번 [NX 경로]에서 NX 2007의 NXBIN 폴더에 있는 run_journal.exe를 선택합니다.
-3. [PRT 불러오기]로 원본을 선택하고 [이상화 실행]을 누릅니다.
-4. 왼쪽에서 원본, 오른쪽에서 처리 결과를 확인합니다. [결과 폴더]에서 저장 파일을 엽니다.
+1. PanelLab.exe를 실행하고 원본 PRT를 끌어 놓습니다. 참조 폴더는 자동으로 지정됩니다.
+2. [이상화 실행]을 누릅니다. 이미 I_PRT가 있으면 [I_PRT 열기]로 불러와 이 단계를 건너뜁니다.
+3. 오른쪽 위 [FEM 생성]을 누릅니다. 생성된 FEM은 I_PRT와 같은 폴더에 저장됩니다.
+4. 필요하면 [물성 입력]을 누릅니다. 물성을 반영한 FEM은 별도 파일로 저장됩니다.
 
-기존 결과는 [비교 불러오기]에서 원래 폴더의 review.nxcmp를 여세요. NX 없이 [예제 보기]도 가능합니다.
+NX가 자동으로 연결되지 않을 때만 [NX 경로]에서 NXBIN의 run_journal.exe를 선택하세요.
+FEM과 연결된 *_layers.prt 및 작업 폴더도 함께 보관하세요. 해석 전 NX에서 두께와 물성, 연결을 확인하세요.

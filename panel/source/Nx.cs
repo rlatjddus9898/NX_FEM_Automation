@@ -753,6 +753,7 @@ public class PanelJournal
             File.WriteAllText(
                 FileAt("material-status.txt"),
                 "NX property assignment attempted and table values checked. Solver verification is pending.");
+            File.WriteAllText(FileAt("materials.applied"), "OK");
         }
         catch (Exception ex)
         {
@@ -777,7 +778,9 @@ public class PanelJournal
             sync.SetAllSynchronizeFlags(false);
             opt.SetGeometryOptions(FemCreationOptions.UseBodiesOption.VisibleBodies, new Body[0], sync);
             opt.SetSolverOptions(Val("Solver"), Val("Analysis"), BaseFemPart.AxisymAbstractionType.None);
-            opt.SetDescription(new[] { "PanelLab - mesh only. See thermal.bdf and interfaces.csv." });
+            opt.SetDescription(new[] { Flag("MeshOnly")
+                ? "Panel Lab - mesh only. Assign thickness and materials before analysis."
+                : "Panel Lab - check material-status.txt and interfaces.csv before analysis." });
             fem.FinalizeCreation(opt);
         }
         fem.SetFemAsWork();
@@ -801,7 +804,10 @@ public class PanelJournal
         Elements(mgr, map, "lower.csv", false, "PANEL_LOWER");
         Elements(mgr, map, "upper.csv", false, "PANEL_UPPER");
         fem.BaseFEModel.UpdateFemodel();
-        Physics(fem, mgr);
+        if (Flag("MeshOnly"))
+            File.WriteAllText(FileAt("material-status.txt"), "물성 미입력 · 메시 생성 완료", Encoding.UTF8);
+        else
+            Physics(fem, mgr);
         Save(fem);
         Log("Mesh saved. Solver physics verification pending.");
     }
@@ -835,82 +841,60 @@ public class PanelJournal
             Log("Readback nodes " + n + " elements " + m);
         }
     }
-    static Body Extrude(Frame f, Ring r, double z, double h, Body target)
+    // Each journal invocation uses the selected input first. Include generated
+    // parts and the original assembly as fallbacks, then restore the NX session.
+    static void WithInputReferences(string action)
     {
-        var lines = Enumerable.Range(0, r.Count)
-                        .Select(i => part.Curves.CreateLine(Pt(f.World(r[i], z)), Pt(f.World(r.At(i + 1), z))))
-                        .ToArray();
-        Tag[] ft;
-        uf.Modl.CreateExtruded1(lines.Select(t => t.Tag).ToArray(), "0", new[] { "0", h.ToString("G12") },
-                                A(f.World(r.Center, z)), A(f.z),
-                                target == null ? FeatureSigns.Nullsign : FeatureSigns.Negative,
-                                target == null ? Tag.Null : target.Tag, out ft);
-        foreach (var l in lines)
-            l.Blank();
-        return Result(ft[0]);
-    }
-    static void SamplePart()
-    {
-        int num = int.Parse(Val("Fixture"));
-        Design d = Fixtures.Make(num);
-        Region r = d.zones[0];
-        Frame f = d.f;
-        if (num == 9)
-        {
-            var files = new List<Part>();
-            string[] ids = { "LOWER", "CORE", "UPPER", "INSERT" };
-            for (int i = 0; i < 4; i++)
+        var opts = session.Parts.LoadOptions;
+        string[] prior;
+        bool[] deep;
+        opts.GetSearchDirectories(out prior, out deep);
+        var method = opts.ComponentLoadMethod;
+        bool substitute = opts.AllowSubstitution;
+        var paths = new List<string>();
+        var flags = new List<bool>();
+        Action<string, bool> add = delegate(string value, bool recurse) {
+            if (String.IsNullOrWhiteSpace(value))
+                return;
+            int index = paths.FindIndex(p => String.Equals(p.TrimEnd('\\','/'), value.TrimEnd('\\','/'),
+                                                          StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
             {
-                part = session.Parts.NewDisplay(FileAt("TC09_" + ids[i] + ".prt"), Part.Units.Millimeters);
-                CheckUnits();
-                Body piece = Extrude(f, i == 3 ? Ring.Rect(900, 100, 25, 25) : r[0], new double[] { 0, 1, 29, 0 }[i],
-                                     new double[] { 1, 28, 1, 30 }[i], null);
-                piece.SetName(ids[i]);
-                Valid(piece);
-                Save(part);
-                files.Add(part);
+                paths.Add(value);
+                flags.Add(recurse);
             }
-            part = session.Parts.NewDisplay(Val("Output"), Part.Units.Millimeters);
-            CheckUnits();
-            Matrix3x3 mat = new Matrix3x3();
-            mat.Xx = mat.Yy = mat.Zz = 1;
-            for (int i = 0; i < 4; i++)
+            else if (recurse)
+                flags[index] = true;
+        };
+        add(Val("ReferenceDir"), false);
+        if (Val("Source") != "") add(Path.GetDirectoryName(Val("Source")), false);
+        if (Val("WorkPart") != "") add(Path.GetDirectoryName(Val("WorkPart")), false);
+        add(Val("OriginalDir"), false);
+        add(dir, false);
+        for (int i = 0; i < prior.Length; i++)
+            add(prior[i], deep[i]);
+        try
+        {
+            opts.AllowSubstitution = false;
+            opts.SetSearchDirectories(paths.ToArray(), flags.ToArray());
+            opts.ComponentLoadMethod = NXOpen.LoadOptions.LoadMethod.SearchDirectories;
+            Log("Reference folder " + paths[0]);
+            if (action == "fem")
+                Fem();
+            else if (action == "verify")
+                Verify();
+            else
+                CAD(action);
+        }
+        finally
+        {
+            try { opts.SetSearchDirectories(prior, deep); }
+            finally
             {
-                PartLoadStatus load;
-                part.ComponentAssembly.AddComponent(files[i], "Entire Part", ids[i], new Point3d(0, 0, 0), mat, -1,
-                                                    out load);
-                Loaded(load);
+                try { opts.ComponentLoadMethod = method; }
+                finally { opts.AllowSubstitution = substitute; }
             }
         }
-        else
-        {
-            part = session.Parts.NewDisplay(Val("Output"), Part.Units.Millimeters);
-            CheckUnits();
-            Body b = Extrude(f, r[0], 0, 30, null);
-            foreach (Ring a in r.Skip(1))
-                if (a.Shape == "Circle")
-                {
-                    Tag ft;
-                    uf.Modl.CreateCylinder(FeatureSigns.Negative, b.Tag, A(f.World(a.Center, -1)), "32", "120", A(f.z),
-                                           out ft);
-                }
-                else
-                    Extrude(f, a, -1, 32, b);
-            if (num == 7)
-            {
-                Extrude(f, Ring.Rect(750, 300, 120, 620), 26, 6, b);
-                foreach (Face t in Caps(b, f, 26))
-                    t.SetName("ASSEMBLY_STEP");
-                Tag ft;
-                uf.Modl.CreateCylinder(FeatureSigns.Negative, b.Tag, A(f.World(new P(200, 200), -1)), "32", "12",
-                                       A(f.z), out ft);
-                foreach (Face t in b.GetFaces())
-                    if (t.SolidFaceType == Face.FaceType.Cylindrical)
-                        t.SetName("BOLT");
-            }
-            Valid(b);
-        }
-        Save(part);
     }
     public static void Main(string[] args)
     {
@@ -931,14 +915,7 @@ public class PanelJournal
             Log("Action " + action + " NXOpen " + typeof(Session).Assembly.FullName + " / " + Val("Source"));
             if (Val("Output").Length > 0)
                 Need(!File.Exists(Val("Output")), "출력 파일 중복");
-            if (action == "sample")
-                SamplePart();
-            else if (action == "fem")
-                Fem();
-            else if (action == "verify")
-                Verify();
-            else
-                CAD(action);
+            WithInputReferences(action);
             File.WriteAllText(FileAt(action + ".ok"), "OK");
         }
         catch (Exception e)

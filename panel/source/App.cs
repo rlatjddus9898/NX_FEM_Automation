@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Panel Lab")]
 [assembly:AssemblyProduct("Panel Lab | NX 2007")]
 [assembly:AssemblyDescription("Panel CAD inspection, approval and swept thermal mesh")]
-[assembly:AssemblyVersion("0.13.0.0")]
+[assembly:AssemblyVersion("0.14.0.0")]
 namespace PanelCore
 {
 class Entry
@@ -25,6 +25,7 @@ class Entry
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+#if PANEL_TESTS
         if (args.Length > 0 && args[0] == "--self-test")
         {
             string dir = args.Length > 1 ? Path.GetFullPath(args[1]) : Flow.Fresh(Path.GetTempPath(), "PanelLab");
@@ -47,6 +48,7 @@ class Entry
                 return 1;
             }
         }
+#endif
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool single;
@@ -64,6 +66,8 @@ class Entry
                 var form = new Home();
                 if(args.Length==1 && args[0].EndsWith(".nxcmp",StringComparison.OrdinalIgnoreCase) && File.Exists(args[0]))
                     form.Shown += (o,e)=>form.LoadSavedComparison(Path.GetFullPath(args[0]));
+                else if (args.Length == 1 && args[0].EndsWith(".prt", StringComparison.OrdinalIgnoreCase) && File.Exists(args[0]))
+                    form.Shown += (o,e) => form.OpenInput(Path.GetFullPath(args[0]));
                 Application.Run(form);
             }
             catch (Exception e)
@@ -128,7 +132,6 @@ partial class Home : Form
     ProgressBar progress = new ProgressBar();
     Flow current;
     bool busy;
-    string demo = "";
     System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 4000 };
     public static Label L(Control parent, string text, int x, int y, int w, int h, Font font, Color color)
     {
@@ -183,7 +186,7 @@ partial class Home : Form
     public Home()
     {
         data = DataStore.Load();
-        Text = "NX ASSY Idealizer 3.7.7    |    Panel Lab 0.13    ·    NX 2007";
+        Text = "NX ASSY Idealizer 3.7.7    |    Panel Lab 0.14    ·    NX 2007";
         BackColor = Paper;
         ForeColor = Ink;
         Font = Ft(9);
@@ -203,13 +206,11 @@ partial class Home : Form
         L(header, "Panel Lab", 74, 5, 178, 34, Ft(17, true), Color.White);
         L(header, "THERMAL  /  NX 2007", 76, 35, 200, 20, Ft(8, true), Color.FromArgb(155, 198, 224));
         Btn(header,"‹   이상화 비교",264,15,138,()=>OpenDesk(Selected().FirstOrDefault()),Blue);
-        L(header,"검토 및 FEM",430,15,260,33,Ft(11,true),Color.White);
-        ready = L(header, "", 845, 14, 184, 36, Ft(9, true), Color.FromArgb(146, 232, 218));
+        L(header,"고급 작업 관리",430,15,152,33,Ft(11,true),Color.White);
+        ready = L(header, "", ClientSize.Width - 368, 14, 184, 36, Ft(9, true), Color.FromArgb(146, 232, 218));
         ready.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        var trial = Btn(header, "독립 시험 10종", 1032, 15, 132, SelfTest, Teal);
-        trial.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        var nxTest = Btn(header, "NX 시험 PRT 생성", 1175, 15, 138, NxSamples, Blue);
-        nxTest.Anchor = trial.Anchor;
+        var quick = Btn(header, "FEM 생성", ClientSize.Width - 170, 13, 146, () => { OpenDesk(One()); PrimaryFem(); }, Teal);
+        quick.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         var left = Box(workspace, 16, 80, 912, ClientSize.Height - 96);
         left.BackColor = Paper;
         left.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
@@ -282,7 +283,7 @@ partial class Home : Form
             L(blank, "PRT 또는 I_PRT를 이곳에 놓으세요", 4, 0, blank.Width - 8, blank.Height - 29, Ft(13, true), Ink);
         msg.TextAlign = ContentAlignment.MiddleCenter;
         msg.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-        var note = L(blank, "여러 파일을 선택할 수 있습니다. NX 없이 시작하려면 위의 독립 시험을 실행하세요.", 4,
+        var note = L(blank, "저장된 I_PRT를 선택하고 [FEM 생성]을 누르세요.", 4,
                      blank.Height / 2 + 2, blank.Width - 8, 34, Ft(9), Muted);
         note.TextAlign = ContentAlignment.MiddleCenter;
         blank.Resize += (o, e) => note.Top = blank.Height / 2 + 2;
@@ -338,8 +339,8 @@ partial class Home : Form
         Btn(ops, "작업 폴더", 627, 65, 98, () => ShowPath(One().Folder));
         Btn(ops, "완료 확인", 732, 65, 90, ConfirmFem);
         mesh = Btn(ops, "메시 검증", 106, 118, 98, () => Batch("mesh"));
-        run = Btn(ops, "선택 FEM 생성", 211, 118, 128, () => Batch("fem"), Blue);
-        all = Btn(ops, "승인 전체 생성", 346, 118, 127, () => Batch("all"), Teal);
+        run = Btn(ops, "물성 포함 생성", 211, 118, 128, () => Batch("fem"), Blue);
+        all = Btn(ops, "일괄 물성 생성", 346, 118, 127, () => Batch("all"), Teal);
         stopFem = B(ops, "중지", 480, 118, 60, Stop);
         readFem = Btn(ops, "FEM 열기", 547, 118, 88, () => View(One().Fem));
         Btn(ops, "품질 결과", 642, 118, 91, () => ShowPath(One().Report));
@@ -365,7 +366,7 @@ partial class Home : Form
         DragDrop += (o, e) =>
         {
             if (!busy)
-                Add((string[])e.Data.GetData(DataFormats.FileDrop), false, !deskActive);
+                Add((string[])e.Data.GetData(DataFormats.FileDrop), false, true);
         };
         FormClosing += (o, e) =>
         {
@@ -382,7 +383,7 @@ partial class Home : Form
             if (busy)
                 return;
             bool change = false;
-            foreach (Job j in data.Jobs.Where(j => j.Approved).ToList())
+            foreach (Job j in data.Jobs.Where(j => j.Approved || j == currentJob && j.CanGenerate).ToList())
             {
                 try
                 {
@@ -398,9 +399,10 @@ partial class Home : Form
             }
             if (change)
             {
+                DeskState();
                 data.Save();
                 DrawList();
-                Log("변경된 파일 승인 해제");
+                Log("입력 또는 결과 파일 변경 · 다시 불러오세요.");
             }
         };
         poll.Start();
@@ -409,7 +411,7 @@ partial class Home : Form
         DrawList();
         Ready();
         CreateDesk();
-        Log("Panel Lab 0.13   |   NX ASSY 3.7.7 지원   ·   해석용 FEM은 승인 후 생성합니다.");
+        Log("Panel Lab 0.14   |   NX ASSY 3.7.7 지원   ·   I_PRT에서 바로 FEM을 생성할 수 있습니다.");
         Log("NX 저장 결과는 메시 단계까지 확인합니다. 열물성과 접촉 조건은 별도 검토가 필요합니다.");
     }
     void Phase(Panel p, string t, int y)
@@ -436,7 +438,7 @@ partial class Home : Form
         if (runnerLabel!=null) runnerLabel.Text=ok?"NX 실행기 감지":"NX 경로 미지정";
         Folder37();
         ready.Text = ok ? "●   NX 실행기 감지" : "○   NX 경로 미지정";
-        tip.Text = s.Folder + "\r\n" + (ok ? "연동 시험판  ·  NX 실행 후 로그 확인" : "독립 시험은 NX 없이 실행 가능");
+        tip.Text = s.Folder + "\r\n" + (ok ? "연동 시험판  ·  NX 실행 후 로그 확인" : "NX 경로에서 run_journal.exe를 지정하세요.");
     }
     void Ui(Action a)
     {
@@ -480,7 +482,7 @@ partial class Home : Form
             if (filter.Checked && !j.Approved)
                 continue;
             string state = j.Status == "FEM Completed"   ? "검증 완료"
-                           : j.Status == "Mesh Verified" ? "메시 확인"
+                           : j.Status == "Mesh Verified" ? "FEM 생성 완료"
                            : j.Status == "Pending"       ? (j.Ideal == "" ? "원본" : "검토 대기")
                            : j.Status == "Approved"      ? "승인"
                            : j.Status == "Failed"        ? "실패"
@@ -522,7 +524,11 @@ partial class Home : Form
     {
         using (var box = new OpenFileDialog { Filter = "NX Part (*.prt)|*.prt",
                                               Multiselect = true }) if (box.ShowDialog() == DialogResult.OK)
-            Add(box.FileNames, d, false);
+            Add(box.FileNames, d, true);
+    }
+    public void OpenInput(string path)
+    {
+        Add(new[] { path }, false, true);
     }
     void Add(string[] files, bool direct, bool auto)
     {
@@ -538,11 +544,22 @@ partial class Home : Form
                                         Path.GetFileName(f).StartsWith("i_", StringComparison.OrdinalIgnoreCase));
             if (!data.Jobs.Any(j => j.Source.Equals(f, StringComparison.OrdinalIgnoreCase) && j.Direct == d))
                 data.Jobs.Add(Job.New(f, d));
-            if (picked==null) picked=data.Jobs.First(j=>j.Source.Equals(f,StringComparison.OrdinalIgnoreCase)&&j.Direct==d);
+            Job added = data.Jobs.First(j=>j.Source.Equals(f,StringComparison.OrdinalIgnoreCase)&&j.Direct==d);
+            if (d && (!String.Equals(added.Ideal, Path.GetFullPath(f), StringComparison.OrdinalIgnoreCase) ||
+                      added.Hash != Job.Version(f) || added.Status == "Rework" || added.Result == "CAD 실패"))
+            {
+                added.Attach(f);
+                added.Result = "I_PRT 다시 불러옴";
+                added.MasterHash = added.Comparison = added.LastPreview = added.Review = added.PreviewReport = "";
+            }
+            if (picked==null) picked=added;
         }
         filter.Checked = false;
         data.Save();
         DrawList();
+        if (!deskActive && picked != null)
+            foreach (ListViewItem it in queue.Items)
+                it.Selected = it.Tag == picked;
         if (deskActive && picked!=null)
         {
             OpenDesk(picked);
@@ -840,49 +857,12 @@ partial class Home : Form
                  }
              });
     }
-    void SelfTest()
-    {
-        Work(flow =>
-             {
-                 demo = Flow.Fresh(s.Folder, "Verification");
-                 Tests.Run(demo, t =>
-                                 {
-                                     flow.Cancelled();
-                                     Log(t);
-                                 });
-                 Flow.TestGuard(demo, t =>
-                                      {
-                                          Log(t);
-                                          File.AppendAllText(Path.Combine(demo, "test.txt"), t + Environment.NewLine);
-                                      });
-                 Log("독립 시험 결과 · " + demo);
-                 Ui(() => new Preview(demo, true).Show(this));
-             });
-    }
     void InspectMesh()
     {
-        if (Selected().Count == 0 && demo != "")
-        {
-            new Preview(demo, true).Show(this);
-            return;
-        }
         Job j = One();
         if (!File.Exists(j.Report))
             throw new Exception("메시 검증부터 실행하십시오.");
-        new Preview(Path.GetDirectoryName(j.Report), false).Show(this);
-    }
-    void NxSamples()
-    {
-        Work(flow =>
-             {
-                 for (int i = 1; i <= 10; i++)
-                 {
-                     flow.Cancelled();
-                     string path = flow.Sample(i);
-                     Ui(() => Add(new[] { path }, false, false));
-                 }
-                 Log("NX 시험용 원본 등록 · 원하는 파일을 선택하고 형상 분석을 실행하세요.");
-             });
+        new Preview(Path.GetDirectoryName(j.Report)).Show(this);
     }
 }
 }

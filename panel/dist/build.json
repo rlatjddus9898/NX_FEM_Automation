@@ -1,11 +1,14 @@
 {
-  "source_sha256": "13cc4e5bcb9ac9e586f1592b40eabc57b587800a4165b54c864d615bb9920c9c",
+  "source_sha256": "cb234af259cf02d70689993831392727bc9ea32d814df5fae7b552bdbf4f6d38",
   "artifacts": {
-    "PanelLab.exe": "9b8d8d8ede93554130a8398ffc8ee04f1aa59d6beaa55e8d44bd5f96c3a7279c",
-    "PanelLab_TestKit.zip": "5d5d05a89c51d7ae468cf215af7cdb721a6781c3df12f8f56c885236b2f9cc3f",
-    "PanelLab_0.13_Win64.zip": "5d3368a9353529b43d12ac00fecab99d9cca36645d411d78c3cce9421bfb6aa3"
+    "PanelLab.exe": "37559fd17d11994e10451f90f0fc20172e132a1f8591679ce27b506c050e3d9c",
+    "PanelLab_TestKit.zip": "585b9a20f86da36ce91a2bfda1159d1b8b6854e656d368845a29e3baa878bed6",
+    "PanelLab_0.14_Win64.zip": "8104259e48b1cf3a5c49a7361b439e162dcf2bd7ef41d9c60aadd5aebbc26e6c"
   },
   "independent_tests": 10,
+  "test_target": "PanelLabChecks.exe",
+  "fem_test": "passed (independent)",
+  "material_separation_test": "passed",
   "approval_test": "passed",
   "removal_tests": "passed (simulated file moves)",
   "comparison_test": "passed",

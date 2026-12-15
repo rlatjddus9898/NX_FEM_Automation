@@ -160,6 +160,15 @@ public class Thermal
                        " 이론 {3:F7} K\r\n최대 상대 오차 {4:E3}\r\n",
                        flow, refFlow, delta, refDelta, err);
         b.AppendLine("등온 단면 가정 · Shell 두께 저항 포함 · 측면 단열 · 후진 Euler, Δt 1 s");
+        AppendMeshQuality(b, n);
+        b.AppendLine("NX에서 재료·물성 방향·접촉 저항·구속 및 셸 기준 위치를 확인하세요. 유한 접촉과 등온 구속은 " +
+                     "interfaces.csv를 이용해 별도 적용해야 합니다.");
+        summary = b.ToString();
+        File.WriteAllText(Path.Combine(dir, "quality.txt"), summary, Encoding.UTF8);
+        File.WriteAllText(Path.Combine(dir, "transient.csv"), csv.ToString(), Encoding.UTF8);
+    }
+    static void AppendMeshQuality(StringBuilder b, Net n)
+    {
         b.AppendFormat("\r\n{0}   |   기준면 영역 {1}   |   연결된 영역 경계 변 {2}\r\n", n.method, n.g.zones.Count,
                        n.shared);
         b.AppendFormat("노드 {0}    QUAD4 {1} ({2:P1})    HEXA8 {3} ({4:P1})\r\n", n.Count, n.quads.Count * 2,
@@ -168,39 +177,67 @@ public class Thermal
                        "{4:F3}°    Warpage 0° (평면)\r\n",
                        n.min, n.maxAR, n.maxHex, n.minJac, n.skew);
         b.AppendLine("음의 체적 0  /  고립 노드 0  /  동일 평면 내 중복 ID 0  /  투영 위치 일치");
-        b.AppendLine("NX에서 재료·물성 방향·접촉 저항·구속 및 셸 기준 위치를 확인하세요. 유한 접촉과 등온 구속은 " +
-                     "interfaces.csv를 이용해 별도 적용해야 합니다.");
-        summary = b.ToString();
-        File.WriteAllText(Path.Combine(dir, "quality.txt"), summary, Encoding.UTF8);
-        File.WriteAllText(Path.Combine(dir, "transient.csv"), csv.ToString(), Encoding.UTF8);
+    }
+    public static void ExportMesh(Net n, string folder)
+    {
+        Settings cfg = n.s;
+        var report = new StringBuilder();
+        report.AppendLine("Panel Lab  |  FEM 메시 품질");
+        report.AppendLine("물성 미입력 · 재료와 계면 물성은 FEM 생성 후 입력하세요.");
+        report.AppendFormat("패널 두께 {0:G12} mm    기준면 면적 {1:G12} mm²\r\n", n.g.f.h, n.area);
+        if (cfg.Up == 0 && cfg.Down == 0)
+        {
+            report.AppendLine("전체 두께 기준 임시 메시 · 상하 표피 두께 미반영");
+            report.AppendLine("솔리드는 패널 전체 두께를 사용합니다. 두 표면에 셸 요소를 배치했습니다.");
+            report.AppendLine("해석 전에 실제 상부·하부 두께를 입력하고 메시를 다시 생성하세요.");
+        }
+        else
+        {
+            report.AppendLine(n.g.upper > 0 ? "PRT에서 감지한 적층 두께" : "사용자가 지정한 적층 두께");
+            report.AppendFormat("상부 {0:G12} mm    Core {1:G12} mm    하부 {2:G12} mm    접착층 각 {3:G12} mm\r\n",
+                                cfg.Up, cfg.Core, cfg.Down, cfg.Glue);
+        }
+        report.AppendLine("두께 방향 " + n.L + "층  |  " +
+                          (n.Common ? "공통 노드" : "독립 노드 · 계면 조건을 별도로 확인하세요."));
+        AppendMeshQuality(report, n);
+        WriteMesh(n, folder, null);
+        File.WriteAllText(Path.Combine(folder, "quality.txt"), report.ToString(), Encoding.UTF8);
     }
     public void Export(string dir)
     {
+        WriteMesh(n, dir, this);
+    }
+    void WriteDeckHeader(StreamWriter deck)
+    {
+        deck.WriteLine("$ Bulk data (mm, kg, s, J, K) - contacts and offset ties in interfaces.csv\nSOL " +
+                       "153\nCEND\nTITLE = PANEL THERMAL MESH - USER BOUNDARY CONDITIONS REQUIRED\nBEGIN BULK");
+        deck.WriteLine("CORD2R,10,0,0.,0.,0.," + Real(z) + "\n+," + Real(x));
+        deck.WriteLine("MAT4,1," + R(s.Ku * .001) + "," + R(s.CpU) + "," + R(s.RhoU * 1e-9));
+        deck.WriteLine("MAT4,2," + R(s.Kl * .001) + "," + R(s.CpL) + "," + R(s.RhoL * 1e-9));
+        deck.WriteLine("MAT5,3," + R(s.Kx * .001) + ",0.,0.," + R(s.Ky * .001) + ",0.," + R(s.Kz * .001) + "," +
+                       R(s.Cp) + "\n+," + R(s.Rho * 1e-9));
+        deck.WriteLine("PSHELL,1,1," + R(s.Up) + "\nPSHELL,2,2," + R(s.Down) + "\nPSOLID,3,3,10,,,,HEAT");
+    }
+    static void WriteMesh(Net n, string dir, Thermal thermal)
+    {
+        Settings s = n.s;
         Func<string, StreamWriter> output = file => new StreamWriter(Path.Combine(dir, file), false, Encoding.ASCII);
-        using (var nodes = output("nodes.csv")) using (var core = output("core.csv")) using (
-            var top = output(
-                "upper.csv")) using (var bot =
-                                         output("lower.csv")) using (var deck =
-                                                                         output(
-                                                                             "thermal.bdf")) using (var coupling =
-                                                                                                        output(
-                                                                                                            "interfac" +
-                                                                                                            "es.csv"))
+        using (var nodes = output("nodes.csv"))
+        using (var core = output("core.csv"))
+        using (var top = output("upper.csv"))
+        using (var bot = output("lower.csv"))
+        using (var deck = thermal == null ? null : output("thermal.bdf"))
+        using (var coupling = output("interfaces.csv"))
         {
-            deck.WriteLine("$ Bulk data (mm, kg, s, J, K) - contacts and offset ties in interfaces.csv\nSOL " +
-                           "153\nCEND\nTITLE = PANEL THERMAL MESH - USER BOUNDARY CONDITIONS REQUIRED\nBEGIN BULK");
-            deck.WriteLine("CORD2R,10,0,0.,0.,0.," + Real(z) + "\n+," + Real(x));
-            deck.WriteLine("MAT4,1," + R(s.Ku * .001) + "," + R(s.CpU) + "," + R(s.RhoU * 1e-9));
-            deck.WriteLine("MAT4,2," + R(s.Kl * .001) + "," + R(s.CpL) + "," + R(s.RhoL * 1e-9));
-            deck.WriteLine("MAT5,3," + R(s.Kx * .001) + ",0.,0.," + R(s.Ky * .001) + ",0.," + R(s.Kz * .001) + "," +
-                           R(s.Cp) + "\n+," + R(s.Rho * 1e-9));
-            deck.WriteLine("PSHELL,1,1," + R(s.Up) + "\nPSHELL,2,2," + R(s.Down) + "\nPSOLID,3,3,10,,,,HEAT");
+            if (thermal != null)
+                thermal.WriteDeckHeader(deck);
             for (int i = 1; i <= n.Count; i++)
             {
                 P p = n.Position(i);
                 nodes.WriteLine(i + "," + p);
-                deck.WriteLine("GRID*   " + i.ToString().PadLeft(16) + new string(' ', 16) + Large(p.x) + Large(p.y) +
-                               "\n*       " + Large(p.z));
+                if (deck != null)
+                    deck.WriteLine("GRID*   " + i.ToString().PadLeft(16) + new string(' ', 16) + Large(p.x) + Large(p.y) +
+                                   "\n*       " + Large(p.z));
             }
             int id = 0;
             for (int layer = 0; layer < n.L + 2; layer++)
@@ -209,22 +246,27 @@ public class Thermal
                     int[] cell = n.Cell(q, layer);
                     int pid = layer < n.L ? 3 : layer == n.L ? 2 : 1;
                     (pid == 3 ? core : pid == 2 ? bot : top).WriteLine((++id) + "," + String.Join(",", cell));
+                    if (deck == null)
+                        continue;
                     if (pid == 3)
                         deck.WriteLine("CHEXA," + id + ",3," + String.Join(",", cell.Take(6)) + "\n+," + cell[6] + "," +
                                        cell[7]);
                     else
                         deck.WriteLine("CQUAD4," + id + "," + pid + "," + String.Join(",", cell));
                 }
-            deck.WriteLine("ENDDATA");
+            if (deck != null)
+                deck.WriteLine("ENDDATA");
             coupling.WriteLine("skin_node,core_node,mode,area_m2,conductance_W_K");
             if (!n.Common)
                 for (int i = 0; i < n.N; i++)
                     foreach (bool high in new[] { false, true })
                     {
                         double a = n.nodalArea[i] * 1e-6;
+                        string mode = s.Perfect ? "TIE" : thermal == null ? "DEFERRED" : "FINITE";
+                        string conductance = thermal == null || s.Perfect ? "" :
+                            (a / s.Resistance()).ToString("G16", CultureInfo.InvariantCulture);
                         coupling.WriteLine(n.Skin(i, high) + "," + n.Node(i, high ? n.L : 0) + "," +
-                                           (s.Perfect ? "TIE" : "FINITE") + "," + a + "," +
-                                           (s.Perfect ? "" : (a / s.Resistance()).ToString("G16")));
+                                           mode + "," + a.ToString("G16", CultureInfo.InvariantCulture) + "," + conductance);
                     }
         }
         using (var v = output("mesh.vtk"))

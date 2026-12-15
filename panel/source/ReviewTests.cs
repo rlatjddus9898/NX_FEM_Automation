@@ -11,7 +11,9 @@ public partial class Flow
     {
         var script = InstallJournal(root, "assy");
         Tests.Assert(Job.Version(script).StartsWith(AssyHash, StringComparison.OrdinalIgnoreCase), "원본 저널 해시");
-        var request = new Request37(new Settings(), script, root, false, true);
+        var settings = Settings.Parse("ReferenceFolder=" + Path.Combine(root, "old") + "\r\n");
+        var parent = Path.Combine(root, "원본 폴더");
+        var request = new Request37(settings, Path.Combine(parent, "panel.prt"), root, false, true);
         var json = new DataContractJsonSerializer(typeof(Request37));
         using (var buffer = new MemoryStream())
         {
@@ -19,9 +21,17 @@ public partial class Flow
             buffer.Position = 0;
             var r = (Request37)json.ReadObject(buffer);
             Tests.Assert(r.promote && r.preview && r.hole_mm == 25 && r.blend_mm == 25 && r.engraving_mm == .6 &&
-                             r.step_mm == 2 && r.output_dir == root && r.exclude_text.Contains("인서트"),
+                             r.step_mm == 2 && r.output_dir == root && r.reference_dir == Path.GetFullPath(parent) &&
+                             r.exclude_text.Contains("인서트"),
                          "원본 저널 작업 설정");
         }
+        var other = Path.Combine(root, "다른 폴더");
+        var run = new Request37(settings, Path.Combine(other, "panel.prt"), root, false, false);
+        var direct = new Request37(settings, Path.Combine(parent, "sub", "..", "panel_i.prt"), other, true, false);
+        Tests.Assert(run.reference_dir == Path.GetFullPath(other) && direct.reference_dir == Path.GetFullPath(parent) &&
+                     request.reference_dir == direct.reference_dir && !direct.promote && direct.output_dir == other,
+                     "입력별 참조 폴더 자동 지정");
+        log("PASS  참조 폴더 · 원본 미리보기 / 다른 폴더의 동명 PRT / 직접 선택한 I_PRT");
         string file = Index37.Example(root);
         var lines = File.ReadAllLines(file, Encoding.UTF8);
         string live = Path.Combine(Path.GetDirectoryName(file), "test.nxcmp");

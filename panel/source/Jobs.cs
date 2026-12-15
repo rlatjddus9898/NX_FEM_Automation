@@ -21,6 +21,29 @@ public class Job
                   MasterHash = "", LastCheck = "", Boundary = "";
     public string Comparison = "", LastPreview = "", PreviewReport = "";
     public bool Direct;
+    public string QuickGeometry = "", AssemblyOutput = "";
+    public bool HasQuickMesh
+    {
+        get { return CanGenerate && !String.IsNullOrEmpty(QuickGeometry) && File.Exists(Fem); }
+    }
+    public bool CanGenerate
+    {
+        get { return Status != "Rejected" && Status != "Rework" && Result != "CAD 실패" &&
+                     !String.IsNullOrEmpty(Hash) && File.Exists(Ideal); }
+    }
+    internal void CheckInput(string version)
+    {
+        if (!CanGenerate || version != Hash || Version(Ideal) != version)
+            throw new Exception("현재 I_PRT를 확인하세요. 파일이 변경됐다면 다시 불러오세요.");
+        if (MasterHash.Length > 0 && Version(Source) != MasterHash)
+            throw new Exception("원본이 변경되었습니다. 이상화를 다시 실행하세요.");
+    }
+    public void CheckMesh()
+    {
+        CheckInput(Hash);
+        if (!HasQuickMesh || Version(Fem) != FemHash)
+            throw new Exception("FEM이 변경되었거나 없습니다. FEM을 다시 생성하세요.");
+    }
     public static string Version(string file)
     {
         using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read)) using (
@@ -48,7 +71,7 @@ public class Job
     {
         Approval = ApprovedAt = ApprovedBy = Bind = "";
         Status = state;
-        Fem = Report = "";
+        Fem = Report = FemHash = QuickGeometry = AssemblyOutput = "";
         Record(text);
     }
     public void Attach(string path)
@@ -245,7 +268,7 @@ public partial class Flow
             Encoding.UTF8);
         return src;
     }
-    public void Run(string folder, string act, string src, string dst, bool direct = false, string plus = "")
+    public virtual void Run(string folder, string act, string src, string dst, bool direct = false, string plus = "")
     {
         Cancelled();
         string runner = FindNx("run_journal.exe", s.Runner);
@@ -308,93 +331,155 @@ public partial class Flow
                                     folder);
         }
     }
-    public string Sample(int n)
-    {
-        string dir = Fresh(s.Folder, "NX_TC" + n.ToString("00"));
-        string path = Path.Combine(dir, "Panel_TC" + n.ToString("00") + ".prt");
-        Run(dir, "sample", "", path, false, "Fixture=" + n);
-        return path;
-    }
+    public Action<int, string> FemProgress = delegate {};
     public void Fem(Job j, bool native)
     {
-        j.Guard(s);
-        string version = j.Approval;
+        BuildFem(j, native, false, null);
+    }
+    // The current input is checked at every step. A click does not grant batch approval.
+    public void QuickFem(Job j, Settings materials = null)
+    {
+        BuildFem(j, true, true, materials);
+    }
+    static string NextFem(string folder, string stem)
+    {
+        for (int i = 1; i < 10000; i++)
+        {
+            string path = Path.Combine(folder, stem + (i == 1 ? "" : "_" + i.ToString("00")) + ".fem");
+            if (!File.Exists(path) && !Directory.Exists(path))
+                return path;
+        }
+        throw new IOException("사용 가능한 FEM 파일명이 없습니다.");
+    }
+    void BuildFem(Job j, bool native, bool quick, Settings materials)
+    {
+        bool meshOnly = quick && materials == null;
         var settings = s;
-        s = settings.Copy();
-        if (!j.Direct)
-            s.Bodies = "";
+        string version = j.Hash;
+        Action check = () =>
+        {
+            Cancelled();
+            if (quick)
+            {
+                if (materials != null)
+                {
+                    if (version != j.Hash) throw new Exception("I_PRT가 변경되었습니다.");
+                    j.CheckMesh();
+                }
+                else j.CheckInput(version);
+            }
+            else
+            {
+                j.Guard(settings);
+                if (j.Approval != version) throw new Exception("승인 변경");
+            }
+        };
+        check();
         string stem = Path.GetFileNameWithoutExtension(j.Ideal);
-        if (stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
+        if (stem.Length > 2 && stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
             stem = stem.Substring(0, stem.Length - 2);
-        string folder = Fresh(s.Folder, stem + "_fem");
-        j.Folder = folder;
-        j.Fem = "";
-        j.Report = "";
-        j.FEMConfig = s.Serialize();
-        j.Status = "Approved";
-        j.Record("FEM · " + version);
-        persist();
+        string parent = Path.GetDirectoryName(Path.GetFullPath(j.Ideal));
+        string refs = "ReferenceDir=" + parent + "\r\nOriginalDir=" + Path.GetDirectoryName(j.Source) + "\r\n";
+        string folder = Fresh(quick ? parent : settings.Folder, stem + "_fem");
+        log("작업 폴더 · " + folder);
         try
         {
+            s = materials == null ? settings.Copy() : materials.Copy();
+            s.Runner = settings.Runner;
+            if (meshOnly)
+            {
+                s = s.ForMesh();
+                s.Up = s.Down = s.Core = s.Glue = 0;
+                s.Perfect = true;
+                s.Surface = Reference.Inner;
+            }
+            if (!j.Direct) s.Bodies = "";
+            string originalBodies = s.Bodies;
             s.CheckCad();
+            if (materials != null) s.CheckMaterials();
             string input = j.Ideal;
+            FemProgress(5, "패널 형상 확인 중");
             if (s.CutHoles || s.CutOutline || !String.IsNullOrWhiteSpace(s.Lines))
             {
                 input = Path.Combine(folder, stem + "_split.prt");
-                Run(folder, "split", j.Ideal, input, true);
-                Check(j, version, settings);
+                Run(folder, "split", j.Ideal, input, true, refs);
+                check();
                 s.Bodies = File.ReadAllText(Path.Combine(folder, "split.bodies")).Trim();
             }
-            Run(folder, "read", input, "", true);
-            Check(j, version, settings);
+            FemProgress(24, "적층과 경계 읽는 중");
+            Run(folder, "read", input, "", true, refs);
+            check();
             Design g = Design.Read(Path.Combine(folder, "read.boundary"));
-            Net n = Net.Build(g, s, log);
+            FemProgress(40, "메시 생성 및 품질 확인 중");
+            Net n = Net.Build(g, s, log, meshOnly);
             s = n.s;
             Cancelled();
-            Thermal test = new Thermal(n);
-            test.Run(folder);
-            test.Export(folder);
-            j.Report = Path.Combine(folder, "quality.txt");
-            j.FEMConfig = s.Serialize();
-            Check(j, version, settings);
-            File.WriteAllText(Path.Combine(folder, "approved.txt"),
-                              j.Ideal + "\r\n" + j.ApprovedAt + " " + j.ApprovedBy + "\r\n" + version + "\r\n" +
-                                  j.FEMConfig,
-                              Encoding.UTF8);
+            if (meshOnly)
+                Thermal.ExportMesh(n, folder);
+            else
+            {
+                Thermal test = new Thermal(n);
+                test.Run(folder);
+                test.Export(folder);
+            }
+            string report = Path.Combine(folder, "quality.txt");
+            string config = s.Serialize();
+            check();
+            File.WriteAllText(Path.Combine(folder, quick ? "input.txt" : "approved.txt"),
+                              j.Ideal + "\r\n" + (quick ? "" : j.ApprovedAt + " " + j.ApprovedBy + "\r\n") +
+                              version + "\r\n" + config, Encoding.UTF8);
             if (!native)
             {
-                j.Status = "Approved";
-                j.Result = "독립 메시 검증 완료";
+                j.Report = report;
+                j.Folder = folder;
+                j.Result = "메시 검증 완료";
                 j.Record(j.Result);
                 return;
             }
+            FemProgress(55, "FEM용 파트 생성 중");
             string part = Path.Combine(folder, stem + "_layers.prt");
-            Run(folder, "derive", input, part, true);
-            Check(j, version, settings);
-            string target = Path.Combine(folder, stem + "_fem.fem");
-            Run(folder, "fem", "", target, false, "WorkPart=" + part);
-            Check(j, version, settings);
-            Run(folder, "verify", target, "");
-            Check(j, version, settings);
-            j.Fem = target;
-            j.FemHash = Job.Version(target);
-            j.Status = "Mesh Verified";
-            j.Result = "NX 메시 재확인 · 열물성 및 연결 검토 필요";
-            j.Record(j.Result);
+            Run(folder, "derive", input, part, true, refs);
+            check();
+            FemProgress(72, meshOnly ? "NX FEM 저장 중" : "열물성 적용 및 FEM 저장 중");
+            string target = quick ? NextFem(parent, stem + (meshOnly ? "_i" : "_i_material"))
+                                  : Path.Combine(folder, stem + "_fem.fem");
+            Run(folder, "fem", "", target, false, refs + "MeshOnly=" + meshOnly + "\r\nWorkPart=" + part);
+            check();
+            FemProgress(90, "저장된 FEM의 절점과 요소 확인 중");
+            Run(folder, "verify", target, "", false, refs);
+            check();
             string stat = Path.Combine(folder, "material-status.txt");
             if (File.Exists(stat))
             {
                 string detail = File.ReadAllText(stat);
-                File.AppendAllText(j.Report, Environment.NewLine + detail, Encoding.UTF8);
+                File.AppendAllText(report, Environment.NewLine + detail, Encoding.UTF8);
                 log(detail);
             }
+            if (materials != null && !File.Exists(Path.Combine(folder, "materials.applied")))
+                throw new Exception("NX에서 물성 적용에 실패했습니다. 기존 FEM을 유지합니다. " + stat);
+            if (new FileInfo(target).Length == 0) throw new IOException("저장된 FEM이 비어 있습니다.");
+            string resultHash = Job.Version(target);
+            var geometry = s.Copy();
+            geometry.Bodies = originalBodies;
+            if (quick && j.Fem != "") j.Record("이전 FEM 보존 · " + j.Fem);
+            j.QuickGeometry = meshOnly ? geometry.Serialize() : quick ? j.QuickGeometry : "";
+            j.Fem = target;
+            j.FemHash = resultHash;
+            j.Folder = folder;
+            j.Report = report;
+            j.FEMConfig = config;
+            j.Status = "Mesh Verified";
+            j.Result = meshOnly ? (s.Up == 0 ? "FEM 생성 완료 · 전체 두께 기준, 표피 두께 및 물성 미입력"
+                                              : "FEM 생성 완료 · 적층 감지, 물성 미입력")
+                     : materials != null ? "물성 적용본 생성 완료 · NX에서 물성 및 계면 확인 필요"
+                                         : "NX 메시 재확인 · 열물성 및 연결 검토 필요";
+            j.Record(j.Result + " · " + target);
+            FemProgress(100, j.Result);
         }
         catch (Exception ex)
         {
-            if (j.Approved)
-                j.Status = "Failed";
-            j.Result = "FEM 중단";
-            j.Record(ex.Message);
+            if (!quick && j.Approved) j.Status = "Failed";
+            j.Record("FEM 중단 · " + ex.Message + " · " + folder);
             throw;
         }
         finally
@@ -402,13 +487,7 @@ public partial class Flow
             s = settings;
         }
     }
-    void Check(Job j, string version, Settings cfg)
-    {
-        Cancelled();
-        j.Guard(cfg);
-        if (j.Approval != version)
-            throw new Exception("승인 변경");
-    }
+#if PANEL_TESTS
     public static void TestGuard(string dir, Action<string> log)
     {
         string script = Journal("PanelJournal.cs");
@@ -420,6 +499,8 @@ public partial class Flow
             throw new Exception("빈 시험 폴더를 지정하십시오.");
         Directory.CreateDirectory(folder);
         TestReview37(folder,log);
+        MeshOnlyTests.Run(folder, log);
+        QuickFemTests.Run(folder, log);
         var jobs = new List<Job>();
         Settings s = Settings.Sample();
         for (int i = 0; i < 20; i++)
@@ -464,5 +545,6 @@ public partial class Flow
             File.Delete(j.Source);
         log("PASS  승인 대기 20 → 선택 15 · 해시 변경 / 반려 / 취소 / 방향 변경 차단 · 재시작 11");
     }
+#endif
 }
 }

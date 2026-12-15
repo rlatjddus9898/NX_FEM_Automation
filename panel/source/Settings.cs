@@ -28,8 +28,6 @@ public class Settings
     public double AssyStep { get; set; }
     [Category(A), DisplayName("원본 PRT Promote")]
     public bool Promote { get; set; }
-    [Category(A), DisplayName("참조 폴더")]
-    public string ReferenceFolder { get; set; }
     [Category(A), DisplayName("제외할 이름")]
     public string Exclusions { get; set; }
     [Category(B), DisplayName("개구부 자동 분할")]
@@ -135,7 +133,6 @@ public class Settings
         AssyText = .6;
         AssyStep = 2;
         Exclusions = "insert, 인서트, hscs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
-        ReferenceFolder = "";
         Size = 20;
         Local = Mount = 12;
         MinSize = .2;
@@ -151,15 +148,26 @@ public class Settings
         Analysis = "Thermal";
         Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PanelLab");
     }
+#if PANEL_TESTS
     public static Settings Sample()
     {
         return new Settings { Upper = "Al demo", Lower = "Al demo", Up = 1,    Down = 1,   RhoU = 2700, RhoL = 2700,
                               Ku = 167,          Kl = 167,          CpU = 900, CpL = 900,  Rho = 50,    Cp = 900,
                               Kx = 1.2,          Ky = .8,           Kz = 2.5,  Angle = "0" };
     }
+#endif
     public Settings Copy()
     {
         return (Settings)MemberwiseClone();
+    }
+    // Preserve dimensions and node topology, but never reuse thermal data in a mesh-only job.
+    public Settings ForMesh()
+    {
+        Settings copy = Copy();
+        copy.Upper = copy.Lower = copy.Angle = "";
+        copy.RhoU = copy.RhoL = copy.Rho = copy.CpU = copy.CpL = copy.Cp = 0;
+        copy.Ku = copy.Kl = copy.Kx = copy.Ky = copy.Kz = copy.Kg = copy.Hc = copy.Rc = 0;
+        return copy;
     }
     public string Serialize(bool cad = false)
     {
@@ -175,9 +183,15 @@ public class Settings
     }
     public static Settings Load(string path)
     {
+        return File.Exists(path) ? Parse(File.ReadAllText(path)) : new Settings();
+    }
+    public static Settings Parse(string text)
+    {
         Settings s = new Settings();
-        if (File.Exists(path))
-            foreach (string l in File.ReadAllLines(path))
+        using (var reader = new StringReader((text ?? "").TrimStart(new[] { '\uFEFF' })))
+        {
+            string l;
+            while ((l = reader.ReadLine()) != null)
             {
                 int j = l.IndexOf('=');
                 if (j < 1)
@@ -188,6 +202,7 @@ public class Settings
                         s, TypeDescriptor.GetConverter(p.PropertyType).ConvertFromInvariantString(l.Substring(j + 1)),
                         null);
             }
+        }
         return s;
     }
     public void CheckCad()
@@ -217,9 +232,13 @@ public class Settings
             throw new Exception("Core Ribbon 각도를 직접 입력하십시오.");
         return a * Math.PI / 180;
     }
-    public void Check(Design d)
+    internal void CheckGeometry(Design d, bool allowFullDepth)
     {
         CheckCad();
+        d.f.Validate();
+        if (new[] { d.f.h, d.upper, d.lower }.Any(v => Double.IsNaN(v) || Double.IsInfinity(v) || v < 0) ||
+            (d.upper > 0) != (d.lower > 0))
+            throw new Exception("패널 전체 두께와 상·하부 적층 형상을 확인하십시오.");
         if (d.upper > 0)
         {
             Up = d.upper;
@@ -227,25 +246,44 @@ public class Settings
             if (Glue > 0)
                 throw new Exception("분리형 Body의 접합부에 추가 접착층 공간이 없습니다.");
         }
-        if (Up <= 0 || Down <= 0)
+        // A monolithic part has no measurable skin thickness. The first mesh
+        // spans both outer faces, without interpreting the skins as physical layers.
+        bool fullDepth = allowFullDepth && Up == 0 && Down == 0 && Core == 0 && Glue == 0;
+        if (!fullDepth && (Up <= 0 || Down <= 0))
             throw new Exception("단일 Body는 상부·하부 Facesheet 두께를 직접 입력해야 합니다.");
         double h = d.f.h - Up - Down - 2 * Glue;
         if (h <= 0 || (Core > 0 && Math.Abs(Core - h) > .0001))
             throw new Exception("전체 두께와 Shell + Core + 2 × 접착층 두께가 일치하지 않습니다.");
         Core = h;
-        if (Perfect && (Glue > 0 || Hc > 0 || Rc > 0))
-            throw new Exception("완전 접촉과 유한 열저항을 중복 지정할 수 없습니다.");
-        if (!Perfect && ((Glue > 0 && Kg <= 0) || Resistance() <= 0))
-            throw new Exception("접착층 열전도율과 계면 열저항을 확인하십시오.");
-        if (new[] { RhoU, RhoL, Rho, CpU, CpL, Cp, Ku, Kl, Kx, Ky, Kz }.Min() <= 0 ||
-            String.IsNullOrWhiteSpace(Upper) || String.IsNullOrWhiteSpace(Lower))
-            throw new Exception("상·하부 재료와 Core 등가 물성을 빠짐없이 입력하십시오.");
-        Radians();
-        if (Layers < 1 || Layers > 200 || Growth <= 1 || Local < MinSize || Mount < MinSize || Jac > 1 || QuadAR < 1 ||
-            HexAR < 1 || Skew > 90)
+        if (Perfect && Glue > 0)
+            throw new Exception("접착층 두께가 있는 경우 완전 접촉을 해제하십시오.");
+        if (!Enum.IsDefined(typeof(Reference), Surface) || Layers < 1 || Layers > 200 || Growth <= 1 ||
+            Local < MinSize || Mount < MinSize || Jac > 1 || QuadAR < 1 || HexAR < 1 || Skew > 90)
             throw new Exception("메시 설정 / 품질 기준 범위 오류");
         if (!Mating && d.zones.Count > 1)
             throw new Exception("분리된 영역 간 Mesh Mating을 켜십시오.");
+    }
+    public void Check(Design d)
+    {
+        CheckGeometry(d, false);
+        CheckMaterials();
+    }
+    public void CheckMaterials()
+    {
+        foreach (string field in new[] { Upper, Lower, Angle })
+            if ((field ?? "").IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
+                throw new Exception("재료명과 각도는 한 줄로 입력하십시오.");
+        if (new[] { Glue, Kg, Hc, Rc }.Any(v => Double.IsNaN(v) || Double.IsInfinity(v) || v < 0))
+            throw new Exception("접착층과 계면에는 0 이상의 유효한 값을 입력하십시오.");
+        if (Perfect && (Glue > 0 || Hc > 0 || Rc > 0))
+            throw new Exception("완전 접촉과 유한 열저항을 중복 지정할 수 없습니다.");
+        if (!Perfect && ((Glue > 0 && Kg <= 0) || Resistance() <= 0 || Double.IsInfinity(Resistance())))
+            throw new Exception("접착층 열전도율과 계면 열저항을 확인하십시오.");
+        if (new[] { RhoU, RhoL, Rho, CpU, CpL, Cp, Ku, Kl, Kx, Ky, Kz }
+                .Any(v => Double.IsNaN(v) || Double.IsInfinity(v) || v <= 0) ||
+            String.IsNullOrWhiteSpace(Upper) || String.IsNullOrWhiteSpace(Lower))
+            throw new Exception("상·하부 재료와 Core 등가 물성을 빠짐없이 입력하십시오.");
+        Radians();
     }
 }
 }

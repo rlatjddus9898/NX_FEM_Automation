@@ -13,11 +13,12 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE, KIT = "PanelLab.exe", "PanelLab_TestKit.zip"
+TEST_EXE = "PanelLabChecks.exe"
 MANIFEST = "build.json"
-PORTABLE = "PanelLab_0.13_Win64.zip"
+PORTABLE = "PanelLab_0.14_Win64.zip"
 OUTPUTS = [EXE, KIT, PORTABLE, "SHA256SUMS", MANIFEST]
 FIXED = {"Build.cmd", "Panel.ico", "Guide.txt", "NX_Assy_37.py", "Example37.txt", "README.txt"}
-CHECKS = ("checks/string_api_0.13.txt", "checks/legacy_review_0.13.txt", "checks/comparison_0.13.png",
+CHECKS = ("docs/verification_0.14.txt", "checks/string_api_0.13.txt", "checks/legacy_review_0.13.txt", "checks/comparison_0.13.png",
           "docs/verification_0.13.txt", "checks/scripts/test_idealize.py", "checks/idealization_0.12.txt", "checks/journal_0.12.txt",
           "checks/bridge_0.12.txt", "checks/comparison_0.12.png", "docs/verification_0.12.txt", "checks/idealization_0.10.txt",
           "checks/journal_0.11.txt", "checks/removal_0.11.txt", "checks/removal_0.11.png")
@@ -77,12 +78,32 @@ def current(sources):
         return False
 
 
+def check_release(binary):
+    offset = int.from_bytes(binary[60:64], "little")
+    if binary[:2] != b"MZ" or binary[offset:offset+6] != b"PE\0\0\x64\x86":
+        raise ValueError("Missing Windows x64 PE")
+    # The app still has its read-only comparison example. Only the checks
+    # executable may contain test entry points or the synthetic CAD fixtures.
+    forbidden = ("--self-test".encode("utf-16le"), b"TestGuard\0", b"Fixtures\0",
+                 b"Fixtures.Make(", b"class Fixtures")
+    if any(marker in binary for marker in forbidden):
+        raise ValueError("Production EXE contains a test entry point or CAD fixtures")
+
+
+def check_summary(summary):
+    required = [f"{i:02d} " for i in range(1, 11)] + [
+        "승인", "NXCM1", "비교", "삭제", "저널", "참조 폴더", "물성 분리", "FEM 생성"]
+    missing = [name for name in required if "PASS  " + name not in summary]
+    if missing:
+        raise ValueError("Missing test results: " + ", ".join(missing))
+
+
 def build_and_test(src, results):
     env = {k: v for k, v in os.environ.items() if not re.search("TOKEN|PASSWORD|SECRET|AUTH|^GIT_|^GH_", k, re.I)}
     env.update(TEMP=str(src.parent), TMP=str(src.parent), TMPDIR=str(src.parent))
     out = src / "build"
     if os.name == "nt":
-        command("cmd.exe", "/d", "/c", "Build.cmd", cwd=src, env=env)
+        command("cmd.exe", "/d", "/c", "Build.cmd", "test", cwd=src, env=env)
         launcher = []
     else:
         out.mkdir()
@@ -105,25 +126,21 @@ def build_and_test(src, results):
                      "System.Xml", "System.Runtime.Serialization"]
         reference_args = ["-r:" + str(refs / (lib + ".dll")) for lib in framework]
         journal = (src / "Nx.cs").read_text(encoding="utf-8-sig")
-        for name in ("Geometry.cs", "Fixtures.cs"):
-            text = (src / name).read_text(encoding="utf-8-sig")
-            journal += "\n" + re.sub(r"(?m)^using [^;]+;", "", text)
+        geometry = (src / "Geometry.cs").read_text(encoding="utf-8-sig")
+        journal += "\n" + re.sub(r"(?m)^using [^;]+;", "", geometry)
         (out / "Journal.cs").write_text(journal, encoding="utf-8-sig")
         cs = sorted(p.name for p in src.glob("*.cs") if p.name != "Nx.cs")
-        command(*compiler, "-langversion:5", "-platform:x64", "-optimize+", "-target:winexe",
-                "-noconfig", "-nostdlib", *reference_args,
-                "-out:build/" + EXE, "-resource:build/Journal.cs,PanelJournal.cs",
-                "-resource:NX_Assy_37.py,NX_Assy_37.py", "-resource:Example37.txt,Example37.txt",
-                "-resource:Guide.txt,Guide.txt", "-win32icon:Panel.ico", *cs, cwd=src, env=env)
-    exe = out / EXE
-    binary = exe.read_bytes()
-    offset = int.from_bytes(binary[60:64], "little")
-    if binary[:2] != b"MZ" or binary[offset:offset+6] != b"PE\0\0\x64\x86":
-        raise ValueError("Missing Windows x64 PE")
-    command(*launcher, str(exe), "--self-test", str(results), env=env, cwd=src, timeout=240)
-    summary = (results / "test.txt").read_text(encoding="utf-8-sig")
-    if not all(f"PASS  {i:02d} " in summary for i in range(1, 11)) or "PASS  승인" not in summary or "PASS  NXCM1" not in summary or "PASS  비교" not in summary or "PASS  삭제" not in summary or "PASS  저널" not in summary:
-        raise ValueError("Missing self-test, approval, deletion or journal result")
+        release = [name for name in cs if name != "Fixtures.cs" and not name.endswith("Tests.cs")]
+        common = [*compiler, "-langversion:5", "-platform:x64", "-optimize+", "-noconfig",
+                  "-nostdlib", *reference_args, "-resource:build/Journal.cs,PanelJournal.cs",
+                  "-resource:NX_Assy_37.py,NX_Assy_37.py", "-resource:Example37.txt,Example37.txt",
+                  "-resource:Guide.txt,Guide.txt", "-win32icon:Panel.ico"]
+        command(*common, "-target:winexe", "-out:build/" + EXE, *release, cwd=src, env=env)
+        command(*common, "-target:exe", "-define:PANEL_TESTS", "-out:build/" + TEST_EXE, *cs, cwd=src, env=env)
+    binary = (out / EXE).read_bytes()
+    check_release(binary)
+    command(*launcher, str(out / TEST_EXE), "--self-test", str(results), env=env, cwd=src, timeout=240)
+    check_summary((results / "test.txt").read_text(encoding="utf-8-sig"))
     return binary
 
 
@@ -171,6 +188,7 @@ def build(sources):
         checks = {n: digest((stage / n).read_bytes()) for n in (EXE, KIT, PORTABLE)}
         (stage / "SHA256SUMS").write_bytes("".join(f"{h}  {n}\n" for n, h in checks.items()).encode())
         data = {"source_sha256": fingerprint(sources), "artifacts": checks, "independent_tests": 10,
+                "test_target": TEST_EXE, "fem_test": "passed (independent)", "material_separation_test": "passed",
                 "approval_test": "passed", "removal_tests": "passed (simulated file moves)",
                 "comparison_test": "passed", "nx_assy_37_sha256": digest(sources["NX_Assy_37.py"]),
                 "nx2007": "not run", "compiler": "Framework64" if os.name == "nt" else "Mono (Microsoft .NET Framework 4.8 references)"}
@@ -179,7 +197,7 @@ def build(sources):
             raise RuntimeError("Source changed during tests. Run the build again.")
         for name in OUTPUTS:
             os.replace(stage / name, dest / name)
-    print("PASS: x64 build, 10 model tests, approval, removal, journal and ZIP validation", flush=True)
+    print("PASS: x64 release, separate checks, 10 models, FEM, material separation, approval, removal, journal and ZIPs", flush=True)
 
 
 def main():
@@ -192,13 +210,15 @@ def main():
     if not current(sources):
         sys.exit("Source or artifact hash mismatch")
     dest = ROOT / "dist"
+    check_release((dest / EXE).read_bytes())
     with zipfile.ZipFile(dest / PORTABLE) as archive:
         if (archive.testzip() or sorted(archive.namelist()) != [EXE, "README.txt"] or
                 archive.read(EXE) != (dest / EXE).read_bytes() or archive.read("README.txt") != sources["README.txt"]):
             sys.exit("Portable ZIP mismatch")
     with zipfile.ZipFile(dest / KIT) as archive:
-        if archive.testzip() or archive.read(EXE) != (dest / EXE).read_bytes():
+        if archive.testzip() or TEST_EXE in archive.namelist() or archive.read(EXE) != (dest / EXE).read_bytes():
             sys.exit("Invalid ZIP or executable mismatch")
+        check_summary(archive.read("checks/test.txt").decode("utf-8-sig"))
         for name in CHECKS:
             if archive.read(name).replace(b"\r\n", b"\n") != (ROOT / name).read_bytes().replace(b"\r\n", b"\n"):
                 sys.exit("Test kit check mismatch: " + name)

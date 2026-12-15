@@ -274,10 +274,17 @@ public class Net
         }
     }
     public string method = "";
-    public static Net Build(Design d, Settings input, Action<string> log)
+    public static Net Build(Design d, Settings input, Action<string> log, bool meshOnly = false)
     {
-        Settings s = input.Copy();
-        s.Check(d);
+        Settings s = meshOnly ? input.ForMesh() : input.Copy();
+        if (meshOnly)
+        {
+            s.CheckGeometry(d, true);
+            if (s.Up == 0 && s.Down == 0)
+                log("단일 바디 · 전체 두께 기준 임시 메시 · 상하 표피 두께 미반영");
+        }
+        else
+            s.Check(d);
         Exception last = null;
         for (int attempt = 0; attempt < 3; attempt++)
         {

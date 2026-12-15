@@ -61,16 +61,16 @@ partial class Home
                               FormBorderStyle = FormBorderStyle.FixedDialog, MinimizeBox = false, MaximizeBox = false })
         {
             L(dialog, "결과 저장 폴더", 18, 9, 500, 27, Ft(9, true), Ink);
-            L(dialog, "조립품 참조 폴더  ·  선택 사항", 18, 82, 500, 27, Ft(9, true), Ink);
+            L(dialog, "참조 폴더는 선택한 PRT가 있는 폴더로 자동 지정됩니다.", 18, 87, 565, 36, Ft(9), Muted);
             L(dialog, "파일명 제외어  ·  쉼표로 구분", 18, 156, 500, 27, Ft(9, true), Ink);
-            var fields = new TextBox[3];
-            string[] text = { s.Folder, s.ReferenceFolder, s.Exclusions };
-            for (int i = 0; i < 3; i++)
+            var fields = new TextBox[2];
+            string[] text = { s.Folder, s.Exclusions };
+            for (int i = 0; i < 2; i++)
             {
                 var input = fields[i] =
-                    new TextBox { Text = text[i], Bounds = new Rectangle(18, 39 + i * 74, i == 2 ? 568 : 473, 32) };
+                    new TextBox { Text = text[i], Bounds = new Rectangle(18, 39 + i * 148, i == 1 ? 568 : 473, 32) };
                 dialog.Controls.Add(input);
-                if (i < 2)
+                if (i == 0)
                     B(dialog, "선택", 500, 35 + i * 74, 86,
                       () =>
                       {
@@ -85,11 +85,8 @@ partial class Home
               {
                   if (!Path.IsPathRooted(fields[0].Text))
                       throw new Exception("결과 폴더의 전체 경로를 지정하십시오.");
-                  if (fields[1].Text != "" && !Directory.Exists(fields[1].Text))
-                      throw new Exception("참조 폴더를 확인하십시오.");
                   s.Folder = Path.GetFullPath(fields[0].Text);
-                  s.ReferenceFolder = fields[1].Text;
-                  s.Exclusions = fields[2].Text;
+                  s.Exclusions = fields[1].Text;
                   data.Save();
                   Ready();
                   dialog.DialogResult = DialogResult.OK;
@@ -108,7 +105,9 @@ partial class Home
     }
     void OpenResults()
     {
-        if (currentJob != null && openPath != "" && openPath == currentJob.Comparison && File.Exists(currentJob.Ideal))
+        if (currentJob != null && File.Exists(currentJob.Fem))
+            ShowPath(Path.GetDirectoryName(currentJob.Fem));
+        else if (currentJob != null && openPath != "" && openPath == currentJob.Comparison && File.Exists(currentJob.Ideal))
             ShowPath(Path.GetDirectoryName(currentJob.Ideal));
         else if (currentJob != null && Directory.Exists(currentJob.Folder))
             ShowPath(currentJob.Folder);
@@ -128,6 +127,7 @@ partial class Home
             DeskFailure("NX 경로를 지정하십시오.");
             return;
         }
+        if (!scan) showIdealOptions = false;
         Batch(scan ? "scan" : "cad", !autoPreview && allInputs37.Checked);
     }
     void ShowWorkspace()
@@ -180,6 +180,7 @@ partial class Home
         if (data.Jobs.Count < 2 || currentJob == null)
             allInputs37.Checked = false;
         RunLabel37();
+        UpdateFemActions();
         Folder37();
         inputs.Invalidate();
         cancel37.Enabled = busy;
@@ -192,6 +193,7 @@ partial class Home
     }
     void BindJob(Job j)
     {
+        showIdealOptions = false;
         currentJob = j;
         syncing = true;
         if (inputs.Items.Count > data.Jobs.Count)
@@ -210,7 +212,11 @@ partial class Home
             string path = File.Exists(j.Comparison) ? j.Comparison : j.LastPreview;
             if (!String.IsNullOrEmpty(path))
                 TryBook(path);
-            if (!String.IsNullOrEmpty(j.Note))
+            if (j.HasQuickMesh)
+                Message(j.Result + "   ·   " + j.Fem);
+            else if (j.Direct && j.CanGenerate)
+                Message("I_PRT 준비 완료   ·   [FEM 생성]을 누르세요.   " + j.Ideal);
+            else if (!String.IsNullOrEmpty(j.Note))
                 Message(j.Note);
             DeskState();
         }
@@ -402,12 +408,22 @@ partial class Home
         before.Empty = currentJob == null ? "PRT 파일을 여세요" : "원본 표시 준비";
         before.Hint = currentJob == null ? "[PRT 불러오기]를 누르거나 이곳에 파일을 놓으세요."
                                          : "미리보기 또는 이상화 실행을 누르세요.";
+        if (currentJob != null && currentJob.Direct && currentJob.CanGenerate)
+        {
+            before.Empty = Path.GetFileName(currentJob.Ideal);
+            before.Hint = "저장된 I_PRT를 사용합니다.";
+        }
         after.Empty = "이상화 결과 대기";
         after.Hint = "NX에서 저장과 검증이 끝나면 여기에 표시됩니다.";
+        if (currentJob != null && currentJob.Direct && currentJob.CanGenerate)
+        {
+            after.Empty = currentJob.HasQuickMesh ? "FEM 생성 완료" : "FEM 생성 준비 완료";
+            after.Hint = currentJob.HasQuickMesh ? "[FEM 열기]로 결과를 확인하세요." : "오른쪽 위 [FEM 생성]을 누르세요.";
+        }
         group37 = 0;
         camera.Group = 0;
         stat.Text = "준비";
-        detail.Text = currentJob == null ? "원본 PRT를 선택하거나 [예제 보기]로 전후 형상을 확인하세요."
+        detail.Text = currentJob == null ? "PRT를 선택하거나 창에 끌어 놓으세요."
                                          : "입력   ·   " + currentJob.Source;
         syncing = true;
         positions.Items.Clear();

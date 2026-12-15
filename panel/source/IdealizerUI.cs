@@ -16,6 +16,10 @@ partial class Home
     const int RailWidth = 282;
     readonly Color surface37 = Color.FromArgb(235, 240, 246), accent37 = Color.FromArgb(15, 106, 172);
     Panel side37, main37, meter37, activity37;
+    Panel idealSettings37, inputList37, resultBar37;
+    Label resultTitle37, resultPath37;
+    Button stopQuick37;
+    bool showIdealOptions;
     Label fileCount37, blank37, path37, percent37, selection37;
     ListBox inputs;
     Button previousPart, nextPart, previousMark, nextMark, expand37;
@@ -54,9 +58,17 @@ partial class Home
         runnerLabel.TextAlign = ContentAlignment.MiddleRight;
         Color dark = Color.FromArgb(42, 65, 91);
         Action37(bar, "NX 경로", w - 522, 12, 89, Runner, dark).Anchor = TR;
-        Action37(bar, "비교 불러오기", w - 425, 12, 128, ReadComparison, dark).Anchor = TR;
-        Action37(bar, "예제 보기", w - 289, 12, 105, Example37, dark).Anchor = TR;
-        Action37(bar, "패널 검토 및 FEM  ›", w - 168, 12, 152, ShowWorkspace, Teal).Anchor = TR;
+        pickIdeal37 = Action37(bar, "I_PRT 열기", w - 425, 12, 128, () => Pick(true), dark);
+        pickIdeal37.Anchor = TR;
+        var more = Action37(bar, "더보기  ▾", w - 289, 12, 105, MoreActions, dark);
+        more.Anchor = TR;
+        more37 = more;
+        fem37 = Action37(bar, "FEM 생성", w - 168, 10, 152, PrimaryFem, Teal, 36);
+        fem37.Font = Ft(10.5f, true);
+        fem37.Anchor = TR;
+        openFem37 = Action37(bar, "FEM 열기", w - 425, 12, 128, () => View(One().Fem), dark);
+        openFem37.Anchor = TR;
+        openFem37.BringToFront();
         side37 = Box(desk, 12, 68, RailWidth, h - 127);
         side37.Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Bottom;
         main37 = Box(desk, RailWidth + 24, 68, w - RailWidth - 36, h - 127);
@@ -99,7 +111,7 @@ partial class Home
         Action37(rail, "＋  PRT 불러오기", 16, 50, w - 110, () => Pick(false), accent37, 36);
         delete37 = Action37(rail, "삭제", w - 86, 50, 70, Remove, null, 36);
         delete37.ForeColor = Color.FromArgb(173, 65, 54);
-        var list = Box(rail, 16, 96, w - 32, h - 509);
+        var list = inputList37 = Box(rail, 16, 96, w - 32, h - 509);
         list.Anchor = AllSides;
         list.BackColor = Line;
         inputs = new ListBox { BorderStyle = BorderStyle.None,
@@ -143,7 +155,7 @@ partial class Home
         rail.Controls.Add(allInputs37);
         allInputs37.CheckedChanged += (o, e) => RunLabel37();
         deskTips.SetToolTip(allInputs37, "선택한 설정으로 목록에 등록된 모든 PRT를 위에서부터 순서대로 처리합니다.");
-        var settings = Box(rail, 0, h - 368, w, 368);
+        var settings = idealSettings37 = Box(rail, 0, h - 368, w, 368);
         settings.Anchor = BottomSides;
         Separator37(settings, 0);
         L(settings, "이상화 설정", 16, 7, 142, 36, Ft(11, true), Ink);
@@ -189,6 +201,14 @@ partial class Home
         cancel37 = B(settings, "중지", w - 92, 278, 76, Stop, null, 32);
         execute37 = Action37(settings, "이상화 실행", 16, 319, w - 32, () => Start37(false), accent37, 38);
         execute37.Font = Ft(10.5f, true);
+        resultBar37 = Box(rail, 0, h - 78, w, 78);
+        resultBar37.Anchor = BottomSides;
+        Separator37(resultBar37, 0);
+        resultTitle37 = L(resultBar37, "", 16, 8, w - 114, 28, Ft(10, true), Teal);
+        resultPath37 = L(resultBar37, "", 16, 38, w - 32, 26, Ft(9), Ink);
+        resultPath37.UseMnemonic = false;
+        stopQuick37 = B(resultBar37, "중지", w - 92, 6, 76, Stop, null, 30);
+        resultBar37.BringToFront();
     }
     void DrawInput37(object sender, DrawItemEventArgs e)
     {

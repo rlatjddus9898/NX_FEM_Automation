@@ -1,12 +1,15 @@
-# Panel Lab 0.13
+# Panel Lab 0.14
 
-1. Windows 64비트에서 [실행용 ZIP](dist/PanelLab_0.13_Win64.zip)을 풀고 [PanelLab.exe](dist/PanelLab.exe)를 실행합니다.
-2. 처음 한 번 **NX 경로**에서 NX 2007의 NXBIN 폴더에 있는 run_journal.exe를 지정합니다.
-3. **PRT 불러오기**에서 원본을 선택한 뒤 **이상화 실행**을 누릅니다.
-4. 왼쪽 원본과 오른쪽 결과를 확인합니다. 저장 파일은 **결과 폴더**에서 엽니다.
+**PRT 불러오기 → 이상화 실행 → FEM 생성 → 물성 입력(선택)**
 
-이전 버전에서 TrimEnd 오류가 났다면 **비교 불러오기**에서 기존 비교 폴더의 **review.nxcmp**를 여세요. 형상 파일은 같은 폴더에 두세요.
+이미 이상화한 파일은 **I_PRT 열기 → FEM 생성**만 누르세요. `*_i.prt`를 창에 끌어 놓아도 됩니다. 파일을 바꿀 때마다 해당 파일이 있는 폴더를 먼저 참조합니다.
 
-.NET Framework 4.8과 Siemens NX 2007이 필요합니다. **예제 보기**와 **비교 불러오기**는 NX 없이 사용할 수 있습니다.
+- [PanelLab.exe](dist/PanelLab.exe) 또는 [PanelLab_0.14_Win64.zip](dist/PanelLab_0.14_Win64.zip)을 사용하세요. Windows 64비트, .NET Framework 4.8, NX 2007과 CAE 실행 환경이 필요합니다.
+- NX가 자동으로 연결되지 않을 때만 **NX 경로**에서 `NXBIN\run_journal.exe`를 지정하세요.
+- 단일 결과는 자동으로 연결합니다. 조립품 결과가 여러 개면 **FEM 생성**에서 대상 `*_i.prt`를 선택합니다.
+- 첫 FEM은 물성 없이 I_PRT 옆에 저장합니다. 물성을 입력하면 별도 FEM을 만듭니다. 연결된 `*_layers.prt`가 있는 작업 폴더도 보관하세요.
+- 기존 승인과 일괄 처리는 **더보기 → 고급 작업 관리**에서 사용할 수 있습니다.
 
-[사용 안내](docs/guide.txt) · [소스와 시험 자료](dist/PanelLab_TestKit.zip) · [시험 범위](docs/verification_0.13.txt)
+실제 Windows와 Siemens NX 환경에서의 생성 및 열해석은 아직 검증하지 못했습니다.
+
+[사용 안내](docs/guide.txt) · [검증 범위](docs/verification_0.14.txt) · [소스와 검증 자료](dist/PanelLab_TestKit.zip)
