@@ -6,17 +6,21 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE, KIT = "PanelLab.exe", "PanelLab_TestKit.zip"
+VERSION = "0.14"
+EXE, ALIAS = f"PanelLab_{VERSION}.exe", "PanelLab.exe"
+KIT = "PanelLab_TestKit.zip"
 TEST_EXE = "PanelLabChecks.exe"
 MANIFEST = "build.json"
-PORTABLE = "PanelLab_0.14_Win64.zip"
-OUTPUTS = [EXE, KIT, PORTABLE, "SHA256SUMS", MANIFEST]
+PORTABLE = f"PanelLab_{VERSION}_Win64.zip"
+ARTIFACTS = (EXE, ALIAS, KIT, PORTABLE)
+OUTPUTS = (*ARTIFACTS, "SHA256SUMS", MANIFEST)
 FIXED = {"Build.cmd", "Panel.ico", "Guide.txt", "NX_Assy_37.py", "Example37.txt", "README.txt"}
 CHECKS = ("docs/verification_0.14.txt", "checks/string_api_0.13.txt", "checks/legacy_review_0.13.txt", "checks/comparison_0.13.png",
           "docs/verification_0.13.txt", "checks/scripts/test_idealize.py", "checks/idealization_0.12.txt", "checks/journal_0.12.txt",
@@ -69,10 +73,10 @@ def current(sources):
     dest = ROOT / "dist"
     try:
         d = json.loads((dest / MANIFEST).read_text(encoding="utf8"))
-        if d["source_sha256"] != fingerprint(sources):
+        if d["version"] != VERSION or d["executable"] != EXE or d["source_sha256"] != fingerprint(sources):
             return False
-        checks = {n: digest((dest / n).read_bytes()) for n in (EXE, KIT, PORTABLE)}
-        return (d["artifacts"] == checks and (dest / "SHA256SUMS").read_text().splitlines() ==
+        checks = {n: digest((dest / n).read_bytes()) for n in ARTIFACTS}
+        return (checks[EXE] == checks[ALIAS] and d["artifacts"] == checks and (dest / "SHA256SUMS").read_text().splitlines() ==
                 [f"{sha}  {name}" for name, sha in checks.items()])
     except (FileNotFoundError, KeyError, ValueError):
         return False
@@ -82,6 +86,11 @@ def check_release(binary):
     offset = int.from_bytes(binary[60:64], "little")
     if binary[:2] != b"MZ" or binary[offset:offset+6] != b"PE\0\0\x64\x86":
         raise ValueError("Missing Windows x64 PE")
+    # VS_FIXEDFILEINFO stores the Windows file version as two high/low word pairs.
+    major, minor = map(int, VERSION.split("."))
+    fixed = struct.pack("<4I", 0xFEEF04BD, 0x10000, (major << 16) | minor, 0)
+    if fixed not in binary or EXE.encode("utf-16le") not in binary:
+        raise ValueError("Windows file version or original filename does not match " + EXE)
     # The app still has its read-only comparison example. Only the checks
     # executable may contain test entry points or the synthetic CAD fixtures.
     forbidden = ("--self-test".encode("utf-16le"), b"TestGuard\0", b"Fixtures\0",
@@ -158,6 +167,7 @@ def build(sources):
         results = src.parent / "tests"
         binary = build_and_test(src, results)
         (stage / EXE).write_bytes(binary)
+        (stage / ALIAS).write_bytes(binary)
         with zipfile.ZipFile(stage / PORTABLE, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr(EXE, binary)
             z.write(src / "README.txt", "README.txt")
@@ -185,9 +195,10 @@ def build(sources):
         with zipfile.ZipFile(stage / KIT) as z:
             if z.testzip() or z.read(EXE) != binary or any(z.read("source/"+f) != (src/f).read_bytes() for f in sources):
                 raise ValueError("Package mismatch")
-        checks = {n: digest((stage / n).read_bytes()) for n in (EXE, KIT, PORTABLE)}
+        checks = {n: digest((stage / n).read_bytes()) for n in ARTIFACTS}
         (stage / "SHA256SUMS").write_bytes("".join(f"{h}  {n}\n" for n, h in checks.items()).encode())
-        data = {"source_sha256": fingerprint(sources), "artifacts": checks, "independent_tests": 10,
+        data = {"version": VERSION, "executable": EXE,
+                "source_sha256": fingerprint(sources), "artifacts": checks, "independent_tests": 10,
                 "test_target": TEST_EXE, "fem_test": "passed (independent)", "material_separation_test": "passed",
                 "approval_test": "passed", "removal_tests": "passed (simulated file moves)",
                 "comparison_test": "passed", "nx_assy_37_sha256": digest(sources["NX_Assy_37.py"]),
@@ -216,8 +227,11 @@ def main():
                 archive.read(EXE) != (dest / EXE).read_bytes() or archive.read("README.txt") != sources["README.txt"]):
             sys.exit("Portable ZIP mismatch")
     with zipfile.ZipFile(dest / KIT) as archive:
-        if archive.testzip() or TEST_EXE in archive.namelist() or archive.read(EXE) != (dest / EXE).read_bytes():
+        executables = [name for name in archive.namelist() if name.lower().endswith(".exe")]
+        if archive.testzip() or executables != [EXE] or archive.read(EXE) != (dest / EXE).read_bytes():
             sys.exit("Invalid ZIP or executable mismatch")
+        if archive.read("SHA256.txt").decode().strip() != digest(archive.read(EXE)) + "  " + EXE:
+            sys.exit("Test kit checksum mismatch")
         check_summary(archive.read("checks/test.txt").decode("utf-8-sig"))
         for name in CHECKS:
             if archive.read(name).replace(b"\r\n", b"\n") != (ROOT / name).read_bytes().replace(b"\r\n", b"\n"):

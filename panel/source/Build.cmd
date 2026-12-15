@@ -13,7 +13,9 @@ if errorlevel 1 exit /b 4
 findstr /i /v /r /c:"^Fixtures\.cs$" /c:"Tests\.cs$" "build\checks.rsp" > "build\inputs.rsp"
 if errorlevel 1 exit /b 4
 set "COMMON=/nologo /codepage:65001 /optimize+ /platform:x64 /win32icon:Panel.ico /resource:build\Journal.cs,PanelJournal.cs /resource:NX_Assy_37.py,NX_Assy_37.py /resource:Example37.txt,Example37.txt /reference:System.Runtime.Serialization.dll /resource:Guide.txt,Guide.txt /reference:System.Core.dll /reference:System.Xml.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll"
-"%CSC%" %COMMON% /target:winexe /out:build\PanelLab.exe @build\inputs.rsp
+"%CSC%" %COMMON% /target:winexe /out:build\PanelLab_0.14.exe @build\inputs.rsp
+if errorlevel 1 exit /b 1
+copy /b /y "build\PanelLab_0.14.exe" "build\PanelLab.exe" >nul
 if errorlevel 1 exit /b 1
 if /i not "%~1"=="test" exit /b 0
 "%CSC%" %COMMON% /target:exe /define:PANEL_TESTS /out:build\PanelLabChecks.exe @build\checks.rsp

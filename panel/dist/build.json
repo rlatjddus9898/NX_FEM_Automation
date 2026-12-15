@@ -1,9 +1,12 @@
 {
-  "source_sha256": "cb234af259cf02d70689993831392727bc9ea32d814df5fae7b552bdbf4f6d38",
+  "version": "0.14",
+  "executable": "PanelLab_0.14.exe",
+  "source_sha256": "434d8dd1ace07831de7303c50482bc961e23b631f981676faf2e04a3b0128972",
   "artifacts": {
-    "PanelLab.exe": "37559fd17d11994e10451f90f0fc20172e132a1f8591679ce27b506c050e3d9c",
-    "PanelLab_TestKit.zip": "585b9a20f86da36ce91a2bfda1159d1b8b6854e656d368845a29e3baa878bed6",
-    "PanelLab_0.14_Win64.zip": "8104259e48b1cf3a5c49a7361b439e162dcf2bd7ef41d9c60aadd5aebbc26e6c"
+    "PanelLab_0.14.exe": "82f1cf0ac141af05ac60494c21c3608bf701161fb6a941485059f2f9c2427735",
+    "PanelLab.exe": "82f1cf0ac141af05ac60494c21c3608bf701161fb6a941485059f2f9c2427735",
+    "PanelLab_TestKit.zip": "eeb78e13de6faa1773d817d00196ced8e111de25fa077669474666bde7c75b07",
+    "PanelLab_0.14_Win64.zip": "797a637c176e14b99493a2b92119ad36510ca969672442316943049bb1007d3b"
   },
   "independent_tests": 10,
   "test_target": "PanelLabChecks.exe",

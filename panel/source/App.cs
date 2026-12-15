@@ -16,6 +16,7 @@ using System.Reflection;
 [assembly:AssemblyProduct("Panel Lab | NX 2007")]
 [assembly:AssemblyDescription("Panel CAD inspection, approval and swept thermal mesh")]
 [assembly:AssemblyVersion("0.14.0.0")]
+[assembly:AssemblyFileVersion("0.14.0.0")]
 namespace PanelCore
 {
 class Entry

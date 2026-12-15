@@ -1,6 +1,8 @@
 Panel Lab 0.14  |  검증 범위
 
 Windows x64 실행 파일을 Microsoft .NET Framework 4.8 참조 어셈블리와 Mono로 빌드했습니다.
+배포용 ZIP과 검증 자료 ZIP에는 PanelLab_0.14.exe를 넣고 Windows 파일 버전 0.14.0.0을 확인합니다.
+기존 바로가기용 PanelLab.exe와 두 ZIP의 실행 파일은 모두 같은 SHA-256 값을 갖습니다.
 배포 실행 파일에서 독립시험 진입점과 시험 형상, NX 시험 PRT 생성 코드를 제외했습니다.
 검사용 프로그램은 빌드할 때만 따로 생성합니다. 결과는 checks/test.txt에 기록합니다.
 NX ASSY 3.7.7 원본의 SHA-256은 48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03입니다.
