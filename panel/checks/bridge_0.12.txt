@@ -1,0 +1,6 @@
+PASS auto-preview shows original then 20 candidates, no after or output
+PASS Run shows before, live candidates and final comparison
+PASS fresh I_PRT pending approval
+PASS no input change or split during idealization
+PASS comparison persisted
+PASS cooperative stop and no stale output

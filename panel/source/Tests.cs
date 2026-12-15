@@ -141,16 +141,6 @@ public class Tests
                 Assert(d.zones[0].Count == 4 && cuts.Count < 12 && trace.Count > 0, "다중 개구부 필터");
             if (i == 6)
                 Assert(cuts.Count > 0 && area < 480000, "노치");
-            if (i == 7)
-            {
-                Assert(Rules.Step("ASSEMBLY_STEP", false, false, 4, 5) && !Rules.Step("HEAT_PIPE", true, false, 3, 5) &&
-                           !Rules.Step("", false, false, 4, 5) && !Rules.Step("ASSEMBLY_STEP", true, false, 6, 5),
-                       "단차 분류");
-                Assert(Rules.Bolt("BOLT", false, false, 12, 25, true) &&
-                           !Rules.Bolt("MOUNT", true, false, 12, 25, true) &&
-                           !Rules.Bolt("BOLT", false, false, 12, 25, false),
-                       "홀 보호");
-            }
             if (i == 8)
                 s.Angle = "31";
             if (i == 9)
@@ -202,7 +192,7 @@ public class Tests
             line(String.Format("PASS  {0:00}   {1}   Q4 {2}  H8 {3}  J ≥ {4:F3}  열 잔차 {5:E2}", i, Fixtures.Names[i],
                                2 * n.quads.Count, n.L * n.quads.Count, n.minJac, t.err));
         }
-        line("07은 단차·홀 선택 규칙, 09는 적층 및 부품 분류 시험입니다. 실제 NX 형상 편집과 파일 입출력은 포함하지 " +
+        line("07은 단차 정리 후의 평판 메시, 09는 적층 및 부품 분류 시험입니다. 실제 NX 형상 편집과 파일 입출력은 포함하지 " +
              "않습니다.");
     }
 }

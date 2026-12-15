@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Panel Lab")]
 [assembly:AssemblyProduct("Panel Lab | NX 2007")]
 [assembly:AssemblyDescription("Panel CAD inspection, approval and swept thermal mesh")]
-[assembly:AssemblyVersion("0.11.0.0")]
+[assembly:AssemblyVersion("0.12.0.0")]
 namespace PanelCore
 {
 class Entry
@@ -95,7 +95,7 @@ class Brand : Panel
         }
     }
 }
-class Home : Form
+partial class Home : Form
 {
     public static Color Navy = Color.FromArgb(17, 36, 61), Blue = Color.FromArgb(21, 94, 177),
                         Teal = Color.FromArgb(0, 116, 116), Paper = Color.FromArgb(241, 245, 249),
@@ -181,7 +181,7 @@ class Home : Form
     public Home()
     {
         data = DataStore.Load();
-        Text = "Panel Lab 0.11    |    NX 2007 · 열해석 패널 모델링";
+        Text = "Panel Lab 0.12    |    NX 2007 · 열해석 패널 모델링";
         BackColor = Paper;
         ForeColor = Ink;
         Font = Ft(9);
@@ -195,21 +195,23 @@ class Home : Form
         if (Screen.PrimaryScreen.WorkingArea.Height < 890 || Screen.PrimaryScreen.WorkingArea.Width < 1360)
             WindowState = FormWindowState.Maximized;
         var header = new Brand { Dock = DockStyle.Top, Height = 64 };
-        Controls.Add(header);
+        workspace = new Panel { Size=ClientSize, Dock=DockStyle.Fill };
+        Controls.Add(workspace);
+        workspace.Controls.Add(header);
         L(header, "Panel Lab", 74, 5, 178, 34, Ft(17, true), Color.White);
         L(header, "THERMAL  /  NX 2007", 76, 35, 200, 20, Ft(8, true), Color.FromArgb(155, 198, 224));
-        L(header, "CAD 이상화    ›    사용자 승인    ›    FEM 생성    ›    검증", 297, 16, 544, 30, Ft(10, true),
-          Color.FromArgb(213, 230, 245));
+        Btn(header,"‹   이상화 비교",264,15,138,()=>OpenDesk(Selected().FirstOrDefault()),Blue);
+        L(header,"검토 및 FEM",430,15,260,33,Ft(11,true),Color.White);
         ready = L(header, "", 845, 14, 184, 36, Ft(9, true), Color.FromArgb(146, 232, 218));
         ready.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         var trial = Btn(header, "독립 시험 10종", 1032, 15, 132, SelfTest, Teal);
         trial.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         var nxTest = Btn(header, "NX 시험 PRT 생성", 1175, 15, 138, NxSamples, Blue);
         nxTest.Anchor = trial.Anchor;
-        var left = Box(this, 16, 80, 912, ClientSize.Height - 96);
+        var left = Box(workspace, 16, 80, 912, ClientSize.Height - 96);
         left.BackColor = Paper;
         left.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-        var side = Box(this, 944, 80, 370, ClientSize.Height - 96);
+        var side = Box(workspace, 944, 80, 370, ClientSize.Height - 96);
         side.Anchor = AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom;
         left.Width = ClientSize.Width - 418;
         side.Left = ClientSize.Width - side.Width - 16;
@@ -324,8 +326,8 @@ class Home : Form
         stop = B(ops, "중지", 351, 12, 62, Stop);
         Btn(ops, "원본 열기", 420, 12, 90, () => View(One().Source));
         openIdeal = Btn(ops, "I_PRT 열기", 517, 12, 103, () => View(One().Ideal));
-        Btn(ops, "NX 비교", 627, 12, 89, Compare);
-        Btn(ops, "분석 로그", 723, 12, 99, () => ShowPath(One().Review));
+        Btn(ops, "전후 비교", 627, 12, 89, Compare);
+        Btn(ops, "분석 로그", 723, 12, 99, () => ShowPath(File.Exists(One().Review) ? One().Review : One().PreviewReport));
         approve = Btn(ops, "선택 승인", 106, 65, 98, () => State("Approved"), Teal);
         Btn(ops, "승인 취소", 211, 65, 98, () => State("Pending"));
         Btn(ops, "반려", 316, 65, 72, () => State("Rejected"));
@@ -361,7 +363,7 @@ class Home : Form
         DragDrop += (o, e) =>
         {
             if (!busy)
-                Add((string[])e.Data.GetData(DataFormats.FileDrop), false, true);
+                Add((string[])e.Data.GetData(DataFormats.FileDrop), false, !deskActive);
         };
         FormClosing += (o, e) =>
         {
@@ -404,7 +406,8 @@ class Home : Form
             j.Refresh();
         DrawList();
         Ready();
-        Log("Panel Lab 0.11   |   NX ASSY 3.7.7 지원   ·   해석용 FEM은 승인 후 생성합니다.");
+        CreateDesk();
+        Log("Panel Lab 0.12   |   NX ASSY 3.7.7 지원   ·   해석용 FEM은 승인 후 생성합니다.");
         Log("NX 저장 결과는 메시 단계까지 확인합니다. 열물성과 접촉 조건은 별도 검토가 필요합니다.");
     }
     void Phase(Panel p, string t, int y)
@@ -428,6 +431,7 @@ class Home : Form
     void Ready()
     {
         bool ok = File.Exists(Flow.FindNx("run_journal.exe", s.Runner));
+        if (runnerLabel!=null) runnerLabel.Text=ok?"NX 실행기 감지":"NX 경로 미지정";
         ready.Text = ok ? "●   NX 실행기 감지" : "○   NX 경로 미지정";
         tip.Text = s.Folder + "\r\n" + (ok ? "연동 시험판  ·  NX 실행 후 로그 확인" : "독립 시험은 NX 없이 실행 가능");
     }
@@ -449,6 +453,8 @@ class Home : Form
     }
     List<Job> Selected()
     {
+        if (deskActive)
+            return currentJob==null ? new List<Job>() : new List<Job>{currentJob};
         return queue.SelectedItems.Cast<ListViewItem>().Select(t => (Job)t.Tag).ToList();
     }
     Job One()
@@ -514,16 +520,29 @@ class Home : Form
     }
     void Add(string[] files, bool direct, bool auto)
     {
+        if (deskActive && files.Length==1 && files[0].EndsWith(".nxcmp",StringComparison.OrdinalIgnoreCase))
+        {
+            OpenComparison(files[0]);
+            return;
+        }
+        Job picked = null;
         foreach (string f in files.Where(f => f.EndsWith(".prt", StringComparison.OrdinalIgnoreCase)))
         {
             bool d = direct || auto && (f.EndsWith("_i.prt", StringComparison.OrdinalIgnoreCase) ||
                                         Path.GetFileName(f).StartsWith("i_", StringComparison.OrdinalIgnoreCase));
             if (!data.Jobs.Any(j => j.Source.Equals(f, StringComparison.OrdinalIgnoreCase) && j.Direct == d))
                 data.Jobs.Add(Job.New(f, d));
+            if (picked==null) picked=data.Jobs.First(j=>j.Source.Equals(f,StringComparison.OrdinalIgnoreCase)&&j.Direct==d);
         }
         filter.Checked = false;
         data.Save();
         DrawList();
+        if (deskActive && picked!=null)
+        {
+            OpenDesk(picked);
+            if (!picked.Direct && !File.Exists(picked.Comparison) && File.Exists(Flow.FindNx("run_journal.exe",s.Runner)))
+                Start37(true);
+        }
     }
     void Reattach()
     {
@@ -533,7 +552,7 @@ class Home : Form
             j.Attach(box.FileName);
             j.Result = "외부 수정본";
             j.MasterHash = "";
-            j.Boundary = j.Review = "";
+            j.Boundary = j.Review = j.Comparison = j.LastPreview = j.PreviewReport = "";
             j.Direct = true;
             j.Record("수정본 연결 · 재승인 필요");
             data.Save();
@@ -592,6 +611,7 @@ class Home : Form
         }
         finally
         {
+            if (deskActive) OpenDesk(currentJob);
             DrawList();
             poll.Start();
         }
@@ -710,45 +730,9 @@ class Home : Form
         }
         return Process.Start(new ProcessStartInfo(exe, "\"" + file + "\"") { UseShellExecute = false });
     }
-    [DllImport("user32.dll")]
-    static extern bool MoveWindow(IntPtr win, int x, int y, int width, int height, bool redraw);
-    [DllImport("user32.dll")]
-    static extern bool ShowWindow(IntPtr win, int command);
     void Compare()
     {
-        Job j = One();
-        if (j.Ideal == j.Source || !File.Exists(j.Ideal))
-            throw new Exception("비교할 별도 I_PRT가 필요합니다.");
-        var a = View(j.Source);
-        var b = View(j.Ideal);
-        var r = Screen.FromControl(this).WorkingArea;
-        ThreadPool.QueueUserWorkItem(
-            o =>
-            {
-                try
-                {
-                    if (a == null || b == null)
-                        return;
-                    for (int i = 0; i < 100; i++)
-                    {
-                        Thread.Sleep(700);
-                        a.Refresh();
-                        b.Refresh();
-                        if (a.MainWindowHandle == IntPtr.Zero || b.MainWindowHandle == IntPtr.Zero)
-                            continue;
-                        int k = 0;
-                        foreach (var p in new[] { a, b })
-                        {
-                            ShowWindow(p.MainWindowHandle, 9);
-                            MoveWindow(p.MainWindowHandle, r.X + r.Width / 2 * k++, r.Y, r.Width / 2, r.Height, true);
-                        }
-                        break;
-                    }
-                }
-                catch
-                {
-                }
-            });
+        OpenDesk(One());
     }
     void Stop()
     {
@@ -764,6 +748,7 @@ class Home : Form
             return;
         data.Save();
         busy = true;
+        DeskState();
         foreach (var c in lockable)
             c.Enabled = false;
         stop.Enabled = stopFem.Enabled = true;
@@ -771,6 +756,7 @@ class Home : Form
         progress.Value = 0;
         progress.Style = ProgressBarStyle.Marquee;
         Flow flow = current = new Flow(s, Log);
+        flow.OnReview = (job,path,note)=>Ui(()=>Live37(job,path,note));
         flow.persist = () => Ui(() =>
                                 {
                                     data.Save();
@@ -796,6 +782,7 @@ class Home : Form
                                                     progress.Value = flow.stop ? 0 : 100;
                                                     foreach (var c in lockable)
                                                         c.Enabled = true;
+                                                    DeskState();
                                                     data.Save();
                                                     DrawList();
                                                 });
@@ -807,6 +794,8 @@ class Home : Form
         var jobs = action == "all" ? data.Jobs.Where(j => j.Approved).ToList() : Selected();
         if (jobs.Count == 0)
             return;
+        bool idealizing = action == "cad" || action == "scan";
+        if (idealizing && !deskActive) OpenDesk(jobs[0]);
         Work(flow =>
              {
                  int k = 0;
@@ -825,6 +814,7 @@ class Home : Form
                      catch (Exception e)
                      {
                          Log("중단 · " + e.Message);
+                         if (idealizing) Ui(()=>DeskFailure(e.Message, e is OperationCanceledException));
                          if (j.Folder != "" && Directory.Exists(j.Folder))
                              File.AppendAllText(Path.Combine(j.Folder, "events.log"),
                                                 DateTime.Now + " " + e + Environment.NewLine, Encoding.UTF8);

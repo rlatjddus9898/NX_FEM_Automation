@@ -29,7 +29,7 @@ public class PanelJournal
     static string dir;
     static Dictionary<string, string> cfg = new Dictionary<string, string>();
     static Dictionary<Tag, string> label = new Dictionary<Tag, string>();
-    static Dictionary<Tag, string> faceNames = new Dictionary<Tag, string>();
+
     static string FileAt(string key)
     {
         return Path.Combine(dir, key);
@@ -243,67 +243,6 @@ public class PanelJournal
         Need(targets.Count > 0, "패널 Body를 지정하십시오.");
         return targets;
     }
-    static List<Body> Promote(List<Body> src, string file)
-    {
-        Part orig = part;
-        part = session.Parts.NewDisplay(file, Part.Units.Millimeters);
-        CheckUnits();
-        Matrix3x3 m = new Matrix3x3();
-        m.Xx = m.Yy = m.Zz = 1;
-        PartLoadStatus st;
-        Component c = part.ComponentAssembly.AddComponent(orig, "Entire Part", "PANEL_SOURCE", new Point3d(0, 0, 0), m,
-                                                          -1, out st);
-        Loaded(st);
-        var made = new List<Body>();
-        foreach (Body b in src)
-        {
-            Body occ = c.FindOccurrence(b) as Body;
-            Need(occ != null, "Promote occurrence " + b.Tag);
-            Tag feature;
-            uf.Modl.CreatePromotion(occ.Tag, out feature);
-            Body copy = Result(feature);
-            Valid(copy);
-            copy.SetName("PANEL_" + (made.Count + 1));
-            made.Add(copy);
-            Log("Promote " + b.Tag + " -> " + copy.Tag);
-            Face[] from = b.GetFaces(), to = copy.GetFaces();
-            foreach (Face f in from)
-            {
-                string name = f.Name;
-                try
-                {
-                    Tag[] ft;
-                    uf.Modl.AskFaceFeats(f.Tag, out ft);
-                    foreach (Tag id in ft)
-                    {
-                        var obj = NXObjectManager.Get(id) as Feature;
-                        if (obj != null)
-                            name += " " + obj.Name;
-                    }
-                }
-                catch (NXException)
-                {
-                }
-                if (String.IsNullOrWhiteSpace(name))
-                    continue;
-                double[] box = new double[6];
-                uf.Modl.AskBoundingBox(f.Tag, box);
-                var same = to.Where(t =>
-                                    {
-                                        if (f.SolidFaceType != t.SolidFaceType)
-                                            return false;
-                                        var a = new double[6];
-                                        uf.Modl.AskBoundingBox(t.Tag, a);
-                                        return Enumerable.Range(0, 6).All(k => Math.Abs(box[k] - a[k]) < .002);
-                                    })
-                               .ToList();
-                if (same.Count == 1)
-                    faceNames[same[0].Tag] = name;
-            }
-        }
-        c.Blank();
-        return made;
-    }
     static List<P> Sample(Edge e, Frame f)
     {
         Point3d a, b;
@@ -390,138 +329,11 @@ public class PanelJournal
         }
         return r0;
     }
-    static void Clean(List<Body> bs, Frame f, bool edit)
-    {
-        int i = 0;
-        foreach (Body b in bs)
-        {
-            int j = 0;
-            i++;
-            var del = new List<Face>();
-            var rep = new Dictionary<Tag, List<Tag>>();
-            var planes = b.GetFaces()
-                             .Where(t => t.SolidFaceType == Face.FaceType.Planar &&
-                                         Math.Abs(Data(t, false).n.Dot(f.z)) > .999999)
-                             .OrderBy(t => f.Local(Data(t, false).p).z)
-                             .ToList();
-            Need(planes.Count >= 2, "평행 기준면 없음 B" + i);
-            Face lo = planes.First(), hi = planes.Last();
-            double h0 = f.Local(Data(lo, false).p).z, h1 = f.Local(Data(hi, false).p).z;
-            foreach (Face t in b.GetFaces())
-            {
-                string id = "B" + i + "F" + (++j), name = faceNames.ContainsKey(t.Tag) ? faceNames[t.Tag] : t.Name;
-                bool keep = Has("Keep", id) || Rules.Protected(name), take = Has("Remove", id);
-                string what = "";
-                bool drop = false;
-                if (t.SolidFaceType == Face.FaceType.Cylindrical)
-                {
-                    int typ, sg;
-                    double rad, ex;
-                    double[] dir0 = new double[3];
-                    uf.Modl.AskFaceData(t.Tag, out typ, new double[3], dir0, new double[6], out rad, out ex, out sg);
-                    if (Math.Abs(V(dir0).Dot(f.z)) > .99999)
-                    {
-                        var es = t.GetEdges();
-                        var levels = es.Where(e => e.SolidEdgeType == Edge.EdgeType.Circular)
-                                         .Select(e =>
-                                                 {
-                                                     Point3d a, u;
-                                                     e.GetVertices(out a, out u);
-                                                     return f.Local(V(a)).z;
-                                                 })
-                                         .ToList();
-                        bool thru =
-                            levels.Any(z => Math.Abs(z - h1) < .001) && levels.Any(z => Math.Abs(z - h0) < .001);
-                        bool closed =
-                            es.Where(e => e.SolidEdgeType == Edge.EdgeType.Circular).Sum(e => e.GetLength()) >=
-                            4 * Math.PI * rad - .001;
-                        what = (thru ? (closed ? "through" : "notch/partial") : "blind") + " D=" + 2 * rad;
-                        drop = Flag("Holes") && Rules.Bolt(name, take, keep, 2 * rad, Num("MaxHole"), thru && closed);
-                    }
-                }
-                if (t.SolidFaceType == Face.FaceType.Blending || t.SolidFaceType == Face.FaceType.Cylindrical)
-                {
-                    double radius = 0;
-                    bool blend = false;
-                    try
-                    {
-                        t.GetBlendData(out radius, out blend);
-                    }
-                    catch (NXException ex)
-                    {
-                        Log(id + " Blend 판정 보류 " + ex.Message);
-                    }
-                    if (blend)
-                    {
-                        what = "blend " + radius;
-                        drop = Flag("Blends") && !keep && radius <= Num("MaxBlend");
-                    }
-                }
-                bool mark = Has("Marks", id) || name.ToUpperInvariant().Contains("ENGRAV") || name.Contains("각인");
-                if (mark && Flag("Engrave") && !keep && Area(t) < planes.Max(q => Area(q)) * .05)
-                {
-                    drop = true;
-                    what = "engraving";
-                }
-                if (planes.Contains(t) && !drop)
-                {
-                    double h = f.Local(Data(t, false).p).z;
-                    Face tool = h - h0 < h1 - h ? lo : hi;
-                    double change = Math.Min(h - h0, h1 - h);
-                    what = "z=" + h;
-                    if (change > .001)
-                    {
-                        what += " step/pocket Δ=" + change;
-                        if (Flag("Steps") && Rules.Step(name, take, keep, change, Num("MaxStep")))
-                        {
-                            if (!rep.ContainsKey(tool.Tag))
-                                rep[tool.Tag] = new List<Tag>();
-                            rep[tool.Tag].Add(t.Tag);
-                            what += " REPLACE";
-                        }
-                    }
-                }
-                Log(id + " Tag " + t.Tag + " " + name + " " + t.SolidFaceType + " " + what +
-                    (keep   ? " PROTECTED"
-                     : drop ? " REMOVE"
-                            : ""));
-                if (drop)
-                    del.Add(t);
-            }
-            if (!edit)
-                continue;
-            if (del.Count > 0)
-            {
-                DeleteFaceBuilder builder = part.Features.CreateDeleteFaceBuilder(null);
-                try
-                {
-                    builder.Type = DeleteFaceBuilder.SelectTypes.Face;
-                    builder.Heal = true;
-                    builder.FaceCollector.ReplaceRules(
-                        new SelectionIntentRule[] { part.ScRuleFactory.CreateRuleFaceDumb(del.ToArray()) }, false);
-                    Need(builder.CommitFeature() != null, "Delete Face 실패 B" + i);
-                }
-                finally
-                {
-                    builder.Destroy();
-                }
-                Valid(b);
-            }
-            foreach (var pair in rep)
-            {
-                Tag feat;
-                Log("Replace " + String.Join(",", pair.Value) + " -> " + pair.Key);
-                uf.Modl.CreateReplaceFace(pair.Value.ToArray(), pair.Value.Count, new Tag[0], 0, pair.Key, false,
-                                          out feat);
-                Valid(b);
-            }
-        }
-    }
     static void Split(List<Body> bs, Frame f, List<Cut> cuts)
     {
         foreach (Cut c in cuts)
         {
-            Need(!File.Exists(FileAt("cad.stop")), "분할 중지");
+            Need(!File.Exists(FileAt("split.stop")), "분할 중지");
             Log("Split " + c);
             P p = f.World(c.p), normal = f.z.Cross(f.x * c.d.x + f.y * c.d.y);
             var hit =
@@ -705,72 +517,56 @@ public class PanelJournal
     }
     static void CAD(string action)
     {
-        bool edit = action == "cad", derive = action == "derive";
-        bool prepared = Flag("Prepared");
-        if (prepared && edit)
-            Need(Flag("Direct") && Val("Output") == "" &&
-                     String.Equals(Path.GetDirectoryName(Path.GetFullPath(Val("Source"))), Path.GetFullPath(dir),
-                                   StringComparison.OrdinalIgnoreCase),
-                 "검증한 작업 폴더의 I_PRT만 분할할 수 있습니다.");
+        bool edit = action == "split", derive = action == "derive";
+        Need(edit || derive || action == "read", "지원하지 않는 FEM 작업");
         part = Open(Val("Source"));
         CheckUnits();
-        var bs = Select(Flag("Direct") || derive || action == "read");
-        if (edit && !Flag("Direct"))
-            bs = Promote(bs, Val("Output"));
-        if (derive || edit && Flag("Direct") && !prepared)
+        if (edit || derive)
         {
             string file = Val("Output");
             Need(!File.Exists(file), "출력 파일이 존재합니다.");
             using (PartSaveStatus status = part.SaveAs(file))
-            {
                 Need(status == null || status.NumberUnsavedParts == 0, "Save As 실패");
-            }
+            Need(String.Equals(Path.GetFullPath(part.FullPath), Path.GetFullPath(file),
+                               StringComparison.OrdinalIgnoreCase), "FEM 복사본 확인 실패");
         }
+        var bs = Select(true);
         Frame f = Axis.Detect(Planar(bs), Flag("Flip"));
         double before = Volume(bs);
         Log("Input mm3 " + before);
-        if (prepared)
+        if (edit)
         {
-            Need(bs.Count == Val("Bodies").Split(',').Length &&
-                 bs.Sum(b => b.GetFaces().Length) == (int)Num("ExpectedFaces"),
-                 "NX ASSY 인계 후 Body 또는 면 수 불일치");
-            if (edit)
-                Need(before > 0 && Math.Abs(before - Num("ExpectedVolume")) <= Math.Max(.00001, before * .000001),
-                     "NX ASSY 인계 후 체적 불일치");
-            Log("NX ASSY 3.7.7 결과 확인 · 중복 편집 생략");
-        }
-        else if (edit || action == "inspect")
-            Clean(bs, f, edit);
-        if (edit && !prepared)
-            f = Axis.Detect(Planar(bs), Flag("Flip"));
-        Design d = ReadShape(bs, f, false);
-        if (action == "inspect" || edit)
-        {
+            Design d = ReadShape(bs, f, false);
             if (d.zones.Count == 1)
             {
                 var cuts = Cut.Plan(d.zones[0], Num("Size"), Flag("CutHoles"), Flag("CutOutline"), Val("Lines"), Log);
                 foreach (var c in cuts)
                     Log("Plan " + c);
-                if (edit && cuts.Count > 0)
+                if (cuts.Count > 0)
                     Split(bs, f, cuts);
             }
             else if (Val("Lines").Length > 0 && edit)
                 Split(bs, f, Cut.Plan(d.zones[0], Num("Size"), false, false, Val("Lines"), Log));
         }
-        if (action != "inspect")
-            d = ReadShape(bs, f, true);
-        double after = Volume(bs);
-        Log("Output mm3 " + after + " ΔV=" + (after - before));
-        if (edit && prepared)
-        {
-            Need(!File.Exists(FileAt("cad.stop")), "저장 중지");
-            Need(Math.Abs(after - before) <= Math.Max(.001, before * .00001), "분할 전후 전체 체적 불일치");
-        }
+        Design result = ReadShape(bs, f, true);
         if (edit)
+        {
+            Need(Math.Abs(Volume(bs) - before) <= Math.Max(.001, before * .00001), "분할 전후 전체 체적 불일치");
             Save(part);
-        d.Write(FileAt(action + ".boundary"));
+            var ids = new List<string>();
+            int n = 0;
+            foreach (Body body in part.Bodies.ToArray())
+            {
+                if (!body.IsSolidBody) continue;
+                ++n;
+                if (bs.Any(b => b.Tag == body.Tag)) ids.Add("B" + n);
+            }
+            Need(ids.Count == bs.Count, "분할 후 대상 Body 확인 실패");
+            File.WriteAllText(FileAt("split.bodies"), String.Join(",", ids.ToArray()));
+        }
+        result.Write(FileAt(action + ".boundary"));
         if (derive)
-            Derived(d, bs);
+            Derived(result, bs);
     }
     static int[] Integers(string l)
     {

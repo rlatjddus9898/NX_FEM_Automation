@@ -14,9 +14,11 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 EXE, KIT = "PanelLab.exe", "PanelLab_TestKit.zip"
 MANIFEST = "build.json"
-OUTPUTS = [EXE, KIT, "SHA256SUMS", MANIFEST]
-FIXED = {"Build.cmd", "Panel.ico", "Guide.txt", "PanelIdealize.py"}
-CHECKS = ("checks/scripts/test_idealize.py", "checks/idealization_0.10.txt",
+PORTABLE = "PanelLab_0.12_Win64.zip"
+OUTPUTS = [EXE, KIT, PORTABLE, "SHA256SUMS", MANIFEST]
+FIXED = {"Build.cmd", "Panel.ico", "Guide.txt", "NX_Assy_37.py", "Example37.txt", "README.txt"}
+CHECKS = ("checks/scripts/test_idealize.py", "checks/idealization_0.12.txt", "checks/journal_0.12.txt",
+          "checks/bridge_0.12.txt", "checks/comparison_0.12.png", "docs/verification_0.12.txt", "checks/idealization_0.10.txt",
           "checks/journal_0.11.txt", "checks/removal_0.11.txt", "checks/removal_0.11.png")
 
 
@@ -45,11 +47,14 @@ def load_sources():
             raise ValueError(f"Unsafe source path: {name}")
         data = path.read_bytes()
         if name != "Panel.ico":
-            data = data.replace(b"\r\n", b"\n")
+            if name != "NX_Assy_37.py":
+                data = data.replace(b"\r\n", b"\n")
             if re.search(rb"(?i)github_pat_[a-z0-9_]{18,}|gh[pousr]_[a-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:token|password|api_key)\s*=\s*[\"'][^\r\n\"']{12,}", data):
                 raise ValueError(f"Potential credential in {name}. Review before packaging.")
         result[name] = data
-    ast.parse(result["PanelIdealize.py"].decode("utf-8-sig"), filename="PanelIdealize.py", feature_version=6)
+    if digest(result["NX_Assy_37.py"]) != "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03":
+        raise ValueError("Original NX ASSY 3.7.7 journal changed")
+    ast.parse(result["NX_Assy_37.py"].decode("utf-8-sig"), filename="NX_Assy_37.py", feature_version=6)
     return result
 
 
@@ -64,7 +69,7 @@ def current(sources):
         d = json.loads((dest / MANIFEST).read_text(encoding="utf8"))
         if d["source_sha256"] != fingerprint(sources):
             return False
-        checks = {n: digest((dest / n).read_bytes()) for n in (EXE, KIT)}
+        checks = {n: digest((dest / n).read_bytes()) for n in (EXE, KIT, PORTABLE)}
         return (d["artifacts"] == checks and (dest / "SHA256SUMS").read_text().splitlines() ==
                 [f"{sha}  {name}" for name, sha in checks.items()])
     except (FileNotFoundError, KeyError, ValueError):
@@ -99,7 +104,7 @@ def build_and_test(src, results):
         command(*compiler, "-langversion:5", "-platform:x64", "-optimize+", "-target:winexe",
                 "-r:System.Core", "-r:System.Drawing", "-r:System.Windows.Forms", "-r:System.Xml",
                 "-out:build/" + EXE, "-resource:build/Journal.cs,PanelJournal.cs",
-                "-resource:PanelIdealize.py,PanelIdealize.py",
+                "-resource:NX_Assy_37.py,NX_Assy_37.py", "-resource:Example37.txt,Example37.txt", "-r:System.Runtime.Serialization",
                 "-resource:Guide.txt,Guide.txt", "-win32icon:Panel.ico", *cs, cwd=src, env=env)
     exe = out / EXE
     binary = exe.read_bytes()
@@ -108,7 +113,7 @@ def build_and_test(src, results):
         raise ValueError("Missing Windows x64 PE")
     command(*launcher, str(exe), "--self-test", str(results), env=env, cwd=src, timeout=240)
     summary = (results / "test.txt").read_text(encoding="utf-8-sig")
-    if not all(f"PASS  {i:02d} " in summary for i in range(1, 11)) or "PASS  승인" not in summary or "PASS  삭제" not in summary or "PASS  저널" not in summary:
+    if not all(f"PASS  {i:02d} " in summary for i in range(1, 11)) or "PASS  승인" not in summary or "PASS  비교" not in summary or "PASS  삭제" not in summary or "PASS  저널" not in summary:
         raise ValueError("Missing self-test, approval, deletion or journal result")
     return binary
 
@@ -127,6 +132,9 @@ def build(sources):
         results = src.parent / "tests"
         binary = build_and_test(src, results)
         (stage / EXE).write_bytes(binary)
+        with zipfile.ZipFile(stage / PORTABLE, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr(EXE, binary)
+            z.write(src / "README.txt", "README.txt")
         with zipfile.ZipFile(dest / KIT) as old, zipfile.ZipFile(stage / KIT, "w", zipfile.ZIP_DEFLATED) as z:
             # Preserve independently checked CAD fixtures and the historical verification records.
             for member in old.namelist():
@@ -142,6 +150,7 @@ def build(sources):
                 z.write(src / name, "source/" + name)
             z.writestr(EXE, binary)
             z.writestr("SHA256.txt", digest(binary) + "  " + EXE + "\r\n")
+            z.write(src / "README.txt", "README.txt")
             z.write(src / "Guide.txt", "01_사용안내.txt")
             z.write(results / "test.txt", "checks/test.txt")
             for p in sorted(results.glob("TC[0-9][0-9]/*")):
@@ -150,10 +159,11 @@ def build(sources):
         with zipfile.ZipFile(stage / KIT) as z:
             if z.testzip() or z.read(EXE) != binary or any(z.read("source/"+f) != (src/f).read_bytes() for f in sources):
                 raise ValueError("Package mismatch")
-        checks = {n: digest((stage / n).read_bytes()) for n in (EXE, KIT)}
+        checks = {n: digest((stage / n).read_bytes()) for n in (EXE, KIT, PORTABLE)}
         (stage / "SHA256SUMS").write_bytes("".join(f"{h}  {n}\n" for n, h in checks.items()).encode())
         data = {"source_sha256": fingerprint(sources), "artifacts": checks, "independent_tests": 10,
                 "approval_test": "passed", "removal_tests": "passed (simulated file moves)",
+                "comparison_test": "passed", "nx_assy_37_sha256": digest(sources["NX_Assy_37.py"]),
                 "nx2007": "not run", "compiler": "Framework64" if os.name == "nt" else "Mono"}
         (stage / MANIFEST).write_bytes((json.dumps(data, indent=2) + "\n").encode())
         if load_sources() != sources:
@@ -173,6 +183,10 @@ def main():
     if not current(sources):
         sys.exit("Source or artifact hash mismatch")
     dest = ROOT / "dist"
+    with zipfile.ZipFile(dest / PORTABLE) as archive:
+        if (archive.testzip() or sorted(archive.namelist()) != [EXE, "README.txt"] or
+                archive.read(EXE) != (dest / EXE).read_bytes() or archive.read("README.txt") != sources["README.txt"]):
+            sys.exit("Portable ZIP mismatch")
     with zipfile.ZipFile(dest / KIT) as archive:
         if archive.testzip() or archive.read(EXE) != (dest / EXE).read_bytes():
             sys.exit("Invalid ZIP or executable mismatch")
@@ -181,7 +195,7 @@ def main():
                 sys.exit("Test kit check mismatch: " + name)
         for name, data in sources.items():
             archived = archive.read("source/" + name)
-            if name != "Panel.ico":
+            if name not in ("Panel.ico", "NX_Assy_37.py"):
                 archived = archived.replace(b"\r\n", b"\n")
             if archived != data:
                 sys.exit("Source mismatch: " + name)

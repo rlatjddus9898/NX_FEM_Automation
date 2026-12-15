@@ -5,3 +5,4 @@
 *.ico binary
 *.png binary
 dist/SHA256SUMS text eol=lf
+source/NX_Assy_37.py -text

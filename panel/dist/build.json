@@ -1,12 +1,15 @@
 {
-  "source_sha256": "7b2147e1df43cdd42638c0637cdf6e9c6f0077249fb19e58c3b3e8d1b83399e3",
+  "source_sha256": "3da27984ef33291a5c0c58442774cb49b6259e5c24e98eda566ab85e3a7df6d7",
   "artifacts": {
-    "PanelLab.exe": "b47a34d0599668f553e06df25d575acd1547f9ccaf7d2db4bc04a159d8a11b9a",
-    "PanelLab_TestKit.zip": "3423ce553642072b355eb78b746c3ac5853cfed24b89316885498a65dcc94ac1"
+    "PanelLab.exe": "4f366f534cc89a8829c3519dd6f7cc5bcc2e73c22b7187fdd3526d0cde1bceae",
+    "PanelLab_TestKit.zip": "553c0364517f7500b332633ea82c5db47fbb22676d3486b920514ea924dc415a",
+    "PanelLab_0.12_Win64.zip": "f071ab74301b49dc065536abcfa7302c4d5c91238c308e3fca2cbfacf073273d"
   },
   "independent_tests": 10,
   "approval_test": "passed",
   "removal_tests": "passed (simulated file moves)",
+  "comparison_test": "passed",
+  "nx_assy_37_sha256": "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03",
   "nx2007": "not run",
   "compiler": "Mono"
 }

@@ -15,40 +15,23 @@ public enum Reference
 }
 public class Settings
 {
-    const string A = "01  CAD · 형상 정리", B = "02  CAD · 분할 및 대상", C = "03  적층 구조  |  mm",
+    const string A = "01  CAD · 형상 정리", B = "02  FEM 복사본 · 분할 및 대상", C = "03  적층 구조  |  mm",
                  D = "04  메시  |  mm", E = "05  품질 허용치", F = "06  상부 Facesheet", G = "07  하부 Facesheet",
                  H = "08  Core · 등가 물성", I = "09  계면 · 각 접합면 기준", J = "10  실행 환경";
-    [Category(A), DisplayName("NX ASSY 3.7.7 사용"),
-     Description("NX Open Python에서 원본 연결과 형상 변경을 검증합니다. 끄면 이전 C# 방식으로 실행합니다.")]
-    public bool UseAssy37 { get; set; }
-    [Category(A), DisplayName("체결 홀 메우기"),
-     Description("체결 이름 또는 직접 지정한 홀을 처리합니다. ASSY에서는 카운터보어와 카운터싱크의 최대 지름을 검사합니다.")]
-    public bool Holes { get; set; }
-    [Category(A), DisplayName("미지정 원형 관통 홀도 메우기"),
-     Description("NX ASSY 전용. 기본값은 보존입니다. 켜기 전에 장착부와 열전달부의 보호 면 ID를 지정하세요.")]
-    public bool AutoRoundHoles { get; set; }
-    [Category(A), DisplayName("최대 홀 직경 (mm)")]
-    public double MaxHole { get; set; }
-    [Category(A), DisplayName("블렌드 / 필렛 제거")]
-    public bool Blends { get; set; }
-    [Category(A), DisplayName("최대 필렛 반경 (mm)")]
-    public double MaxBlend { get; set; }
-    [Category(A), DisplayName("각인 제거"),
-     Description("NX ASSY는 같은 평면의 음각 문자군을 검사합니다. 단독 가는 홈은 이름 또는 각인 면 ID가 필요합니다.")]
-    public bool Engrave { get; set; }
-    [Category(A), DisplayName("최대 음각 깊이 (mm)"), Description("NX ASSY 전용. 기본값 0.6 mm입니다.")]
-    public double MaxEngrave { get; set; }
-    [Category(A), DisplayName("조립 단차 통합")]
-    public bool Steps { get; set; }
-    [Category(A), DisplayName("최대 단차 (mm)")]
-    public double MaxStep { get; set; }
-    [Category(A), DisplayName("제거할 면 ID"),
-     Description("분석 로그의 B1F5,B1F6 형식으로 입력합니다. 위 기능별 허용 범위를 지킵니다.")]
-    public string Remove { get; set; }
-    [Category(A), DisplayName("각인 면 ID"), Description("작은 각인의 밑면과 벽을 모두 선택합니다. 예시 B1F10,B1F11")]
-    public string Marks { get; set; }
-    [Category(A), DisplayName("보호할 면 ID")]
-    public string Keep { get; set; }
+    [Category(A), DisplayName("홀 최대 지름 (mm)")]
+    public double AssyHole { get; set; }
+    [Category(A), DisplayName("블렌드 최대 반경 (mm)")]
+    public double AssyBlend { get; set; }
+    [Category(A), DisplayName("음각 최대 깊이 (mm)")]
+    public double AssyText { get; set; }
+    [Category(A), DisplayName("단차 최대 높이 (mm)")]
+    public double AssyStep { get; set; }
+    [Category(A), DisplayName("원본 PRT Promote")]
+    public bool Promote { get; set; }
+    [Category(A), DisplayName("참조 폴더")]
+    public string ReferenceFolder { get; set; }
+    [Category(A), DisplayName("제외할 이름")]
+    public string Exclusions { get; set; }
     [Category(B), DisplayName("개구부 자동 분할")]
     public bool CutHoles { get; set; }
     [Category(B), DisplayName("외곽 자동 분할")]
@@ -147,8 +130,12 @@ public class Settings
     public string Analysis { get; set; }
     public Settings()
     {
-        UseAssy37 = Holes = Blends = Engrave = Steps = CutHoles = CutOutline = Mating = Perfect = true;
-        MaxEngrave = .6;
+        Promote = CutHoles = CutOutline = Mating = Perfect = true;
+        AssyHole = AssyBlend = 25;
+        AssyText = .6;
+        AssyStep = 2;
+        Exclusions = "insert, 인서트, hscs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
+        ReferenceFolder = "";
         Size = 20;
         Local = Mount = 12;
         MinSize = .2;
@@ -159,10 +146,7 @@ public class Settings
         Jac = .15;
         Warp = 5;
         Skew = 75;
-        MaxHole = 25;
-        MaxStep = 5;
-        MaxBlend = 2;
-        Upper = Lower = Lines = Bodies = Remove = Keep = Marks = Angle = Sites = Runner = Viewer = "";
+        Upper = Lower = Lines = Bodies = Angle = Sites = Runner = Viewer = "";
         Solver = "NX NASTRAN";
         Analysis = "Thermal";
         Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PanelLab");
@@ -218,9 +202,8 @@ public class Settings
                 if (double.IsNaN(n) || double.IsInfinity(n) || n < 0)
                     throw new Exception("유효하지 않은 수치: " + p.Name);
             }
-        if (Size <= 0 || MinSize <= 0 || Size < MinSize || (Holes && MaxHole <= 0) ||
-            (Steps && MaxStep <= 0) || (UseAssy37 && Engrave && MaxEngrave <= 0) || (Blends && MaxBlend <= 0))
-            throw new Exception("목표 크기와 사용 중인 형상 정리 항목의 상한은 양수여야 합니다.");
+        if (Size <= 0 || MinSize <= 0 || Size < MinSize)
+            throw new Exception("메시 크기를 확인하십시오.");
     }
     public double Resistance()
     {

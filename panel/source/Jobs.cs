@@ -19,6 +19,7 @@ public class Job
                   ApprovedBy = "", Status = "Pending", Result = "", Folder = "", Review = "", Cad = "", Fem = "",
                   Report = "", Note = "", History = "", FEMConfig = "", Created = "", Modified = "", Bind = "",
                   MasterHash = "", LastCheck = "", Boundary = "";
+    public string Comparison = "", LastPreview = "", PreviewReport = "";
     public bool Direct;
     public static string Version(string file)
     {
@@ -108,7 +109,7 @@ public class Job
         if (master && Status == "Rework" && Approval == "" && now == Hash)
             return false;
         Hash = now;
-        Review = Boundary = "";
+        Review = Boundary = Comparison = LastPreview = PreviewReport = "";
         if (now != "")
             Modified = File.GetLastWriteTimeUtc(Ideal).ToString("o");
         Reset("Rework", master ? "원본 참조 변경 · 이상화 재실행 필요" : "I_PRT 변경 또는 접근 불가 · 재검토 필요");
@@ -172,7 +173,7 @@ public class DataStore
             File.Move(temp, PathName);
     }
 }
-public class Flow
+public partial class Flow
 {
     public Settings s;
     public Action<string> log;
@@ -229,10 +230,13 @@ public class Flow
     {
         if (act == "assyscan" || act == "assy")
         {
-            string py = Path.Combine(path, "panel_" + act + ".py");
-            string value = Convert.ToBase64String(Encoding.UTF8.GetBytes(Path.GetFullPath(path)));
-            File.WriteAllText(py, Journal("PanelIdealize.py").Replace("__PANEL_DIRECTORY_B64__", value)
-                .Replace("__PANEL_ASSY_ACTION__", act), new UTF8Encoding(false));
+            const string resource = "NX_Assy_37.py";
+            string py = Path.Combine(path, resource);
+            using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
+            using (var dest = new FileStream(py, FileMode.CreateNew, FileAccess.Write))
+                input.CopyTo(dest);
+            if (!Job.Version(py).StartsWith(AssyHash, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("NX ASSY 3.7.7 원본 저널 확인 실패");
             return py;
         }
         string src = Path.Combine(path, "panel_" + act + ".cs");
@@ -254,7 +258,6 @@ public class Flow
                       "\r\nDirect=" + direct + "\r\n" + plus;
         File.WriteAllText(Path.Combine(folder, act + ".ini"), content, Encoding.UTF8);
         string script = InstallJournal(folder, act);
-        bool python = script.EndsWith(".py", StringComparison.OrdinalIgnoreCase);
         log("NX Open · " + act + "  " + Path.GetFileName(src));
         var pi = new ProcessStartInfo(runner, "\"" + script + "\"") { WorkingDirectory = folder, UseShellExecute = false,
                                                                   CreateNoWindow = true, RedirectStandardError = true,
@@ -276,14 +279,10 @@ public class Flow
             {
                 if (stop)
                 {
-                    if (python || (s.UseAssy37 && act == "cad"))
+                    if (act=="split")
                     {
-                        string flag = Path.Combine(folder, act + ".stop");
-                        if (!File.Exists(flag))
-                        {
-                            File.WriteAllText(flag, "stop");
-                            log("현재 NX 호출이 끝나면 중지합니다.");
-                        }
+                        string flag=Path.Combine(folder,"split.stop");
+                        if (!File.Exists(flag)) File.WriteAllText(flag,"stop");
                         continue;
                     }
                     try
@@ -316,85 +315,6 @@ public class Flow
         Run(dir, "sample", "", path, false, "Fixture=" + n);
         return path;
     }
-    string PreparePanel(string folder, string source, string target, bool direct, bool inspect)
-    {
-        string action = inspect ? "assyscan" : "assy";
-        log("NX ASSY 3.7.7 · " + (inspect ? "형상 후보 분석" : direct ? "I_PRT 복사본 편집" : "원본 연결 및 Promote"));
-        Run(folder, action, source, target, direct);
-        string[] info = File.ReadAllLines(Path.Combine(folder, action + ".ok"), Encoding.UTF8);
-        int faces;
-        double volume;
-        if (info.Length != 4 || !System.Text.RegularExpressions.Regex.IsMatch(info[0], @"^B[1-9]\d*(,B[1-9]\d*)*$") ||
-            !int.TryParse(info[1], out faces) || faces < 1 ||
-            !double.TryParse(info[2], NumberStyles.Float, CultureInfo.InvariantCulture, out volume) ||
-            double.IsNaN(volume) || double.IsInfinity(volume) || (!inspect && volume <= 0))
-            throw new Exception("NX ASSY 형상 검증 결과가 올바르지 않습니다.");
-        log(info[3]);
-        return "Prepared=True\r\nBodies=" + info[0] + "\r\nExpectedFaces=" + faces +
-               "\r\nExpectedVolume=" + volume.ToString("R", CultureInfo.InvariantCulture) + "\r\n";
-    }
-    public void Cad(Job j, bool inspect)
-    {
-        s.CheckCad();
-        string stem = Path.GetFileNameWithoutExtension(j.Source);
-        string folder = Fresh(s.Folder, stem + (inspect ? "_scan" : "_cad"));
-        j.Folder = folder;
-        if (!inspect)
-        {
-            j.Review = j.Boundary = "";
-            j.Reset("Rework", "이상화 재실행");
-            j.Cad = s.Serialize();
-            j.Result = "CAD 실패";
-            persist();
-        }
-        try
-        {
-            string src = j.Direct && j.Ideal != "" ? j.Ideal : j.Source;
-            string hash = Job.Version(src);
-            string dst = inspect ? "" : Path.Combine(folder, stem + (j.Direct ? "_rev.prt" : "_i.prt"));
-            string act = inspect ? "inspect" : "cad";
-            if (s.UseAssy37)
-            {
-                string handoff = PreparePanel(folder, src, dst, j.Direct, inspect);
-                if (hash != Job.Version(src))
-                    throw new Exception("이상화 중 원본 파일 변경");
-                // Only the verified I_PRT in this run directory can be split.
-                // The C# stage must not promote or delete faces a second time.
-                Run(folder, act, inspect ? src : dst, "", !inspect || j.Direct, handoff);
-            }
-            else
-                Run(folder, act, src, dst, j.Direct);
-            Cancelled();
-            if (hash != Job.Version(src))
-                throw new Exception("실행 중 원본 파일 변경");
-            string boundary = Path.Combine(folder, act + ".boundary");
-            Design d = Design.Read(boundary);
-            if (!inspect)
-            {
-                j.MasterHash = j.Direct ? "" : hash;
-                j.Attach(dst);
-                j.Result = "CAD 저장 · NX 검토 대기";
-                j.Record(j.Result);
-                j.Boundary = boundary;
-            }
-            j.Review = Path.Combine(folder, "nx.log");
-            j.Record((inspect ? "형상 분석" : "I_PRT 저장") + " · 두께 " + d.f.h.ToString("F3") + " mm / 영역 " +
-                     d.zones.Count);
-        }
-        catch (Exception ex)
-        {
-            string review = Path.Combine(folder, "nx.log");
-            if (File.Exists(review))
-                j.Review = review;
-            if (!inspect)
-            {
-                j.Status = "Failed";
-                j.Result = "CAD 실패";
-            }
-            j.Record(ex.Message);
-            throw;
-        }
-    }
     public void Fem(Job j, bool native)
     {
         j.Guard(s);
@@ -417,7 +337,15 @@ public class Flow
         try
         {
             s.CheckCad();
-            Run(folder, "read", j.Ideal, "", true);
+            string input = j.Ideal;
+            if (s.CutHoles || s.CutOutline || !String.IsNullOrWhiteSpace(s.Lines))
+            {
+                input = Path.Combine(folder, stem + "_split.prt");
+                Run(folder, "split", j.Ideal, input, true);
+                Check(j, version, settings);
+                s.Bodies = File.ReadAllText(Path.Combine(folder, "split.bodies")).Trim();
+            }
+            Run(folder, "read", input, "", true);
             Check(j, version, settings);
             Design g = Design.Read(Path.Combine(folder, "read.boundary"));
             Net n = Net.Build(g, s, log);
@@ -441,7 +369,7 @@ public class Flow
                 return;
             }
             string part = Path.Combine(folder, stem + "_layers.prt");
-            Run(folder, "derive", j.Ideal, part, true);
+            Run(folder, "derive", input, part, true);
             Check(j, version, settings);
             string target = Path.Combine(folder, stem + "_fem.fem");
             Run(folder, "fem", "", target, false, "WorkPart=" + part);
@@ -491,6 +419,7 @@ public class Flow
         if (Directory.Exists(folder) && Directory.GetFileSystemEntries(folder).Length > 0)
             throw new Exception("빈 시험 폴더를 지정하십시오.");
         Directory.CreateDirectory(folder);
+        TestReview37(folder,log);
         var jobs = new List<Job>();
         Settings s = Settings.Sample();
         for (int i = 0; i < 20; i++)

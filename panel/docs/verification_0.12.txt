@@ -1,0 +1,27 @@
+Panel Lab 0.12   |   시험 범위
+
+제공된 NX ASSY 3.7.7 저널, EXE에서 추출한 저널 및 TestKit의 원본 파일을 바이트 단위로 대조했습니다.
+SHA-256  48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03
+
+Linux의 Mono로 Windows x64용 WinForms 앱을 빌드했습니다. Windows 및 Siemens NX 2007은 이 시험 환경에 없습니다.
+NX에서의 PRT 열기, Promote, 저장, 파일 재열기, FEM 생성, 라이선스와 실제 열해석은 별도 확인이 필요합니다.
+
+독립 검증
+- 내장 시험에서 수치 모델 10종, 승인과 삭제, 저널 추출, 작업 JSON, NXCM1 행 완성 여부, 처리 중 원본 및 후보 표시,
+  최종 형상, 미리보기의 결과 억제, 다중 부품과 형상 파일 누락을 확인했습니다.
+- Open CASCADE 형상을 모의 NX 인터페이스로 제공하여 3.7.7의 Runner와 ReviewBook을 실행했습니다.
+  자체 모델은 홀 12개, 블렌드 8그룹을 처리했습니다. 큰 홀 4개를 유지하고 중앙 개구부의 모서리를 정리했습니다.
+  이름이 없는 홀, 크기 제한, 미리보기의 원본 보존, 실패 복구를 포함한 6개 시험을 실행했습니다.
+- 가상 화면에서 WinForms를 실행해 등록, 좌우 창, 변경 위치 선택, 확대, 검토 화면 전환, 삭제를 검사했습니다.
+  실행기 모의 시험에서는 한글 경로와 공백, NX_IDEALIZE_JOB, 원본 및 후보 진행 상황, 최종 결과 등록,
+  승인 대기, 중지 요청, 이전 결과 제거를 확인했습니다. 모의 PRT는 연결 시험용 표식 파일입니다.
+- FEM용 C# 저널 6종은 NX API의 테스트용 형식 선언과 함께 System.Core 참조 없이 컴파일했습니다.
+  NX 2007 어셈블리와의 실제 호환성은 확인하지 못했습니다.
+
+로컬 재실행
+- 저장소의 panel 폴더에서 python3 tools/build.py build 및 python3 tools/build.py verify
+- Windows에서는 source 폴더의 Build.cmd로 EXE 빌드 가능
+- Python과 CadQuery 설치 환경에서 python checks/scripts/test_idealize.py
+- PanelLab.exe --self-test 뒤에 비어 있는 시험 폴더 전체 경로 지정
+
+0.10과 0.11 검증 기록은 이전 버전의 시험 이력입니다.

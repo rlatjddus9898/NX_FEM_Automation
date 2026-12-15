@@ -1,0 +1,12 @@
+test_demo_live_review (__main__.Assy37Test.test_demo_live_review) ... ok
+test_failed_edit_rolls_back (__main__.Assy37Test.test_failed_edit_rolls_back) ... ok
+test_limit_keeps_large_hole (__main__.Assy37Test.test_limit_keeps_large_hole) ... ok
+test_preview_keeps_shape (__main__.Assy37Test.test_preview_keeps_shape) ... ok
+test_source_and_defaults (__main__.Assy37Test.test_source_and_defaults) ... ok
+test_unnamed_hole_no_panel_filter (__main__.Assy37Test.test_unnamed_hole_no_panel_filter) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 2.324s
+
+OK
+ok 홀 12개, 블렌드 8그룹, 음각 0개 · 단차 0개 처리 완료 [('face', 12), ('face', 8)] Counter({'HOLE': 12, 'BLEND': 8})

@@ -460,25 +460,6 @@ namespace PanelCore
 {
 public class Rules
 {
-    public static bool Protected(string name)
-    {
-        string v = (name ?? "").ToUpperInvariant();
-        return new[] { "PROTECT", "KEEP",  "THERM", "MOUNT", "HEAT",   "PIPE", "EQUIP",
-                       "RIBBON",  "REINF", "COUPL", "장착",  "열전달", "보강", "유지" }
-            .Any(q => v.Contains(q));
-    }
-    public static bool Step(string name, bool chosen, bool keep, double diff, double max)
-    {
-        string v = (name ?? "").ToUpperInvariant();
-        return diff > .0001 && diff <= max + .0001 && !keep && !Protected(v) &&
-               (chosen || v.Contains("ASSEMBLY_STEP") || v.Contains("조립단차"));
-    }
-    public static bool Bolt(string name, bool chosen, bool keep, double diam, double max, bool through)
-    {
-        string v = (name ?? "").ToUpperInvariant();
-        return !keep && !Protected(v) && through && diam <= max + .0001 &&
-               (chosen || v.Contains("BOLT") || v.Contains("FASTENER") || v.Contains("체결"));
-    }
     public static string Role(string a)
     {
         a = a.ToUpperInvariant();
