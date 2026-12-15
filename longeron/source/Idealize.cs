@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 namespace Longeron {
@@ -12,13 +13,18 @@ class Settings {
  public int CleanupMode=Chain;
  public bool Promote=true;
  public double Hole=25,Blend=25,Engraving=.6;
- public string Exclude="insert, 인서트, hscs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer",ReferenceDir="";
+ public string Exclude="insert, 인서트, hscs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
+ // Keep the selected CAD folder even when a child job reads a generated work/source.poly.
+ string assemblyDir;
+ public string ReferenceDir{get{return assemblyDir??(Cad?Path.GetDirectoryName(Path.GetFullPath(Input)):"");}}
+ public string ComponentDir{get;private set;}
  internal bool Cad{get{return new[]{".prt",".stp",".step"}.Contains(System.IO.Path.GetExtension(Input).ToLowerInvariant());}}
  internal bool Python{get{return Cad&&CleanupMode<=Only;}}
  internal bool StopAfterCleanup{get{return CleanupMode==Preview||CleanupMode==Only;}}
  internal bool AssemblyRun{get{return CleanupMode==Chain&&Input.EndsWith(".prt",StringComparison.OrdinalIgnoreCase);}}
- internal Settings ForPart(string input,string output){
+ internal Settings ForPart(string input,string output,string componentDir){
   var s=(Settings)MemberwiseClone();
+  s.assemblyDir=ReferenceDir;s.ComponentDir=componentDir;
   s.Input=input;s.Output=output;s.Prt=false;s.Fem=false;s.Stage=5;
   return s;
  }
@@ -28,7 +34,6 @@ class Settings {
   if(Cad&&!Python)G.Require(Input.EndsWith(".prt",StringComparison.OrdinalIgnoreCase),"STEP은 내장 3.7을 사용하세요.");
   if(Python){
    G.Require(new[]{Hole,Blend,Engraving}.All(v=>v>=0&&!double.IsInfinity(v))&&Hole+Blend+Engraving>0,"홀·블렌드·음각 상한 중 하나 이상을 양수로 지정하세요.");
-   G.Require(string.IsNullOrWhiteSpace(ReferenceDir)||System.IO.Directory.Exists(ReferenceDir),"참조 폴더를 찾을 수 없습니다.");
   }
   if(CleanupMode==Legacy)G.Require(System.IO.File.Exists(Cleaner)&&Cleaner.EndsWith(".vb",StringComparison.OrdinalIgnoreCase),"기존 VB 저널을 선택하세요.");
   if(StopAfterCleanup){G.Require(!Prt&&!Fem,"3.7만 실행할 때 단계별 PRT 및 FEM 옵션을 끄세요.");return;}

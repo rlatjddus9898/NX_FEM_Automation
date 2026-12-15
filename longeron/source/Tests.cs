@@ -49,6 +49,13 @@ static class Tests {
   Is(failure.Failed&&File.Exists(failure.PathOf("failure.log"))&&File.Exists(failure.PathOf("06_longeron.bdf"))&&!File.Exists(failure.PathOf("06_longeron.fem")),"missing NX logged, verified outputs retained");
   var p37=new Settings{Input="part.PRT"};
   Is(p37.Python&&p37.Promote&&p37.Hole==25&&p37.Blend==25&&p37.Engraving==.6,"3.7 PRT promote defaults");
+  Is(p37.ReferenceDir==Environment.CurrentDirectory,"relative PRT uses its own parent");
+  p37.Input=Path.Combine("tests","입력 부품.prt");
+  Is(p37.ReferenceDir==Path.GetFullPath("tests"),"new PRT refreshes search folder");
+  var nested=p37.ForPart("work/source.poly","work",Path.GetFullPath("tests/sub"));
+  Is(nested.ReferenceDir==p37.ReferenceDir&&nested.ComponentDir==Path.GetFullPath("tests/sub"),"pair keeps input and nested component folders");
+  Is(new Settings{Input="tests/part.step"}.ReferenceDir==p37.ReferenceDir,"STEP uses input folder");
+  Is(new Settings().ReferenceDir==""&&new Settings{Input="work/source.poly"}.ReferenceDir=="","demo and standalone poly have no CAD references");
   Is(new Settings{Input="model.stp"}.Python&&new Settings{Input="model.STEP"}.Python,"STEP/STP dispatch");
   Is(!new Settings().Python&&!new Settings{Input="flat.poly"}.Python,"NX independent demo/POLY");
   Is(!new Settings{Input="ready.prt",CleanupMode=Settings.Cleaned}.Python,"bypass for precleaned PRT");

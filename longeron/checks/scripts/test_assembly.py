@@ -1,6 +1,6 @@
 """Simulate NX calls under Mono. All generated PRT/FEM placeholders stay in a temporary directory."""
 from pathlib import Path as P
-import csv, shutil, os, subprocess, sys, tempfile
+import csv, json, shutil, os, subprocess, sys, tempfile
 if os.name != 'posix' or not __debug__:
     sys.exit("Run in Linux with Python assertions enabled and Mono installed.")
 root = P(__file__).resolve().parents[2]
@@ -26,7 +26,7 @@ with (base/'strip.poly').open('w') as f:
 d=base/'입력 자료'
 d.mkdir(exist_ok=True)
 (d/'other').mkdir(exist_ok=True)
-files=['lframe_ASSY.prt','중간.prt','품번,A.prt','middle.prt','washer.prt','strip.prt','rib.prt','Longeron-B.prt','other/Longeron-B.prt']
+files=['lframe_ASSY.prt','중간.prt','품번,A.prt','middle.prt','washer.prt','strip.prt','rib.prt','Longeron-B.prt','other/Longeron-B.prt','part.step']
 for name in files:(d/name).write_text('original '+name)
 def run(case,expected):
  out=base/case
@@ -37,15 +37,31 @@ def run(case,expected):
  if case=='strict':opts=['--no-mating']
  if case=='single':inp=d/'Longeron-B.prt'
  if case=='mid':opts=['--mid']
- env=dict(os.environ,TEST_CASE=case,TEST_DATA=str(base))
+ if case=='oldref':opts=['--ref-dir',str(d/'other')]
+ if case in ('cleaned','legacy','step'):
+  inp=d/('part.step' if case=='step' else 'Longeron-B.prt')
+  opts=['--prt','--fem']
+  if case=='cleaned':opts+=['--cleaned']
+  if case=='legacy':
+   script=base/'legacy.vb'
+   script.write_text("' simulated")
+   opts+=['--cleanup',str(script)]
+ env=dict(os.environ,TEST_CASE=case,TEST_DATA=str(base),LONG_REFERENCE_DIR=str(d/'other'))
  r=subprocess.run(['mono',str(exe),'--input',str(inp),'--nx',str(nx),'--out',str(out)]+opts,env=env,text=True,capture_output=True,timeout=90)
  dest=max(out.iterdir())
  try:
-  ok=case in ('normal','only','preview','same','single','mid')
+  ok=case in ('normal','only','preview','same','single','mid','oldref','cleaned','legacy','step')
   assert r.returncode==(0 if ok else 2),(r.returncode,case)
   assert all((d/name).read_text()=='original '+name for name in files)
-  assert (dest/'NX_Assy_37.py').read_bytes()==(root/'source'/'NX_Assy_37.py').read_bytes()
-  if case in ('preview','only'):
+  assert json.loads((dest/'settings.json').read_text(encoding='utf-8-sig'))['ReferenceDir']==str(d)
+  if case not in ('cleaned','legacy'):
+   assert (dest/'NX_Assy_37.py').read_bytes()==(root/'source'/'NX_Assy_37.py').read_bytes()
+   assert json.loads((dest/'job.json').read_text(encoding='utf-8-sig'))['reference_dir']==str(d)
+  if case in ('cleaned','legacy','step'):
+   modes=[line.split()[0] for line in (base/(case+'-calls.log')).read_text().splitlines()]
+   assert modes==dict(cleaned=[],legacy=['cleanup'],step=['idealizer'])[case]+['extract','steps','fem'],modes
+   assert (dest/'fem.ok').is_file()
+  elif case in ('preview','only'):
    assert not (dest/'pairs').exists() and not (dest/'scan.txt').exists()
   else:
    pairs=dest/'pairs'
@@ -54,6 +70,11 @@ def run(case,expected):
    assert prts==fems and len(prts)==expected,(prts,fems)
    assert all(s.endswith('_i') for s in prts)
    rows=list(csv.DictReader((dest/'assembly.csv').open(encoding='utf-8-sig')))
+   if case=='same':
+    assert any(line.endswith('|'+str(d/'other')) for line in (dest/'scan.txt').read_text(encoding='utf-8-sig').splitlines())
+    settings=[json.loads(p.read_text(encoding='utf-8-sig')) for p in (dest/'work').glob('*/settings.json')]
+    assert all(s['ReferenceDir']==str(d) for s in settings)
+    assert any(s['ComponentDir']==str(d/'other') for s in settings)
    if case in ('normal','mid'):
     assert set(prts)=={'품번,A_i','Longeron-B_i','strip_i'},prts
     assert [a for a in rows if '품번' in a['원본 PRT'] and '형상 우선' in a['선정 이유']]
@@ -71,6 +92,7 @@ def run(case,expected):
    if p.exists():print(p.read_text(encoding='utf-8-sig')[:1450])
   raise
 cases=dict(normal=3,same=4,missing=3,partial=2,error=2,scan_error=2,badvol=2,modified=2,nofem=2,novalidation=2,failure=2,mismatch=2,stopped=0,none=0,strict=1,single=1,mid=3,preview=0,only=0)
+cases.update(oldref=3,cleaned=0,legacy=0,step=0)
 if sys.argv[1:2]==['--ui']:
  # Run the compiled PreviewUI.cs harness via Mono inside Xvfb.
  target=P(sys.argv[2]).resolve()

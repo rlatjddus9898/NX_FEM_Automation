@@ -2,6 +2,7 @@
 import hashlib, os, ast, importlib.util, math, sys, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
+from unittest.mock import patch
 sys.dont_write_bytecode=True
 source=Path(__file__).resolve().parents[2]/'source'/'NX_Assy_37.py'
 def journal(path):
@@ -76,4 +77,27 @@ class Offline(unittest.TestCase):
         root = source.parents[1]
         default = root/'dist'/'Longeron.exe' if (root/'dist'/'Longeron.exe').is_file() else root/'Longeron.exe'
         self.assertIn(source.read_bytes(), Path(os.getenv('LONGERON_TEST_EXE', default)).read_bytes())
+    def test_input_folder_first_and_restoration(self):
+        class Options:
+            ComponentLoadMethod='original'
+            AllowSubstitution=True
+            directories=(['library',str(self.d)], [False,True])
+            def GetSearchDirectories(self):
+                return self.directories
+            def SetSearchDirectories(self,dirs,flags):
+                self.directories=(dirs,flags)
+        options=Options()
+        session=NS(Parts=NS(LoadOptions=options))
+        nx=NS(LoadOptions=NS(LoadMethod=NS(SearchDirectories='search',AsSaved='saved')))
+        def check_load(*args):
+            self.assertEqual(options.ComponentLoadMethod,'search')
+            self.assertEqual(options.directories,([str(self.d),'library'],[True,False]))
+            self.assertFalse(options.AllowSubstitution)
+            return 'opened'
+        job=j.load_job(dict(self.base,reference_dir=str(self.model.parent)))
+        with patch.object(j,'NXOpen',nx,create=True), patch.object(j,'pulse'), patch.object(j,'open_once',check_load):
+            self.assertEqual(j.open_saved_result(session,str(self.d/'result.prt'),job,NS(row=lambda *args:None)),'opened')
+        self.assertEqual(options.ComponentLoadMethod,'original')
+        self.assertEqual(options.directories,(['library',str(self.d)],[False,True]))
+        self.assertTrue(options.AllowSubstitution)
 if __name__=='__main__':unittest.main(verbosity=2)

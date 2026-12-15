@@ -20,6 +20,66 @@ Module LongeronJournal
     Private Sub Trace(ByVal msg As String)
         File.AppendAllText(Local("NX.log"), msg & Environment.NewLine, Encoding.UTF8)
     End Sub
+    Private Sub AddSearchFolder(ByVal dirs As List(Of String), ByVal flags As List(Of Boolean), ByVal folder As String, ByVal recursive As Boolean)
+        If String.IsNullOrEmpty(folder) Then Return
+        For i As Integer=0 To dirs.Count-1
+            If String.Equals(dirs(i),folder,StringComparison.OrdinalIgnoreCase) Then
+                flags(i)=flags(i) OrElse recursive
+                Return
+            End If
+        Next
+        dirs.Add(folder)
+        flags.Add(recursive)
+    End Sub
+    ' Scope NX load options to one operation. Never inherit a previous component's folder.
+    Private Sub WithReferences(ByVal componentDir As String, ByVal cadFile As String, ByVal operation As System.Action)
+        Dim inputDir As String=Environment.GetEnvironmentVariable("LONG_REFERENCE_DIR")
+        If String.IsNullOrEmpty(inputDir) Then
+            operation()
+            Return
+        End If
+        If Not System.IO.Directory.Exists(inputDir) Then Throw New DirectoryNotFoundException(inputDir)
+        Dim opts As NXOpen.LoadOptions=sess.Parts.LoadOptions
+        Dim oldDirs() As String=Nothing, oldFlags() As Boolean=Nothing
+        opts.GetSearchDirectories(oldDirs,oldFlags)
+        If oldDirs Is Nothing Then oldDirs=New String() {}
+        If oldFlags Is Nothing Then oldFlags=New Boolean() {}
+        If oldDirs.Length<>oldFlags.Length Then Throw New Exception("Invalid NX search directory list.")
+        Dim oldMethod As NXOpen.LoadOptions.LoadMethod=opts.ComponentLoadMethod
+        Dim oldSubstitution As Boolean=opts.AllowSubstitution
+        Dim dirs As New List(Of String)
+        Dim flags As New List(Of Boolean)
+        AddSearchFolder(dirs,flags,inputDir,False)
+        If System.IO.Directory.Exists(componentDir) Then AddSearchFolder(dirs,flags,componentDir,False)
+        If Not String.IsNullOrEmpty(cadFile) Then AddSearchFolder(dirs,flags,Path.GetDirectoryName(cadFile),False)
+        For i As Integer=0 To oldDirs.Length-1
+            AddSearchFolder(dirs,flags,oldDirs(i),oldFlags(i))
+        Next
+        Try
+            opts.AllowSubstitution=False
+            opts.SetSearchDirectories(dirs.ToArray(),flags.ToArray())
+            opts.ComponentLoadMethod=NXOpen.LoadOptions.LoadMethod.SearchDirectories
+            Dim activeDirs() As String=Nothing, activeFlags() As Boolean=Nothing
+            opts.GetSearchDirectories(activeDirs,activeFlags)
+            If activeDirs Is Nothing OrElse activeDirs.Length=0 OrElse String.IsNullOrEmpty(activeDirs(0)) Then Throw New Exception("Empty NX search directory list.")
+            Dim first As String=Path.GetFullPath(activeDirs(0)).TrimEnd(Path.DirectorySeparatorChar)
+            If Not String.Equals(first,inputDir.TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase) OrElse opts.ComponentLoadMethod<>NXOpen.LoadOptions.LoadMethod.SearchDirectories OrElse opts.AllowSubstitution Then
+                Throw New Exception("Could not set NX reference directory to " & inputDir)
+            End If
+            Trace("Reference directory: " & inputDir)
+            operation()
+        Finally
+            Try
+                opts.SetSearchDirectories(oldDirs,oldFlags)
+            Finally
+                Try
+                    opts.ComponentLoadMethod=oldMethod
+                Finally
+                    opts.AllowSubstitution=oldSubstitution
+                End Try
+            End Try
+        End Try
+    End Sub
     Private Function PointText(ByVal p As Point3d) As String
         Return p.X.ToString("R", ci) & " " & p.Y.ToString("R", ci) & " " & p.Z.ToString("R", ci)
     End Function
@@ -44,7 +104,7 @@ Module LongeronJournal
     Private Sub Extract()
         Dim sourceFile As String = Environment.GetEnvironmentVariable("LONG_SOURCE_PRT")
         If String.IsNullOrEmpty(sourceFile) Then sourceFile = Local("input_copy.prt")
-        ReadBoundary(sourceFile, False)
+        WithReferences(Nothing,sourceFile,Sub() ReadBoundary(sourceFile,False))
     End Sub
     Private Sub ReadBoundary(ByVal sourceFile As String, ByVal scanning As Boolean)
         Dim status As PartLoadStatus = Nothing
@@ -103,7 +163,7 @@ Module LongeronJournal
             Dim partPath As String=fields(1)
             root=Path.Combine(home,"work",Integer.Parse(fields(0),ci).ToString("D5",ci))
             Try
-                ReadBoundary(partPath,True)
+                WithReferences(fields(2),partPath,Sub() ReadBoundary(partPath,True))
                 File.WriteAllText(Local("extract.ok"),"OK")
             Catch ex As Exception
                 Trace(ex.ToString())
@@ -427,13 +487,13 @@ Module LongeronJournal
                 Case "extract"
                     Extract()
                 Case "steps"
-                    ImportSteps()
+                    WithReferences(Nothing,Nothing,AddressOf ImportSteps)
                 Case "fem"
-                    Fem(False)
+                    WithReferences(Nothing,Nothing,Sub() Fem(False))
                 Case "scan"
                     ScanAssembly()
                 Case "pair"
-                    Fem(True)
+                    WithReferences(Environment.GetEnvironmentVariable("LONG_COMPONENT_DIR"),Environment.GetEnvironmentVariable("LONG_SOURCE_PRT"),Sub() Fem(True))
                 Case Else
                     Throw New Exception("Invalid operation.")
             End Select

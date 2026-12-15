@@ -96,7 +96,7 @@ partial class Job {
   var req=new {
    input=Path.GetFullPath(s.Input), output_dir=dest, hole_mm=s.Hole, blend_mm=s.Blend, engraving_mm=s.Engraving,
    engraving_mode="recessed",step_mm=0,workers=1,promote=promote,preview=preview,
-   exclude_text=s.Exclude, reference_dir=string.IsNullOrWhiteSpace(s.ReferenceDir)?"":Path.GetFullPath(s.ReferenceDir)
+   exclude_text=s.Exclude, reference_dir=s.ReferenceDir
   };
   File.WriteAllText(PathOf("job.json"),json.Serialize(req),G.Utf);
   Log("NX ASSY 3.7   /   "+(preview?"후보만 검사":promote?"New Idealized Part → Promote":"복사본 또는 STEP 가져오기")+"   /   3.7 단차 처리 꺼짐");

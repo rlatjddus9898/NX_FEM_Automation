@@ -8,12 +8,15 @@ env=os.environ
 mode=env['LONG_MODE']
 case=env.get('TEST_CASE','normal')
 root=P(env['TEST_DATA'])
+reference=root/'입력 자료'
+assert env['LONG_REFERENCE_DIR']==str(reference), (mode,env['LONG_REFERENCE_DIR'])
 with (root/(case+'-calls.log')).open('a') as f:f.write(mode+' '+env.get('LONG_SOURCE_PRT','')+'\n')
 if mode=='idealizer':
     journal=P(sys.argv[1])
     assert hashlib.sha256(journal.read_bytes()).hexdigest()=='48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03'
     req=json.loads(P(env['NX_IDEALIZE_JOB']).read_text(encoding='utf-8-sig'))
     assert 'longeron' not in req and req['workers']==1
+    assert req['reference_dir']==str(P(req['input']).parent)==str(reference)
     spec=importlib.util.spec_from_file_location('assy',journal)
     j=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(j)
@@ -70,10 +73,18 @@ if mode=='idealizer':
         return state,'cleaned',str(out),7 if case=='ui' and key=='90' else 1,0
     j.process_node=process_node
     j.main()
+elif mode=='cleanup':
+    assert P(sys.argv[1]).name=='legacy.vb' and P(sys.argv[-1]).name=='input_copy.prt'
+elif mode in ('extract','steps','fem'):
+    if mode=='extract':
+        assert P('input_copy.prt').is_file() or P(env['LONG_SOURCE_PRT']).is_file()
+        shutil.copyfile(root/'90.poly','source.poly')
+    P(mode+'.ok').write_text('OK')
 elif mode=='scan':
     assert 'NX_IDEALIZE_JOB' not in env
     for line in P('scan.txt').read_text(encoding='utf-8-sig').splitlines():
-        seq,cad=line.split('|')
+        seq,cad,component=line.split('|')
+        assert P(component) in (reference,reference/'other')
         dest=P('work')/('%05d'%int(seq))
         key=P(cad).read_text().split(':')[1]
         if case=='scan_error' and key=='120':
@@ -85,6 +96,7 @@ elif mode=='scan':
 elif mode=='pair':
     assert 'NX_IDEALIZE_JOB' not in env and env['LONG_PROMOTE']=='0'
     cad=P(env['LONG_SOURCE_PRT'])
+    assert P(env['LONG_COMPONENT_DIR']) in (reference,reference/'other')
     assert cad.parent.name=='pairs' and cad.name.endswith('_i.prt')
     fem=cad.with_suffix('.fem')
     assert not fem.exists()

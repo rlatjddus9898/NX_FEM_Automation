@@ -13,6 +13,7 @@ internal class RailPart {
  public Model Orientation;
  public string Master,Name,OriginalStatus,Source,Detail,Info,Reason="",Outcome="",Note="",Work,Prt,Fem;
  public bool Error,Ready;
+ public string ComponentDir{get{return Path.IsPathRooted(Master)?Path.GetDirectoryName(Master):"";}}
  public bool Named{get{return Regex.IsMatch(Name+" "+Path.GetFileName(Master??"")+" "+Path.GetFileName(Source??""),"rail|longeron|longern",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);}}
  public override string ToString(){return "QUAD   ·   "+Path.GetFileName(Fem);}
  public Mesh Display(){
@@ -109,7 +110,7 @@ partial class Job {
   try{
    WriteAssembly();
    if(queue.Count>0&&!stopRequested&&result.status!="stopped"){
-    File.WriteAllLines(PathOf("scan.txt"),queue.Select(p=>p.Id+"|"+p.Source),G.Utf);
+    File.WriteAllLines(PathOf("scan.txt"),queue.Select(p=>p.Id+"|"+p.Source+"|"+p.ComponentDir),G.Utf);
     Log("3.7 정리 완료   /   "+queue.Count+"개 고유 부품 형상 확인");
     try{InvokeNX("scan");}
     catch(Exception ex){Log("NX 경계 추출 중단 • "+ex.Message);}
@@ -145,7 +146,7 @@ partial class Job {
    else Mark(p,"추출 실패",text,true);
    return;
   }
-  var job=new Job{Dir=p.Work,Cfg=Cfg.ForPart(poly,p.Work),Update=Update};
+  var job=new Job{Dir=p.Work,Cfg=Cfg.ForPart(poly,p.Work,p.ComponentDir),Update=Update};
   job.Audit.Log=job.Log;
   File.WriteAllText(job.PathOf("settings.json"),new JavaScriptSerializer().Serialize(job.Cfg),G.Utf);
   List<Solid> source;
@@ -203,9 +204,9 @@ partial class Job {
  void WriteAssembly(){
   var csv=new List<string>{"번호,원본 PRT,3.7 처리,선정 이유,판정,결과 PRT,결과 FEM,노드,QUAD,상세"};
   using(var w=new StreamWriter(PathOf("report.html"),false,G.Utf)){
-   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.1 · 조립품 결과</title>
+   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.2 · 조립품 결과</title>
 <style>body{font:15px/1.65 'Malgun Gothic',sans-serif;background:#eff3f6;color:#153249}main{max-width:1200px;margin:2em auto;background:white;padding:32px}a,b{color:#006d66}header{border-bottom:2px solid #087975}th,td{text-align:left;vertical-align:top;padding:12px;border-bottom:1px solid #dae6eb;overflow-wrap:anywhere}th{background:#e7f2f4}table{width:100%;border-collapse:collapse}small{color:#46687b}strong{color:#af3e28}</style><main>");
-   w.WriteLine("<header><b>NX ASSY 3.7 &nbsp; / &nbsp; LONGERON 2.1</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
+   w.WriteLine("<header><b>NX ASSY 3.7 &nbsp; / &nbsp; LONGERON 2.2</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
    w.WriteLine("<p><a href='pairs/'>완료 PRT · FEM 폴더</a> &nbsp; <a href='assembly.csv'>부품별 CSV</a> &nbsp; <a href='idealizer.html'>3.7 원본 실행 결과</a> &nbsp; <a href='run.log'>실행 로그</a></p>");
    w.WriteLine("<p>두 플랜지의 교선, 길이와 폭, 체적을 먼저 확인합니다. 형상만으로 판단하기 어려운 경우 rail 및 longeron 이름을 참조합니다. 3.7의 원본 출력과 추가 계산 파일은 별도 보관합니다.</p>");
    w.WriteLine("<table><tr><th>번호</th><th>설계 부품</th><th>선정 근거</th><th>판정과 상세</th><th>결과</th></tr>");

@@ -17,7 +17,7 @@ partial class MainWindow:Form {
  Label status,stats;Panel left,right,top;SceneView view;
  Dictionary<string,NumericUpDown> nums=new Dictionary<string,NumericUpDown>();
  Job active;
- ComboBox cleanupMode;CheckBox promote;TextBox exclude,refDir;Button stop,loadReview;
+ ComboBox cleanupMode;CheckBox promote;TextBox exclude;Button stop,loadReview;
  System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer{Interval=300};
  string ReportPath(){return active.PathOf(File.Exists(active.PathOf("report.html"))?"report.html":"idealizer.html");}
  bool CadFile(){return source.SelectedIndex==2&&new[]{".prt",".stp",".step"}.Any(t=>file.Text.Trim().EndsWith(t,StringComparison.OrdinalIgnoreCase));}
@@ -28,10 +28,10 @@ partial class MainWindow:Form {
   bool py=cleanupMode.SelectedIndex<=Settings.Only;
   foreach(string key in new[]{"Hole","Blend","Engraving"})nums[key].Enabled=py;
   promote.Enabled=py&&cleanupMode.SelectedIndex!=Settings.Preview;
-  exclude.Enabled=refDir.Enabled=py;
+  exclude.Enabled=py;
   prt.Enabled=fem.Enabled=stage.Enabled=!solo&&!Assy();
   if(Assy()){
-   stage.SelectedIndex=5;run.Text="부품별  _i.prt  +  _i.fem  생성";return;
+   stage.SelectedIndex=5;run.Text="이상화 및 FEM 생성";return;
   }
   run.Text=!solo?"선택한 단계까지 실행":cleanupMode.SelectedIndex==Settings.Preview?"3.7 후보만 검사":"3.7 형상 정리만 실행";
  }
@@ -65,7 +65,7 @@ partial class MainWindow:Form {
  void Section(Control p,string title,int y){TextAt(p,title,16,y,320,27,true,10).ForeColor=teal;}
  TabPage Tab(string s){var t=new TabPage(s){BackColor=Color.White,AutoScroll=true};tabs.TabPages.Add(t);return t;}
  public MainWindow(){
-  Text="Longeron 2.1  |  NX ASSY Idealizer 3.7";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
+  Text="Longeron 2.2  |  NX ASSY Idealizer 3.7";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
   MinimumSize=new Size(1000,685);ClientSize=new Size(1250,820);MaximizeBox=true;
   try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
   top=Add(this,new Panel{BackColor=ink},0,0,Width,66);
@@ -73,23 +73,27 @@ partial class MainWindow:Form {
    for(int i=0;i<3;i++)g.DrawLines(p,new[]{new Point(22+i*6,18+i*3),new Point(22+i*6,38+i*3),new Point(41+i*6,28+i*3)});
   }};
   TextAt(top,"LONGERON",70,6,200,33,true,16).ForeColor=Color.White;
-  TextAt(top,"2.1    /    NX ASSY 3.7    /    PRT + FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
+  TextAt(top,"2.2    /    NX ASSY 3.7    /    PRT + FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
   status=TextAt(top,"내장 시험편   ·   실행 준비",600,0,410,64,true,10);status.ForeColor=Color.FromArgb(139,226,208);status.TextAlign=ContentAlignment.MiddleRight;
   left=Add(this,new Panel{BackColor=Color.White},16,82,389,700);
-  tabs=Add(left,new TabControl{SizeMode=TabSizeMode.Fixed,ItemSize=new Size(87,32)},11,10,367,580);
-  var a=Tab("작업 설정");var b=Tab("품질 · 재료");var c=Tab("NX 연결");var d=Tab("정리 3.7");
-  Section(a,"조립품 입력   ·   설계 PRT",10);source=Choice(a,new[]{"90°  ·  내장 시험편","120°  ·  회전된 내장 시험편","NX 조립품 / 부품  ·  PRT, STEP, POLY"},16,42,325,2);
-  file=PathBar(a,76,false,"NX 조립품과 부품|*.prt|Longeron 모델|*.prt;*.stp;*.step;*.poly|STEP|*.step;*.stp|Longeron 경계|*.poly","");
+  tabs=Add(left,new TabControl{SizeMode=TabSizeMode.Fixed,ItemSize=new Size(69,32)},11,10,367,580);
+  var a=Tab("작업");var shape=Tab("형상");var b=Tab("품질·재료");var c=Tab("NX 연결");var d=Tab("정리 3.7");
+  Section(a,"입력 파일",14);
+  file=PathBar(a,51,false,"NX 조립품과 부품|*.prt|Longeron 모델|*.prt;*.stp;*.step;*.poly|STEP|*.step;*.stp|Longeron 경계|*.poly","");
+  TextAt(a,"참조 부품은 입력 파일이 있는 폴더에서 먼저 찾습니다.",16,87,327,48);
+  Section(a,"결과 저장 위치",157);
+  folder=PathBar(a,195,true,"",Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Longeron"));
+  TextAt(a,"실행마다 새 폴더를 만듭니다.\n부품별 _i.prt와 _i.fem은 pairs에 저장합니다.",16,234,325,58);
+  Section(shape,"입력 형식",10);
+  source=Choice(shape,new[]{"90°  ·  내장 시험편","120°  ·  회전된 내장 시험편","파일  ·  PRT, STEP, POLY"},16,42,325,2);
   file.TextChanged+=(s,e)=>{if(file.Text.Length>0)source.SelectedIndex=2;SetMode();Preview();};
-  Section(a,"형상 처리",118);
-  square=Flag(a,"경사 단차 직각화",150,true,16,152);position=Choice(a,new[]{"체적 보존","경사 중앙","시작점","끝점"},174,150,167,0);
-  merge=Flag(a,"조립 단차 통합",183,true);Numeric(a,"StepLimit","최대 단차 높이 (mm)",216,0,999);
-  split=Flag(a,"폭 방향 자동 Split",251,true);Section(a,"셸과 메시",290);
-  TextAt(a,"셸 기준면",16,323,132,28);reference=Choice(a,new[]{"Inner   ·   내측면","Mid   ·   중앙면","Auto   ·   자동"},147,323,194,0);
-  Numeric(a,"Size","목표 요소 크기 (mm)",358,.01M,50000);mating=Flag(a,"Mesh Mating   ·   접합 노드 공유",393,true);
-  Section(a,"계산 단계와 저장 위치",429);stage=Choice(a,Job.Stages.Select((n,i)=>(i+1)+"   "+n+"까지").ToArray(),16,465,325,5);
-  folder=PathBar(a,502,true,"",Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Longeron"));
-  TextAt(a,"완료한 PRT와 FEM은 pairs 폴더에 저장됩니다.",16,536,325,25);
+  Section(shape,"형상 처리",88);
+  square=Flag(shape,"경사 단차 직각화",120,true,16,152);position=Choice(shape,new[]{"체적 보존","경사 중앙","시작점","끝점"},174,120,167,0);
+  merge=Flag(shape,"조립 단차 통합",153,true);Numeric(shape,"StepLimit","최대 단차 높이 (mm)",186,0,999);
+  split=Flag(shape,"폭 방향 자동 Split",221,true);Section(shape,"셸과 메시",260);
+  TextAt(shape,"셸 기준면",16,293,132,28);reference=Choice(shape,new[]{"Inner   ·   내측면","Mid   ·   중앙면","Auto   ·   자동"},147,293,194,0);
+  Numeric(shape,"Size","목표 요소 크기 (mm)",328,.01M,50000);mating=Flag(shape,"Mesh Mating   ·   접합 노드 공유",363,true);
+  Section(shape,"개별 실행 범위",399);stage=Choice(shape,Job.Stages.Select((n,i)=>(i+1)+"   "+n+"까지").ToArray(),16,435,325,5);
   Section(b,"품질 허용값",8);
   Numeric(b,"Aspect","최대 Aspect ratio",40,1,10000);Numeric(b,"Skew","최대 Skew (°)",71,0,89.99M);
   Numeric(b,"Jac","최소 scaled Jacobian",102,0,1,3);Numeric(b,"Warp","최대 Warpage (°)",133,0,180);
@@ -105,11 +109,10 @@ partial class MainWindow:Form {
   runner=PathBar(c,75,false,"NX journal runner|run_journal.exe",Job.GuessRunner());
   prt=Flag(c,"개별 실행용   ·   단계별 PRT",124,false);fem=Flag(c,"개별 실행용   ·   FEM 생성",155,false);
   TextAt(c,"조립품은 두 옵션과 무관하게 부품별 PRT와 FEM을\n저장합니다. 같은 원본은 한 번만 처리합니다.",16,192,333,52);
-  Section(c,"조립품 참조 폴더   ·   선택",258);refDir=PathBar(c,293,true,"","");
-  Section(c,"기존 VB 저널   ·   선택",342);cleaner=PathBar(c,375,false,"NX VB Journal|*.vb","");
-  TextAt(c,"정리 3.7 탭에서 기존 VB 방식을 선택한 경우에만\n복사본을 인수로 받는 저널을 지정하세요.",16,412,331,50);
-  Section(c,"지원 범위",469);
-  TextAt(c,"메시는 두 평면 플랜지와 수직 리브를 지원합니다.\nNX 2007 설치 환경에서 검증이 필요합니다.",16,502,335,58);
+  Section(c,"기존 VB 저널   ·   선택",258);cleaner=PathBar(c,291,false,"NX VB Journal|*.vb","");
+  TextAt(c,"정리 3.7 탭에서 기존 VB 방식을 선택한 경우에만\n복사본을 인수로 받는 저널을 지정하세요.",16,328,331,50);
+  Section(c,"지원 범위",385);
+  TextAt(c,"메시는 두 평면 플랜지와 수직 리브를 지원합니다.\nNX 2007 설치 환경에서 검증이 필요합니다.",16,418,335,58);
   Section(d,"NX ASSY Idealizer 3.7   ·   내장",10);
   cleanupMode=Choice(d,new[]{"3.7 조립품 자동 처리   ·   PRT + FEM","3.7 후보만 검사   ·   저장 전 확인","3.7 정리만   ·   PRT와 CSV 저장","정리된 PRT   ·   바로 인식","기존 VB 저널 후 Longeron 계속"},16,45,325,0);
   TextAt(d,"조립품은 하위 PRT까지 자동으로 탐색합니다.\nSTEP은 단일 부품으로 가져옵니다.",16,84,329,52);
@@ -171,22 +174,23 @@ partial class MainWindow:Form {
   ClearViews("");view.ResetView();selectedSource="";
   report.Text="검증 보고서";active=null;open.Enabled=report.Enabled=false;scene.Items.Clear();scene.Items.Add(source.SelectedIndex==2?"실행 후 결과 표시":"시험편 미리보기");scene.SelectedIndex=0;scene.Enabled=false;
   if(source.SelectedIndex==2){
-   view.LoadScene(null,null,null,string.IsNullOrWhiteSpace(file.Text)?"조립품 PRT 파일을 여기로 끌어오세요":file.Text.Split('\\','/').Last());
-   log.Text="1.  조립품 PRT를 선택하고 NX 연결에서 run_journal.exe를 확인하세요.\r\n2.  입력 미리보기를 누르면 부품별 원본과 제거 후보가 표시됩니다.\r\n3.  생성을 누르면 입력과 출력을 나란히 볼 수 있습니다. 완료 후 QUAD를 확인하세요.";
+   view.LoadScene(null,null,null,string.IsNullOrWhiteSpace(file.Text)?"PRT 파일을 여기로 끌어오세요":file.Text.Split('\\','/').Last());
+   log.Text="입력 파일을 선택하고 [이상화 및 FEM 생성]을 누르세요.\r\n[입력 미리보기]로 제거 후보를 먼저 확인할 수 있습니다.";
+   if(string.IsNullOrWhiteSpace(runner.Text))log.Text+="\r\n[NX 연결]에서 run_journal.exe를 지정하세요.";
    stats.Text=string.IsNullOrWhiteSpace(file.Text)?"PRT 입력 대기 중":"선택한 입력   ·   "+file.Text;
   }
   if(source.SelectedIndex==2){status.Text=Assy()?"조립품   ·   부품별 PRT + FEM":"파일 입력   ·   실행 준비";return;}
   bool rotated=source.SelectedIndex==1;var m=Model.Fixture(rotated?120:90,rotated);
   view.LoadScene(m,m.Build(),null,"입력 형상   ·   내장 시험편");Mode(1);
   stats.Text=info="L 540 mm     /     "+(rotated?"120°":"90°")+" 단면     /     경사 4곳     /     수직 보강재 1개";
-  log.Text="내장 시험편은 NX 없이 실행할 수 있습니다.\r\n\r\n작업 설정에서 실행 범위를 선택하세요. 실행 후 위 목록에서\r\n단계별 형상을 비교할 수 있습니다.";
+  log.Text="내장 시험편은 NX 없이 실행할 수 있습니다.\r\n\r\n형상 탭에서 실행 범위를 선택하세요. 실행 후 위 목록에서\r\n단계별 형상을 비교할 수 있습니다.";
   status.Text="내장 시험편   ·   실행 준비";
  }
  void Launch(string path){try{Process.Start(new ProcessStartInfo(path){UseShellExecute=true});}catch(Exception e){MessageBox.Show(e.Message);}}
  void Start(){BeginJob(false);}
  void BeginJob(bool inputOnly){
   if(!run.Enabled)return;
-  var s=new Settings{Input=source.SelectedIndex==2?file.Text.Trim():source.SelectedIndex==0?"demo90":"demo120",Output=folder.Text,Runner=runner.Text,Cleaner=cleaner.Text,Prt=prt.Enabled&&prt.Checked,Fem=fem.Enabled&&fem.Checked,CleanupMode=CadFile()?cleanupMode.SelectedIndex:Settings.Chain,Promote=promote.Checked,Exclude=exclude.Text,ReferenceDir=refDir.Text.Trim(),Reference=reference.SelectedIndex,Position=position.SelectedIndex,Stage=stage.SelectedIndex,Square=square.Checked,Replace=merge.Checked,Mating=mating.Checked,Split=split.Checked,Material=material.Text};
+  var s=new Settings{Input=source.SelectedIndex==2?file.Text.Trim():source.SelectedIndex==0?"demo90":"demo120",Output=folder.Text,Runner=runner.Text,Cleaner=cleaner.Text,Prt=prt.Enabled&&prt.Checked,Fem=fem.Enabled&&fem.Checked,CleanupMode=CadFile()?cleanupMode.SelectedIndex:Settings.Chain,Promote=promote.Checked,Exclude=exclude.Text,Reference=reference.SelectedIndex,Position=position.SelectedIndex,Stage=stage.SelectedIndex,Square=square.Checked,Replace=merge.Checked,Mating=mating.Checked,Split=split.Checked,Material=material.Text};
   if(inputOnly){s.CleanupMode=Settings.Preview;s.Prt=s.Fem=s.Promote=false;}
   foreach(var kv in nums)typeof(Settings).GetField(kv.Key).SetValue(s,(double)kv.Value.Value);
   try{s.Validate();G.Require(s.Input=="demo90"||s.Input=="demo120"||File.Exists(s.Input),"입력 파일을 선택하세요.");}

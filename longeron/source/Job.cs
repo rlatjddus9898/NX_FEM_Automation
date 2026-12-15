@@ -40,6 +40,8 @@ partial class Job {
    UseShellExecute=false,WorkingDirectory=Dir,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true
   };
   pi.EnvironmentVariables["LONG_DIR"]=Dir;pi.EnvironmentVariables["LONG_MODE"]=mode;
+  pi.EnvironmentVariables["LONG_REFERENCE_DIR"]=Cfg.ReferenceDir;
+  pi.EnvironmentVariables["LONG_COMPONENT_DIR"]=Cfg.ComponentDir??"";
   bool alreadyIdeal=Cfg.Python||(Cfg.CleanupMode==Settings.Cleaned&&Cfg.Input.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase));
   pi.EnvironmentVariables["LONG_PROMOTE"]=Cfg.Prt&&!alreadyIdeal?"1":"0";
   pi.EnvironmentVariables.Remove("NX_IDEALIZE_JOB");
@@ -66,6 +68,7 @@ partial class Job {
   try{
    File.WriteAllText(PathOf("settings.json"),new JavaScriptSerializer().Serialize(s),G.Utf);
    Log("실행 폴더   "+Dir);
+   if(s.Cad)Log("참조 폴더   "+s.ReferenceDir+"   (입력 파일 위치)");
    string path=PathOf("source.poly");List<Solid> source;
    bool demo=s.Input=="demo90"||s.Input=="demo120";
    if(demo){

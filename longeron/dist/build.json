@@ -1,15 +1,15 @@
 {
-  "version": "2.1",
-  "source_sha256": "65411ff06c556c642cd5686aedd24a39db39e40221dee35852f4c09d587954d7",
+  "version": "2.2",
+  "source_sha256": "56e9755ee221a56cca729c3438f2bdc64e1a73c173001f57812aac8036210256",
   "artifacts": {
-    "Longeron.exe": "314238dde6255dbe766dabc88cbca2b0d2b88ce6116e7dfe4887b96249638453",
-    "Longeron_2.1_Windows.zip": "6aeb01fffa06956efafca870c4f05ef9f802b2f4f7f6522cc2f397eb201dd64c",
-    "Longeron_TestKit.zip": "89df53b099aa6581617d17247a3f2625b9dc44fb21d1021cdb62dc87fc715d39"
+    "Longeron.exe": "6f6b3c823a62117423f0688fe98de94c162a03f78030c6b4b7ac975e1dd2afa3",
+    "Longeron_2.2_Windows.zip": "147a908da12edd53897620217987edb363c49e145049197a6a8a62de38b7f236",
+    "Longeron_TestKit.zip": "5221cfa84afd00fe76d1fde94f511a184f7f0ce2d4eba2d4824111f0b6f85314"
   },
-  "compiler": "Roslyn 4.8.0-7.23558.1 (e0917286) on Mono",
+  "compiler": "Mono mcs (explicit .NET Framework reference assemblies)",
   "journal_sha256": "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03",
-  "independent_tests": 102,
-  "journal_tests": 10,
+  "independent_tests": 107,
+  "journal_tests": 11,
   "demo_degrees": [
     90,
     120

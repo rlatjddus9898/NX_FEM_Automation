@@ -48,7 +48,7 @@ class PreviewUI {
      case 2:Check(view.Visible&&dots()==7&&!after.Visible&&!modes[2].Enabled,"preview only shows input and 7 candidates");
       Check(Directory.GetFiles("Longeron_results","*.fem",SearchOption.AllDirectories).Length==0&&Directory.GetFiles("Longeron_results","*_i.prt",SearchOption.AllDirectories).Length==0,"no PRT or FEM published by preview");
       shot("input");break;
-     case 3:Check(run.Text.Contains(".fem"),"normal run still selected");run.PerformClick();break;
+     case 3:Check(run.Text=="이상화 및 FEM 생성","normal run still selected");run.PerformClick();break;
      case 4:Check(live&&draft&&complete,"input, draft markers and verified output during the run");
       Check(scene.Items.Count==3&&view.Visible&&after.Visible&&dots()==7&&modes[3].Enabled,"source matched with the correct output and mesh");
       Check(ReferenceEquals(view.GetType().GetField("Eye").GetValue(view),after.GetType().GetField("Eye").GetValue(after)),"shared camera");

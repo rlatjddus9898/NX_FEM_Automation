@@ -7,7 +7,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Longeron")]
 [assembly:AssemblyProduct("Longeron CAD & QUAD")]
 [assembly:AssemblyDescription("Planar shell meshing and NX Open journal launcher")]
-[assembly:AssemblyVersion("2.1.0.0")]
+[assembly:AssemblyVersion("2.2.0.0")]
 namespace Longeron {
 static class Program {
  [STAThread] public static int Main(string[] args){
@@ -43,7 +43,9 @@ static class Program {
     case "--blend":settings.Blend=G.D(args[++i]);break;
     case "--engraving":settings.Engraving=G.D(args[++i]);break;
     case "--exclude":settings.Exclude=args[++i];break;
-    case "--ref-dir":settings.ReferenceDir=Path.GetFullPath(args[++i]);break;
+    case "--ref-dir":
+     if(++i>=args.Length)throw new Exception("--ref-dir 인수가 없습니다.");
+     Console.Error.WriteLine("--ref-dir 옵션은 더 이상 사용하지 않습니다. 입력 파일의 폴더를 자동으로 참조합니다.");break;
     case "--no-promote":settings.Promote=false;break;
     default:throw new Exception("지원하지 않는 옵션 "+args[i]);
    }

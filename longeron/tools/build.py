@@ -16,8 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT/'dist'
 EXE = 'Longeron.exe'
 KIT = 'Longeron_TestKit.zip'
-SMALL = 'Longeron_2.1_Windows.zip'
-VER = 'Longeron_2.1.exe'
+VERSION = '2.2'
+SMALL = f'Longeron_{VERSION}_Windows.zip'
+VER = f'Longeron_{VERSION}.exe'
 JOURNAL = 'NX_Assy_37.py'
 JOURNAL_SHA = '48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03'
 OUTPUTS = (EXE, SMALL, KIT)
@@ -91,6 +92,11 @@ def compile_app(files, tmp):
             base = ['mono',str(csc),'/noconfig','/nostdlib+','/nologo','/codepage:65001',
                     '/lib:'+str(api),'/r:mscorlib.dll,'+refs,'/deterministic+']
             compiler = 'Roslyn '+command(tmp,'mono',str(csc),'/version').strip()+' on Mono'
+        elif os.environ.get('LONGERON_FX'):
+            api = Path(os.environ['LONGERON_FX']).resolve()
+            base = ['mcs','-langversion:5','-noconfig','-nostdlib']
+            base.extend('-r:'+str(api/name) for name in ('mscorlib.dll',*refs.split(',')))
+            compiler = 'Mono mcs (explicit .NET Framework reference assemblies)'
         else:
             base = ['mcs','-langversion:5','-r:'+refs]
             compiler = 'Mono mcs'
@@ -100,10 +106,10 @@ def compile_app(files, tmp):
         command(tmp,*base,'-target:exe','-main:Longeron.Tests','-out:Tests.exe',*cs,'src/Tests.cs')
         report = command(tmp,'mono','Tests.exe')
     passed = re.search(r'PASS: (\d+) checks',report)
-    check(passed and int(passed[1])>=102,'Incomplete core test run')
+    check(passed and int(passed[1])>=107,'Incomplete core test run')
     env = dict(os.environ,LONGERON_TEST_EXE=str(exe))
     tests = command(ROOT,sys.executable,'checks/scripts/test_idealize.py',env=env)
-    check('Ran 10 tests' in tests and 'OK' in tests,'3.7 checks failed')
+    check('Ran 11 tests' in tests and 'OK' in tests,'3.7 checks failed')
     results = {}
     for angle in ('90','120'):
         launch=[] if os.name=='nt' else ['mono']
@@ -156,8 +162,8 @@ def build(files):
             for name,data in {**files,**examples}.items():
                 z.writestr(name,data)
         hashes={n:sha((stage/n).read_bytes()) for n in OUTPUTS}
-        info=dict(version='2.1',source_sha256=source_hash(files),artifacts=hashes,compiler=compiler,
-                  journal_sha256=JOURNAL_SHA,independent_tests=count,journal_tests=10,
+        info=dict(version=VERSION,source_sha256=source_hash(files),artifacts=hashes,compiler=compiler,
+                  journal_sha256=JOURNAL_SHA,independent_tests=count,journal_tests=11,
                   demo_degrees=[90,120],nx2007='not run')
         (stage/'SHA256SUMS').write_bytes(sums(hashes))
         (stage/'build.json').write_bytes((json.dumps(info,indent=2)+'\n').encode())
@@ -165,7 +171,7 @@ def build(files):
         verify(files,stage)
         for name in (*OUTPUTS,'SHA256SUMS','build.json'):
             os.replace(stage/name,DIST/name)
-        print(f'PASS: {count} core checks, 10 journal checks, 2 demonstration models')
+        print(f'PASS: {count} core checks, 11 journal checks, 2 demonstration models')
 
 
 if __name__=='__main__':
