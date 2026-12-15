@@ -10,5 +10,5 @@ if errorlevel 1 exit /b 3
   for %%F in (*.cs) do if /i not "%%~nxF"=="Nx.cs" echo "%%~nxF"
 )
 if errorlevel 1 exit /b 4
-"%CSC%" /nologo /codepage:65001 /optimize+ /target:winexe /platform:x64 /out:build\PanelLab.exe /win32icon:Panel.ico /resource:build\Journal.cs,PanelJournal.cs /resource:Guide.txt,Guide.txt /reference:System.Core.dll /reference:System.Xml.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll @build\inputs.rsp
+"%CSC%" /nologo /codepage:65001 /optimize+ /target:winexe /platform:x64 /out:build\PanelLab.exe /win32icon:Panel.ico /resource:build\Journal.cs,PanelJournal.cs /resource:PanelIdealize.py,PanelIdealize.py /resource:Guide.txt,Guide.txt /reference:System.Core.dll /reference:System.Xml.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll @build\inputs.rsp
 exit /b %ERRORLEVEL%

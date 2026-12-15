@@ -1,0 +1,13 @@
+PASS no deletion when no selection
+PASS Ctrl+A respects filter
+PASS context menu
+PASS selected paths only
+PASS default preserve source
+PASS default cancel
+PASS Delete then cancel preserves selection and storage
+PASS selected paths only
+PASS default preserve source
+PASS default cancel
+PASS selective multi-delete persisted
+PASS all source PRTs preserved
+PASS unselected hidden job retained

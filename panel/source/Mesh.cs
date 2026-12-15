@@ -137,12 +137,12 @@ public class Net
         p.Add(new P(x, y + d));
         var active = new List<Tri> { new Tri(l, l + 1, l + 2, p) };
         var done = new List<Tri>();
-        var front = new HashSet<long>();
+        var front = new Dictionary<long, byte>();
         Action<int, int> edge = (i, j) =>
         {
             long k = Pair(i, j);
-            if (!front.Add(k))
-                front.Remove(k);
+            if (!front.Remove(k))
+                front.Add(k, 0);
         };
         foreach (int t in Enumerable.Range(0, l).OrderBy(k => p[k].x).ThenBy(k => p[k].y))
         {
@@ -164,7 +164,7 @@ public class Net
                 active[k] = active[active.Count - 1];
                 active.RemoveAt(active.Count - 1);
             }
-            foreach (long k in front)
+            foreach (long k in front.Keys)
             {
                 int a = (int)(k >> 32), b = (int)k;
                 if (Math.Abs((p[a] - p[t]).Det(p[b] - p[t])) > 1e-9)
@@ -189,7 +189,7 @@ public class Net
             }
             return i;
         };
-        var constraints = new HashSet<long>();
+        var constraints = new Dictionary<long, byte>();
         var curves = g.zones.SelectMany(r => r).ToList();
         var corners = curves.SelectMany(a => a).ToList();
         foreach (Ring r in curves)
@@ -208,7 +208,7 @@ public class Net
                     for (int k = 1; k <= n; k++)
                     {
                         int next = put(u + (v - u) * (k / (double)n));
-                        constraints.Add(Pair(id, next));
+                        constraints[Pair(id, next)] = 0;
                         id = next;
                     }
                 }
@@ -242,7 +242,7 @@ public class Net
         for (int it = 0; it < 12; it++)
         {
             tris = DT(p);
-            var missing = new HashSet<long>(constraints);
+            var missing = new Dictionary<long, byte>(constraints);
             foreach (Tri t in tris)
             {
                 missing.Remove(Pair(t.a, t.b));
@@ -253,12 +253,12 @@ public class Net
                 break;
             if (it == 11)
                 throw new Exception("경계 복원 실패. Split 위치를 검토하십시오.");
-            foreach (long k in missing)
+            foreach (long k in missing.Keys)
             {
                 int i = (int)(k >> 32), j = (int)k, m = put((p[i] + p[j]) / 2);
                 constraints.Remove(k);
-                constraints.Add(Pair(i, m));
-                constraints.Add(Pair(m, j));
+                constraints[Pair(i, m)] = 0;
+                constraints[Pair(m, j)] = 0;
             }
         }
         foreach (Tri t in tris)

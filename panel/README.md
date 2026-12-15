@@ -1,17 +1,22 @@
-# Panel Lab 0.9
+# Panel Lab 0.11
 
 Siemens NX 2007용 샌드위치 패널 열해석 모델링 시험판입니다. 상·하부 Facesheet를 QUAD4 셸로, 코어를 등가 직교이방성 HEXA8 솔리드로 모델링합니다.
 
-**검증 범위** — Windows Server 2022와 Linux의 Mono에서 독립 시험 10종 및 승인 제어 시험을 통과했습니다. Open CASCADE로 시험 형상을 만들고 pyNastran으로 BDF를 다시 읽었습니다. Siemens NX 2007을 사용한 PRT·FEM 생성과 열해석은 검증하지 못했습니다.
+**0.11 변경 사항** — 목록의 [선택 삭제] 버튼과 Delete 키, 우클릭 메뉴를 지원합니다. 기본 동작은 목록 및 승인 이력 삭제입니다. 입력 파일까지 이동하려면 휴지통 옵션을 선택하고 한 번 더 확인하세요. NX C# 저널은 `HashSet`과 `System.Linq`에 의존하지 않습니다. 이전 버전을 종료하고 새 EXE에서 작업을 다시 실행하면 수정된 저널이 생성됩니다.
+
+**NX ASSY Idealizer 3.7.7 연동** — [NX Open Python 저널](source/PanelIdealize.py)에서 형상 판정, 재시도, 원본 연결 및 Promote 검증을 수행합니다. [C# 저널](source/Nx.cs)이 이어서 분할과 Sweep 검증을 수행합니다. 설정에서 기존 C# 방식을 직접 선택할 수 있습니다. 각 방식은 따로 실행합니다.
+
+**검증 범위** — Linux의 Mono에서 Windows x64 프로그램을 빌드하고 독립 수치 시험 10종과 승인 제어를 확인했습니다. [이상화 시험](checks/scripts/test_idealize.py)은 Open CASCADE 형상과 모의 NX 인터페이스를 사용합니다. 이 버전은 Windows 및 Siemens NX 2007에서의 PRT·FEM 생성과 열해석을 검증하지 못했습니다.
 
 ## 다운로드
 
 | 파일 | 내용 |
 | --- | --- |
 | [PanelLab.exe](dist/PanelLab.exe) | Windows x64 실행 파일. 파일 화면에서 **Download raw file**을 누르세요. |
+| [PanelLab_0.11_Win64.zip](dist/PanelLab_0.11_Win64.zip) | 0.11 실행파일만 담은 ZIP입니다. 압축을 풀고 `PanelLab_0.11.exe`를 실행하세요. |
 | [PanelLab_TestKit.zip](dist/PanelLab_TestKit.zip) | EXE, 소스, STEP 시험 형상, 메시 예제, 검증 기록 |
 | [SHA256SUMS](dist/SHA256SUMS) | 실행 파일과 ZIP의 SHA-256 체크섬 |
-| [사용 안내](docs/guide.txt) · [검증 기록](docs/verification.txt) | 실행 순서, 적용 조건, 미검증 항목 |
+| [사용 안내](docs/guide.txt) · [검증 기록](docs/verification_0.11.txt) | 실행 순서, 적용 조건, 미검증 항목 |
 
 ## 처음 실행할 때
 
@@ -26,7 +31,7 @@ Siemens NX 2007용 샌드위치 패널 열해석 모델링 시험판입니다. �
 
 ## 빌드 및 시험
 
-[소스](source) 폴더에서 Windows의 `Build.cmd`를 실행하면 NX 저널을 리소스로 묶어 `build\PanelLab.exe`를 만듭니다. Windows 빌드 스크립트는 Windows Server 2022에서 실행해 확인했습니다.
+[소스](source) 폴더에서 Windows의 `Build.cmd`를 실행하면 NX 저널을 리소스로 묶어 `build\PanelLab.exe`를 만듭니다. 저널 두 개와 사용 안내가 실행 파일에 포함됩니다. NX ASSY 방식은 NX Open Python과 관련 CAE 라이선스가 필요합니다.
 
 명령 프롬프트에서 저장소의 `panel` 폴더로 이동한 뒤 아래 명령으로 독립 시험을 실행할 수 있습니다. 결과는 지정한 새 폴더의 `test.txt`에 저장됩니다.
 
@@ -35,6 +40,8 @@ start /wait "" "dist\PanelLab.exe" --self-test "%TEMP%\PanelLab-%RANDOM%"
 ```
 
 [독립 시험 기록](checks/test.txt) · [3D 형상 검증](checks/cad_check.csv) · [BDF 판독 결과](checks/independent_check.txt)
+
+Python 3과 CadQuery를 설치한 개발 환경에서 `python checks/scripts/test_idealize.py`를 실행하면 이상화 시험을 재현할 수 있습니다. [시험 기록](checks/idealization_0.10.txt)에 각 항목을 수록했습니다. 이 시험에는 NX 설치가 필요하지 않습니다.
 
 ## 로컬 빌드와 배포
 

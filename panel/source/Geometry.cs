@@ -143,7 +143,10 @@ public class Ring : List<P>
     public P Center
     {
         get {
-            return this.Aggregate(new P(), (p, q) => p + q) / Count;
+            P sum = new P();
+            foreach (P p in this)
+                sum = sum + p;
+            return sum / Count;
         }
     }
     public bool Inside(P p)
@@ -294,10 +297,18 @@ public class Patch
     public double area;
     public string id;
     public List<P> vertices = new List<P>(), dirs = new List<P>();
-    public HashSet<string> side = new HashSet<string>();
+    public List<string> side = new List<string>();
 }
 public class Axis
 {
+    static Dictionary<string, byte> SideIndex(IEnumerable<Patch> patches)
+    {
+        var index = new Dictionary<string, byte>();
+        foreach (Patch patch in patches)
+            foreach (string id in patch.side)
+                index[id] = 0;
+        return index;
+    }
     public static Frame Detect(List<Patch> faces, bool reverse = false)
     {
         double best = 0;
@@ -310,7 +321,7 @@ public class Axis
                              .Select(g => new { z = g.First().p.Dot(n), s = g.Sum(t => t.area),
                                                 pts = g.SelectMany(t => t.vertices).ToList(),
                                                 dirs = g.SelectMany(t => t.dirs).ToList(),
-                                                sides = new HashSet<string>(g.SelectMany(t => t.side)) })
+                                                sides = SideIndex(g) })
                              .Where(g => g.pts.Count >= 3)
                              .OrderBy(g => g.z)
                              .ToList();
@@ -343,7 +354,7 @@ public class Axis
                         overlap *= Math.Max(0, Math.Min(a2, b2) - Math.Max(a1, b1)) /
                                    Math.Max(.00001, Math.Max(a2, b2) - Math.Min(a1, b1));
                     }
-                    double m = Math.Min(lo.s, hi.s), adj = lo.sides.Overlaps(hi.sides) ? 1.15 : 1;
+                    double m = Math.Min(lo.s, hi.s), adj = lo.sides.Keys.Any(id => hi.sides.ContainsKey(id)) ? 1.15 : 1;
                     double score = m * overlap * adj * Math.Sqrt(m / Math.Max(lo.s, hi.s)) / (1 + h / Math.Sqrt(m));
                     if (score > best)
                     {
@@ -486,7 +497,7 @@ public class Rules
     }
     public static bool PanelBody(string a)
     {
-        return new[] { "Panel", "Core", "Upper", "Lower" }.Contains(Role(a));
+        return Array.IndexOf(new[] { "Panel", "Core", "Upper", "Lower" }, Role(a)) >= 0;
     }
     public static bool Layers(double[][] bands, out double up, out double down)
     {

@@ -1,0 +1,29 @@
+test_batch_retry_after_undo (__main__.Geometry.test_batch_retry_after_undo) ... ok
+test_bolt_name_and_diameter (__main__.Geometry.test_bolt_name_and_diameter) ... ok
+test_counterbore_limit (__main__.Geometry.test_counterbore_limit) ... ok
+test_countersink (__main__.Geometry.test_countersink) ... ok
+test_fillet_without_native_label (__main__.Geometry.test_fillet_without_native_label) ... ok
+test_kit_step_four_features (__main__.Geometry.test_kit_step_four_features) ... ok
+test_lateral_bore_kept (__main__.Geometry.test_lateral_bore_kept) ... ok
+test_mass_query_failure_rolls_back (__main__.Geometry.test_mass_query_failure_rolls_back) ... ok
+test_notch_blind_and_rectangular (__main__.Geometry.test_notch_blind_and_rectangular) ... ok
+test_ownership_guard (__main__.Geometry.test_ownership_guard) ... ok
+test_preview_and_default_preserve (__main__.Geometry.test_preview_and_default_preserve) ... ok
+test_round_heal_and_keep (__main__.Geometry.test_round_heal_and_keep) ... ok
+test_skew_panel_and_off_switches (__main__.Geometry.test_skew_panel_and_off_switches) ... ok
+test_step_height_and_volume (__main__.Geometry.test_step_height_and_volume) ... ok
+test_stop_before_edit (__main__.Geometry.test_stop_before_edit) ... ok
+test_thermal_name_and_bad_id (__main__.Geometry.test_thermal_name_and_bad_id) ... ok
+test_thin_mark_requires_confirmation (__main__.Geometry.test_thin_mark_requires_confirmation) ... ok
+test_undo_after_changed_geometry (__main__.Geometry.test_undo_after_changed_geometry) ... ok
+test_detect_changed_reopened_part (__main__.Stage.test_detect_changed_reopened_part) ... ok
+test_existing_ip_copy (__main__.Stage.test_existing_ip_copy) ... ok
+test_never_overwrite (__main__.Stage.test_never_overwrite) ... ok
+test_new_part_link_and_reopen (__main__.Stage.test_new_part_link_and_reopen) ... ok
+test_preview_no_output (__main__.Stage.test_preview_no_output) ... ok
+test_wrong_master_stops_before_edit (__main__.Stage.test_wrong_master_stops_before_edit) ... ok
+
+----------------------------------------------------------------------
+Ran 24 tests in 0.977s
+
+OK

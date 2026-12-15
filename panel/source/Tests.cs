@@ -7,6 +7,56 @@ namespace PanelCore
 {
 public class Tests
 {
+    // Only synthetic inputs and a private test folder are used here.
+    // The Windows shell is never invoked by the self-test.
+    public static void Removal(string folder, Action<string> log)
+    {
+        var db = new DataStore();
+        var errors = new List<string>();
+        var files = new List<Job>();
+        for (int i = 0; i < 4; i++)
+        {
+            string path = Path.Combine(folder, "remove_" + i + ".prt");
+            File.WriteAllText(path, "TEST INPUT " + i);
+            files.Add(Job.New(path, true));
+        }
+        db.Jobs.AddRange(files);
+        files[2].Approve(db.Config);
+        DataStore.PathName = Path.Combine(folder, "selection.xml");
+        db.Save();
+        var pair = files.Take(2).ToList();
+        Assert(JobRemoval.Apply(db, pair, null, errors) == 2 && pair.All(j => File.Exists(j.Source)) &&
+               DataStore.Load().Jobs.Count == 2 && DataStore.Load().Jobs[0].Approved, "목록 삭제 및 원본 유지");
+        var refJob = Job.New(files[2].Source, false);
+        db.Jobs.Add(refJob);
+        var one = new List<Job> { files[2] };
+        int calls = 0;
+        Action<string> simulate = path => { calls++; File.Move(path, path + ".moved"); };
+        Assert(JobRemoval.Apply(db, one, simulate, errors) == 0 && calls == 0 && errors.Count == 1,
+               "숨겨진 참조 보호");
+        db.Jobs.Remove(refJob);
+        errors.Clear();
+        Assert(JobRemoval.Apply(db, one, path => { throw new OperationCanceledException(); }, errors) == 0 &&
+               db.Jobs[0].Approved && File.Exists(files[2].Source), "취소 복구");
+        errors.Clear();
+        int removed = JobRemoval.Apply(db, files.Skip(2).ToList(), path => {
+            if (path == files[2].Source) throw new IOException("simulated lock");
+            simulate(path);
+        }, errors);
+        var again = DataStore.Load();
+        Assert(removed == 1 && calls == 1 && errors.Count == 1 && again.Jobs.Count == 1 &&
+               again.Jobs[0].Approved && File.Exists(files[2].Source) && File.Exists(files[3].Source + ".moved"),
+               "실패 대상 이력 보존");
+        db.Jobs.Add(refJob);
+        errors.Clear();
+        Assert(JobRemoval.Apply(db, db.Jobs.ToList(), simulate, errors) == 2 && calls == 2 &&
+               errors.Count == 0 && DataStore.Load().Jobs.Count == 0, "중복 등록 파일 1회 이동");
+        File.Move(files[2].Source + ".moved", files[2].Source);
+        File.Move(files[3].Source + ".moved", files[3].Source);
+        foreach (Job job in files)
+            File.Delete(job.Source);
+        log("PASS  삭제 · 목록만 삭제 / 공유 참조 보호 / 취소 / 부분 실패 / 중복 처리 · 파일 이동 모의 시험");
+    }
     public static void Assert(bool condition, string m)
     {
         if (!condition)

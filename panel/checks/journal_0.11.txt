@@ -1,0 +1,14 @@
+PASS sample extracted, no HashSet or System.Linq
+PASS inspect extracted, no HashSet or System.Linq
+PASS cad extracted, no HashSet or System.Linq
+PASS read extracted, no HashSet or System.Linq
+PASS derive extracted, no HashSet or System.Linq
+PASS fem extracted, no HashSet or System.Linq
+PASS verify extracted, no HashSet or System.Linq
+PASS sample compiled without System.Core, TC01–TC10 axis/cuts/regions/area match
+PASS inspect compiled without System.Core, TC01–TC10 axis/cuts/regions/area match
+PASS cad compiled without System.Core, TC01–TC10 axis/cuts/regions/area match
+PASS read compiled without System.Core, TC01–TC10 axis/cuts/regions/area match
+PASS derive compiled without System.Core, TC01–TC10 axis/cuts/regions/area match
+PASS fem compiled without System.Core, TC01–TC10 axis/cuts/regions/area match
+PASS verify compiled without System.Core, TC01–TC10 axis/cuts/regions/area match

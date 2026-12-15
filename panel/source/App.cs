@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Panel Lab")]
 [assembly:AssemblyProduct("Panel Lab | NX 2007")]
 [assembly:AssemblyDescription("Panel CAD inspection, approval and swept thermal mesh")]
-[assembly:AssemblyVersion("0.9.0.0")]
+[assembly:AssemblyVersion("0.11.0.0")]
 namespace PanelCore
 {
 class Entry
@@ -120,7 +120,7 @@ class Home : Form
     Panel blank;
     TabControl tabs;
     PropertyGrid properties = new PropertyGrid();
-    Button run, all, inspect, approve, stop, mesh, readFem, stopFem, runCad, openIdeal;
+    Button run, all, inspect, approve, stop, mesh, readFem, stopFem, runCad, openIdeal, deleteSelected;
     CheckBox filter;
     List<Control> lockable = new List<Control>();
     ProgressBar progress = new ProgressBar();
@@ -181,7 +181,7 @@ class Home : Form
     public Home()
     {
         data = DataStore.Load();
-        Text = "Panel Lab    |    NX 2007 · 열해석 패널 모델링";
+        Text = "Panel Lab 0.11    |    NX 2007 · 열해석 패널 모델링";
         BackColor = Paper;
         ForeColor = Ink;
         Font = Ft(9);
@@ -244,7 +244,9 @@ class Home : Form
         top.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         Btn(top, "＋  PRT 추가", 8, 7, 113, () => Pick(false), Blue);
         Btn(top, "I_PRT 추가", 127, 7, 114, () => Pick(true));
-        Btn(top, "목록에서 제외", 247, 7, 115, Remove);
+        deleteSelected = Btn(top, "선택 삭제", 247, 7, 115, Remove);
+        deleteSelected.ForeColor = Color.FromArgb(170, 49, 49);
+        deleteSelected.FlatAppearance.BorderColor = Color.FromArgb(231, 191, 191);
         filter = new CheckBox { Text = "승인만 보기", Bounds = new Rectangle(377, 8, 117, 32), ForeColor = Ink };
         filter.CheckedChanged += (o, e) => DrawList();
         top.Controls.Add(filter);
@@ -282,6 +284,31 @@ class Home : Form
         blank.Resize += (o, e) => note.Top = blank.Height / 2 + 2;
         note.Anchor = AnchorStyles.Left | AnchorStyles.Right;
         queue.SelectedIndexChanged += (o, e) => UpdateButtons();
+        queue.KeyDown += (o, e) =>
+        {
+            if (busy)
+                return;
+            if (e.KeyData == Keys.Delete)
+            {
+                e.SuppressKeyPress = true;
+                deleteSelected.PerformClick();
+            }
+            if (e.KeyData == (Keys.Control | Keys.A))
+            {
+                e.SuppressKeyPress = true;
+                SelectVisible();
+            }
+        };
+        var menu = new ContextMenuStrip();
+        var selectAll = menu.Items.Add("표시된 항목 전체 선택     Ctrl+A", null, (o,e) => SelectVisible());
+        var deleteItem = menu.Items.Add("선택 삭제…                       Del", null, (o,e) => deleteSelected.PerformClick());
+        menu.Opening += (o,e) =>
+        {
+            e.Cancel = busy;
+            selectAll.Enabled = queue.Items.Count > 0;
+            deleteItem.Enabled = deleteSelected.Enabled;
+        };
+        queue.ContextMenuStrip = menu;
         queue.DoubleClick += (o, e) =>
         {
             if (Selected().Count != 0)
@@ -377,7 +404,7 @@ class Home : Form
             j.Refresh();
         DrawList();
         Ready();
-        Log("NX 2007 연동 시험판   |   검토 승인 전에는 FEM이 생성되지 않습니다.");
+        Log("Panel Lab 0.11   |   NX ASSY 3.7.7 지원   ·   해석용 FEM은 승인 후 생성합니다.");
         Log("NX 저장 결과는 메시 단계까지 확인합니다. 열물성과 접촉 조건은 별도 검토가 필요합니다.");
     }
     void Phase(Panel p, string t, int y)
@@ -469,7 +496,7 @@ class Home : Form
             return;
         var js = Selected();
         bool any = js.Count > 0;
-        inspect.Enabled = runCad.Enabled = any;
+        deleteSelected.Enabled = inspect.Enabled = runCad.Enabled = any;
         run.Enabled = mesh.Enabled = any && js.All(t => t.Approved);
         all.Enabled = data.Jobs.Any(j => j.Approved);
         approve.Enabled = any && js.All(j => j.Ideal != "" && j.Hash != "" && j.Result != "CAD 실패");
@@ -513,18 +540,60 @@ class Home : Form
             DrawList();
         }
     }
+    void SelectVisible()
+    {
+        if (busy)
+            return;
+        queue.BeginUpdate();
+        try
+        {
+            foreach (ListViewItem row in queue.Items)
+                row.Selected = true;
+        }
+        finally { queue.EndUpdate(); }
+        UpdateButtons();
+    }
     void Remove()
     {
         var jobs = Selected();
-        if (jobs.Count > 0 &&
-            MessageBox.Show("선택한 " + jobs.Count +
-                                "개 작업의 목록과 승인 이력을 제외합니다. 디스크의 파일은 유지됩니다.",
-                            "목록에서 제외", MessageBoxButtons.OKCancel) == DialogResult.OK)
+        if (busy || jobs.Count == 0)
+            return;
+        poll.Stop();
+        try
         {
-            foreach (var j in jobs)
-                data.Jobs.Remove(j);
-            data.Save();
+            bool recycle;
+            using (var dialog = new RemovalDialog(jobs))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    return;
+                recycle = dialog.Recycle;
+            }
+            Action<string> move = null;
+            if (recycle)
+            {
+                int n = jobs.Select(j => j.Source).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                if (MessageBox.Show(this, "표시된 입력 파일 " + n + "개를 Windows 휴지통으로 이동하시겠습니까?\r\n" +
+                        "연결된 조립품과 I_PRT에서 원본 참조가 끊길 수 있습니다.\r\n" +
+                        "Windows에서 영구 삭제를 제안하면 취소하세요.",
+                        "입력 파일 이동 확인", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    return;
+                move = path => WindowsRecycle.Move(path, Handle);
+            }
+            var errors = new List<string>();
+            int removed = JobRemoval.Apply(data, jobs, move, errors);
+            Log("목록에서 " + removed + "개 삭제 · " + (recycle ? "이동에 성공한 파일만 반영" : "디스크 파일 유지"));
+            foreach (var error in errors)
+                Log(error);
+            if (errors.Count != 0)
+                MessageBox.Show(this, "이동하지 못한 항목은 목록에 유지했습니다.\r\n\r\n" +
+                    String.Join("\r\n", errors.Take(4)) + (errors.Count > 4 ? "\r\n전체 내역은 실행 로그를 확인하세요." : ""),
+                    "파일 이동 결과", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
             DrawList();
+            poll.Start();
         }
     }
     void State(string state)

@@ -1,7 +1,7 @@
 using System;
 using System.IO;
 using System.Text;
-using System.Linq;
+using Enumerable = PanelCore.JournalSeq;
 using System.Globalization;
 using System.Collections.Generic;
 using NXOpen;
@@ -48,10 +48,9 @@ public class PanelJournal
     }
     static bool Has(string key, string id)
     {
-        return Val(key)
+        return Array.IndexOf(Val(key)
             .ToUpperInvariant()
-            .Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries)
-            .Contains(id);
+            .Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries), id) >= 0;
     }
     static void Log(string s)
     {
@@ -229,11 +228,10 @@ public class PanelJournal
             Log(k + " " + name + " / " + Rules.Role(name) + " / Tag " + b.Tag);
             if (Val("Bodies").Length > 0 ? !Has("Bodies", k) : !Rules.PanelBody(name))
                 continue;
-            double a = b.GetFaces()
-                           .Where(f => f.SolidFaceType == Face.FaceType.Planar)
-                           .Select(f => Area(f))
-                           .DefaultIfEmpty(0)
-                           .Max();
+            double a = 0;
+            foreach (Face face in b.GetFaces())
+                if (face.SolidFaceType == Face.FaceType.Planar)
+                    a = Math.Max(a, Area(face));
             if (a == 0)
                 continue;
             largest = Math.Max(largest, a);
@@ -354,7 +352,7 @@ public class PanelJournal
         Need(faces.Length > 0, id + " 기준면 없음");
         var lines = new List<List<P>>();
         foreach (var group in faces.SelectMany(t => t.GetEdges()).GroupBy(e => e.Tag))
-            if (group.Count() == 1)
+            if (group.Count == 1)
             {
                 Edge e = group.First();
                 try
@@ -523,6 +521,7 @@ public class PanelJournal
     {
         foreach (Cut c in cuts)
         {
+            Need(!File.Exists(FileAt("cad.stop")), "분할 중지");
             Log("Split " + c);
             P p = f.World(c.p), normal = f.z.Cross(f.x * c.d.x + f.y * c.d.y);
             var hit =
@@ -539,8 +538,10 @@ public class PanelJournal
             double before = Volume(hit);
             int count;
             Tag[] made;
-            var other = new HashSet<Tag>(
-                part.Bodies.ToArray().Where(b => b.IsSolidBody && !hit.Contains(b)).Select(b => b.Tag));
+            var other = new Dictionary<Tag, byte>();
+            foreach (Body body in part.Bodies.ToArray())
+                if (body.IsSolidBody && !hit.Contains(body))
+                    other[body.Tag] = 0;
             var mark = session.SetUndoMark(Session.MarkVisibility.Invisible, "Split plane");
             try
             {
@@ -565,7 +566,7 @@ public class PanelJournal
             }
             foreach (var b in hit)
                 bs.Remove(b);
-            var result = part.Bodies.ToArray().Where(b => b.IsSolidBody && !other.Contains(b.Tag)).ToList();
+            var result = part.Bodies.ToArray().Where(b => b.IsSolidBody && !other.ContainsKey(b.Tag)).ToList();
             count = result.Count;
             Need(count > hit.Count && Math.Abs(Volume(result) - before) < Math.Max(.001, before * 1e-5),
                  "Split 체적 또는 개수 불일치 " + c);
@@ -588,7 +589,9 @@ public class PanelJournal
     static Design ReadShape(List<Body> bs, Frame f, bool requireSweep)
     {
         var d = new Design { f = f };
-        var bands = bs.ToDictionary(b => b, b => Band(b, f));
+        var bands = new Dictionary<Body, double[]>();
+        foreach (Body body in bs)
+            bands.Add(body, Band(body, f));
         var groups = bs.GroupBy(b => Math.Round(bands[b][0], 3) + "|" + Math.Round(bands[b][1], 3))
                          .OrderBy(group => bands[group.First()][0])
                          .ToList();
@@ -605,7 +608,7 @@ public class PanelJournal
             slabs = groups[1].ToList();
             foreach (var group in groups)
             {
-                if (group.Count() != slabs.Count)
+                if (group.Count != slabs.Count)
                     Need(!requireSweep, "세 적층의 분할 수 불일치");
             }
         }
@@ -666,7 +669,7 @@ public class PanelJournal
         double down = Num("Down"), up = Num("Up"), glue = Num("Glue");
         double bot = down + glue, top = f.h - up - glue;
         if (d.upper > 0)
-            foreach (Body b in bodies.Except(slabs))
+            foreach (Body b in bodies.Where(t => !slabs.Contains(t)))
                 b.Blank();
         foreach (var b in coreBodies)
         {
@@ -703,12 +706,18 @@ public class PanelJournal
     static void CAD(string action)
     {
         bool edit = action == "cad", derive = action == "derive";
+        bool prepared = Flag("Prepared");
+        if (prepared && edit)
+            Need(Flag("Direct") && Val("Output") == "" &&
+                     String.Equals(Path.GetDirectoryName(Path.GetFullPath(Val("Source"))), Path.GetFullPath(dir),
+                                   StringComparison.OrdinalIgnoreCase),
+                 "검증한 작업 폴더의 I_PRT만 분할할 수 있습니다.");
         part = Open(Val("Source"));
         CheckUnits();
         var bs = Select(Flag("Direct") || derive || action == "read");
         if (edit && !Flag("Direct"))
             bs = Promote(bs, Val("Output"));
-        if (derive || edit && Flag("Direct"))
+        if (derive || edit && Flag("Direct") && !prepared)
         {
             string file = Val("Output");
             Need(!File.Exists(file), "출력 파일이 존재합니다.");
@@ -720,9 +729,19 @@ public class PanelJournal
         Frame f = Axis.Detect(Planar(bs), Flag("Flip"));
         double before = Volume(bs);
         Log("Input mm3 " + before);
-        if (edit || action == "inspect")
+        if (prepared)
+        {
+            Need(bs.Count == Val("Bodies").Split(',').Length &&
+                 bs.Sum(b => b.GetFaces().Length) == (int)Num("ExpectedFaces"),
+                 "NX ASSY 인계 후 Body 또는 면 수 불일치");
+            if (edit)
+                Need(before > 0 && Math.Abs(before - Num("ExpectedVolume")) <= Math.Max(.00001, before * .000001),
+                     "NX ASSY 인계 후 체적 불일치");
+            Log("NX ASSY 3.7.7 결과 확인 · 중복 편집 생략");
+        }
+        else if (edit || action == "inspect")
             Clean(bs, f, edit);
-        if (edit)
+        if (edit && !prepared)
             f = Axis.Detect(Planar(bs), Flag("Flip"));
         Design d = ReadShape(bs, f, false);
         if (action == "inspect" || edit)
@@ -742,6 +761,11 @@ public class PanelJournal
             d = ReadShape(bs, f, true);
         double after = Volume(bs);
         Log("Output mm3 " + after + " ΔV=" + (after - before));
+        if (edit && prepared)
+        {
+            Need(!File.Exists(FileAt("cad.stop")), "저장 중지");
+            Need(Math.Abs(after - before) <= Math.Max(.001, before * .00001), "분할 전후 전체 체적 불일치");
+        }
         if (edit)
             Save(part);
         d.Write(FileAt(action + ".boundary"));
@@ -891,7 +915,7 @@ public class PanelJournal
                 PhysicalMaterial check;
                 table.GetMaterialPropertyValue(key, out inherited, out check);
                 Need(check != null && check.Tag == mat.Tag, "Material link " + name);
-                TaggedObject[] cells = meshSets[name].Cast<TaggedObject>().ToArray();
+                TaggedObject[] cells = Array.ConvertAll(meshSets[name], e => (TaggedObject)e);
                 if (core)
                 {
                     string direction = Key(table, "Material Coordinate System", "Coordinate System", "CORDM");
@@ -1005,7 +1029,10 @@ public class PanelJournal
                 {
                     int[] id = Integers(row);
                     var e = cells.GetElement(id[0]);
-                    Need(e.GetNodes().Select(a => a.Label).SequenceEqual(id.Skip(1)), "연결 불일치 " + id[0]);
+                    var actual = e.GetNodes();
+                    Need(actual.Length == id.Length - 1, "연결 절점 수 불일치 " + id[0]);
+                    for (int k = 0; k < actual.Length; k++)
+                        Need(actual[k].Label == id[k + 1], "연결 불일치 " + id[0]);
                     m++;
                 }
             Need(nodes.NumNodes == n && cells.NumElements == m, "저장 후 개수 변경");
@@ -1124,4 +1151,143 @@ public class PanelJournal
             File.WriteAllText(FileAt("__ACTION__.error"), e.Message, Encoding.UTF8);
         }
     }
+}
+
+
+// NX compiles this journal independently of the desktop EXE. Some journal
+// hosts only reference mscorlib and System.dll. Keep the small set of
+// sequence operations used by the shared geometry code local to this file.
+namespace PanelCore
+{
+internal static class JournalSeq
+{
+    public static IEnumerable<int> Range(int start, int count)
+    {
+        if (count < 0) throw new ArgumentOutOfRangeException("count");
+        for (int i = 0; i < count; ++i) yield return start + i;
+    }
+    public static List<T> ToList<T>(this IEnumerable<T> items)
+    {
+        return new List<T>(items);
+    }
+    public static T[] ToArray<T>(this IEnumerable<T> items)
+    {
+        return new List<T>(items).ToArray();
+    }
+    public static IEnumerable<U> Select<T,U>(this IEnumerable<T> items, Func<T,U> map)
+    {
+        foreach (T item in items) yield return map(item);
+    }
+    public static IEnumerable<U> Select<T,U>(this IEnumerable<T> items, Func<T,int,U> map)
+    {
+        int index = 0;
+        foreach (T item in items) yield return map(item, index++);
+    }
+    public static IEnumerable<U> SelectMany<T,U>(this IEnumerable<T> items, Func<T,IEnumerable<U>> map)
+    {
+        foreach (T item in items)
+            foreach (U value in map(item)) yield return value;
+    }
+    public static IEnumerable<T> Where<T>(this IEnumerable<T> items, Func<T,bool> accept)
+    {
+        foreach (T item in items) if (accept(item)) yield return item;
+    }
+    public static bool All<T>(this IEnumerable<T> items, Func<T,bool> test)
+    {
+        foreach (T item in items) if (!test(item)) return false;
+        return true;
+    }
+    public static bool Any<T>(this IEnumerable<T> items, Func<T,bool> test)
+    {
+        foreach (T item in items) if (test(item)) return true;
+        return false;
+    }
+    public static T FirstOrDefault<T>(this IEnumerable<T> items, Func<T,bool> test)
+    {
+        foreach (T item in items) if (test(item)) return item;
+        return default(T);
+    }
+    public static IEnumerable<T> Skip<T>(this IEnumerable<T> items, int n)
+    {
+        foreach (T item in items) if (n-- <= 0) yield return item;
+    }
+    public static IEnumerable<T> Take<T>(this IEnumerable<T> items, int n)
+    {
+        if (n <= 0) yield break;
+        foreach (T item in items)
+        {
+            yield return item;
+            if (--n == 0) yield break;
+        }
+    }
+    public static IEnumerable<T> Concat<T>(this IEnumerable<T> first, IEnumerable<T> second)
+    {
+        foreach (T item in first) yield return item;
+        foreach (T item in second) yield return item;
+    }
+    public static T First<T>(this IList<T> items) { return items[0]; }
+    public static T Last<T>(this IList<T> items) { return items[items.Count-1]; }
+
+    public static double Sum<T>(this IEnumerable<T> items, Func<T,double> project)
+    {
+        double sum = 0;
+        foreach (T item in items) sum += project(item);
+        return sum;
+    }
+    static double Extreme(IEnumerable<double> items, bool largest)
+    {
+        bool seen = false;
+        double result = 0;
+        foreach (double item in items)
+        {
+            if (!seen || (largest ? item > result : item < result)) result = item;
+            seen = true;
+        }
+        if (!seen) throw new InvalidOperationException("빈 형상 목록");
+        return result;
+    }
+    public static double Min(this IEnumerable<double> items) { return Extreme(items, false); }
+    public static double Max(this IEnumerable<double> items) { return Extreme(items, true); }
+    public static double Min<T>(this IEnumerable<T> items, Func<T,double> project) { return items.Select(project).Min(); }
+    public static double Max<T>(this IEnumerable<T> items, Func<T,double> project) { return items.Select(project).Max(); }
+
+    public static List<List<T>> GroupBy<T,K>(this IEnumerable<T> items, Func<T,K> keyOf)
+    {
+        var keys = new Dictionary<K,List<T>>();
+        var groups = new List<List<T>>();
+        foreach (T item in items)
+        {
+            K key = keyOf(item);
+            List<T> group;
+            if (!keys.TryGetValue(key, out group))
+            {
+                group = new List<T>();
+                keys.Add(key, group);
+                groups.Add(group);
+            }
+            group.Add(item);
+        }
+        return groups;
+    }
+    // Preserve source order for ties. Evaluate expensive NX measurements once.
+    static List<T> SortBy<T>(IEnumerable<T> items, Func<T,double> keyOf, bool descending)
+    {
+        var values = new List<T>(items);
+        var keys = values.ConvertAll(x => keyOf(x));
+        var indices = Range(0, values.Count).ToList();
+        indices.Sort(delegate(int i, int j) {
+            int cmp = descending ? keys[j].CompareTo(keys[i]) : keys[i].CompareTo(keys[j]);
+            return cmp == 0 ? i.CompareTo(j) : cmp;
+        });
+        return indices.ConvertAll(i => values[i]);
+    }
+    public static List<T> OrderBy<T>(this IEnumerable<T> items, Func<T,double> keyOf)
+    {
+        return SortBy(items, keyOf, false);
+    }
+    public static List<T> OrderByDescending<T>(this IEnumerable<T> items, Func<T,double> keyOf)
+    {
+        return SortBy(items, keyOf, true);
+    }
+}
 }

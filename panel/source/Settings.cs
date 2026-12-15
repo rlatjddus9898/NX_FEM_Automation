@@ -18,9 +18,15 @@ public class Settings
     const string A = "01  CAD · 형상 정리", B = "02  CAD · 분할 및 대상", C = "03  적층 구조  |  mm",
                  D = "04  메시  |  mm", E = "05  품질 허용치", F = "06  상부 Facesheet", G = "07  하부 Facesheet",
                  H = "08  Core · 등가 물성", I = "09  계면 · 각 접합면 기준", J = "10  실행 환경";
+    [Category(A), DisplayName("NX ASSY 3.7.7 사용"),
+     Description("NX Open Python에서 원본 연결과 형상 변경을 검증합니다. 끄면 이전 C# 방식으로 실행합니다.")]
+    public bool UseAssy37 { get; set; }
     [Category(A), DisplayName("체결 홀 메우기"),
-     Description("Bolt 이름 또는 제거 대상으로 지정한 관통 원통면만 처리합니다.")]
+     Description("체결 이름 또는 직접 지정한 홀을 처리합니다. ASSY에서는 카운터보어와 카운터싱크의 최대 지름을 검사합니다.")]
     public bool Holes { get; set; }
+    [Category(A), DisplayName("미지정 원형 관통 홀도 메우기"),
+     Description("NX ASSY 전용. 기본값은 보존입니다. 켜기 전에 장착부와 열전달부의 보호 면 ID를 지정하세요.")]
+    public bool AutoRoundHoles { get; set; }
     [Category(A), DisplayName("최대 홀 직경 (mm)")]
     public double MaxHole { get; set; }
     [Category(A), DisplayName("블렌드 / 필렛 제거")]
@@ -28,8 +34,10 @@ public class Settings
     [Category(A), DisplayName("최대 필렛 반경 (mm)")]
     public double MaxBlend { get; set; }
     [Category(A), DisplayName("각인 제거"),
-     Description("ENGRAVE 또는 각인으로 명명한 형상이나 지정한 면 묶음을 처리합니다.")]
+     Description("NX ASSY는 같은 평면의 음각 문자군을 검사합니다. 단독 가는 홈은 이름 또는 각인 면 ID가 필요합니다.")]
     public bool Engrave { get; set; }
+    [Category(A), DisplayName("최대 음각 깊이 (mm)"), Description("NX ASSY 전용. 기본값 0.6 mm입니다.")]
+    public double MaxEngrave { get; set; }
     [Category(A), DisplayName("조립 단차 통합")]
     public bool Steps { get; set; }
     [Category(A), DisplayName("최대 단차 (mm)")]
@@ -139,7 +147,8 @@ public class Settings
     public string Analysis { get; set; }
     public Settings()
     {
-        Holes = Blends = Engrave = Steps = CutHoles = CutOutline = Mating = Perfect = true;
+        UseAssy37 = Holes = Blends = Engrave = Steps = CutHoles = CutOutline = Mating = Perfect = true;
+        MaxEngrave = .6;
         Size = 20;
         Local = Mount = 12;
         MinSize = .2;
@@ -199,6 +208,9 @@ public class Settings
     }
     public void CheckCad()
     {
+        foreach (var p in GetType().GetProperties().Where(t => t.PropertyType == typeof(string)))
+            if (((string)p.GetValue(this, null) ?? "").IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
+                throw new Exception("설정은 한 줄로 입력하십시오. " + p.Name);
         foreach (var p in GetType().GetProperties())
             if (p.PropertyType == typeof(double))
             {
@@ -206,8 +218,9 @@ public class Settings
                 if (double.IsNaN(n) || double.IsInfinity(n) || n < 0)
                     throw new Exception("유효하지 않은 수치: " + p.Name);
             }
-        if (Size <= 0 || MinSize <= 0 || Size < MinSize || MaxHole <= 0 || MaxStep <= 0)
-            throw new Exception("목표 크기, 최소 크기, 홀 및 단차 기준을 확인하십시오.");
+        if (Size <= 0 || MinSize <= 0 || Size < MinSize || (Holes && MaxHole <= 0) ||
+            (Steps && MaxStep <= 0) || (UseAssy37 && Engrave && MaxEngrave <= 0) || (Blends && MaxBlend <= 0))
+            throw new Exception("목표 크기와 사용 중인 형상 정리 항목의 상한은 양수여야 합니다.");
     }
     public double Resistance()
     {
