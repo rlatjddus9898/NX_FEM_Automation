@@ -1,0 +1,817 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.IO;
+using System.Text;
+using System.Threading;
+using System.Globalization;
+using System.Collections.Generic;
+using System.Windows.Forms;
+using System.Runtime.InteropServices;
+using System.Reflection;
+
+[assembly:AssemblyTitle("Panel Lab")]
+[assembly:AssemblyProduct("Panel Lab | NX 2007")]
+[assembly:AssemblyDescription("Panel CAD inspection, approval and swept thermal mesh")]
+[assembly:AssemblyVersion("0.9.0.0")]
+namespace PanelCore
+{
+class Entry
+{
+    [STAThread]
+    static int Main(string[] args)
+    {
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+        Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+        if (args.Length > 0 && args[0] == "--self-test")
+        {
+            string dir = args.Length > 1 ? Path.GetFullPath(args[1]) : Flow.Fresh(Path.GetTempPath(), "PanelLab");
+            if (Directory.Exists(dir) && Directory.GetFileSystemEntries(dir).Length > 0)
+                return 4;
+            try
+            {
+                Tests.Run(dir, Console.WriteLine);
+                Flow.TestGuard(dir, t =>
+                                    {
+                                        File.AppendAllText(Path.Combine(dir, "test.txt"), t + Environment.NewLine,
+                                                           Encoding.UTF8);
+                                        Console.WriteLine(t);
+                                    });
+                return 0;
+            }
+            catch (Exception e)
+            {
+                File.WriteAllText(Path.Combine(dir, "failed.txt"), e.ToString());
+                return 1;
+            }
+        }
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        bool single;
+        using (var mutex = new Mutex(true, "PanelLab_v09_main", out single))
+        {
+            if (!single)
+            {
+                MessageBox.Show("이미 실행 중인 Panel Lab 창을 사용하십시오.");
+                return 2;
+            }
+            try
+            {
+                Application.ThreadException += (o, e) =>
+                { MessageBox.Show(e.Exception.Message, "Panel Lab"); };
+                var form = new Home();
+                Application.Run(form);
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(e.Message, "Panel Lab 시작 실패");
+                return 1;
+            }
+        }
+        return 0;
+    }
+}
+class Brand : Panel
+{
+    public Brand()
+    {
+        DoubleBuffered = true;
+        BackColor = Home.Navy;
+    }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        for (int i = 2; i >= 0; i--)
+        {
+            int y = 14 + 9 * i;
+            using (var brush = new SolidBrush(new[] {
+                       Color.FromArgb(121, 226, 224), Color.FromArgb(31, 157, 190), Color.FromArgb(65, 112, 185)
+                   }[i])) g.FillPolygon(brush, new[] { new Point(23, y + 9), new Point(41, y), new Point(59, y + 9),
+                                                       new Point(41, y + 18) });
+        }
+    }
+}
+class Home : Form
+{
+    public static Color Navy = Color.FromArgb(17, 36, 61), Blue = Color.FromArgb(21, 94, 177),
+                        Teal = Color.FromArgb(0, 116, 116), Paper = Color.FromArgb(241, 245, 249),
+                        Line = Color.FromArgb(211, 222, 232), Ink = Color.FromArgb(27, 51, 76),
+                        Muted = Color.FromArgb(84, 105, 124);
+    public static string FontName =
+        Environment.OSVersion.Platform == PlatformID.Win32NT ? "Malgun Gothic" : "Noto Sans CJK KR";
+    public static Font Ft(float size, bool bold = false)
+    {
+        return new Font(FontName, size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
+    }
+    DataStore data;
+    Settings s
+    {
+        get {
+            return data.Config;
+        }
+    }
+    ListView queue = new ListView();
+    TextBox status = new TextBox(), info = new TextBox();
+    Label count, tip, ready;
+    Panel blank;
+    TabControl tabs;
+    PropertyGrid properties = new PropertyGrid();
+    Button run, all, inspect, approve, stop, mesh, readFem, stopFem, runCad, openIdeal;
+    CheckBox filter;
+    List<Control> lockable = new List<Control>();
+    ProgressBar progress = new ProgressBar();
+    Flow current;
+    bool busy;
+    string demo = "";
+    System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 4000 };
+    public static Label L(Control parent, string text, int x, int y, int w, int h, Font font, Color color)
+    {
+        var a =
+            new Label { Text = text,        Bounds = new Rectangle(x, y, w, h), Font = font,
+                        ForeColor = color,  BackColor = Color.Transparent,      TextAlign = ContentAlignment.MiddleLeft,
+                        AutoEllipsis = true };
+        parent.Controls.Add(a);
+        return a;
+    }
+    public static Button B(Control parent, string title, int x, int y, int w, Action click, Color? color = null,
+                           int h = 33)
+    {
+        var b = new Button { Text = title,
+                             Bounds = new Rectangle(x, y, w, h),
+                             BackColor = color ?? Color.White,
+                             ForeColor = color.HasValue ? Color.White : Ink,
+                             FlatStyle = FlatStyle.Flat,
+                             Font = Ft(9, true),
+                             Cursor = Cursors.Hand,
+                             UseVisualStyleBackColor = false };
+        if (color.HasValue)
+            b.EnabledChanged += (o, e) => b.BackColor = b.Enabled ? color.Value : Color.FromArgb(221, 230, 238);
+        b.FlatAppearance.BorderSize = color.HasValue ? 0 : 1;
+        b.FlatAppearance.BorderColor = Line;
+        b.Click += (o, e) =>
+        {
+            try
+            {
+                click();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, "Panel Lab", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        parent.Controls.Add(b);
+        return b;
+    }
+    Button Btn(Control p, string t, int x, int y, int w, Action a, Color? c = null)
+    {
+        Button b = B(p, t, x, y, w, a, c);
+        lockable.Add(b);
+        return b;
+    }
+    Panel Box(Control host, int x, int y, int w, int h)
+    {
+        var p = new Panel { Bounds = new Rectangle(x, y, w, h), BackColor = Color.White };
+        host.Controls.Add(p);
+        return p;
+    }
+    public Home()
+    {
+        data = DataStore.Load();
+        Text = "Panel Lab    |    NX 2007 · 열해석 패널 모델링";
+        BackColor = Paper;
+        ForeColor = Ink;
+        Font = Ft(9);
+        StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleMode = AutoScaleMode.None;
+        ClientSize = new Size(1330, 848);
+        MinimumSize = new Size(1090, 705);
+        AllowDrop = true;
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+            Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        if (Screen.PrimaryScreen.WorkingArea.Height < 890 || Screen.PrimaryScreen.WorkingArea.Width < 1360)
+            WindowState = FormWindowState.Maximized;
+        var header = new Brand { Dock = DockStyle.Top, Height = 64 };
+        Controls.Add(header);
+        L(header, "Panel Lab", 74, 5, 178, 34, Ft(17, true), Color.White);
+        L(header, "THERMAL  /  NX 2007", 76, 35, 200, 20, Ft(8, true), Color.FromArgb(155, 198, 224));
+        L(header, "CAD 이상화    ›    사용자 승인    ›    FEM 생성    ›    검증", 297, 16, 544, 30, Ft(10, true),
+          Color.FromArgb(213, 230, 245));
+        ready = L(header, "", 845, 14, 184, 36, Ft(9, true), Color.FromArgb(146, 232, 218));
+        ready.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        var trial = Btn(header, "독립 시험 10종", 1032, 15, 132, SelfTest, Teal);
+        trial.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        var nxTest = Btn(header, "NX 시험 PRT 생성", 1175, 15, 138, NxSamples, Blue);
+        nxTest.Anchor = trial.Anchor;
+        var left = Box(this, 16, 80, 912, ClientSize.Height - 96);
+        left.BackColor = Paper;
+        left.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        var side = Box(this, 944, 80, 370, ClientSize.Height - 96);
+        side.Anchor = AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom;
+        left.Width = ClientSize.Width - 418;
+        side.Left = ClientSize.Width - side.Width - 16;
+        L(side, "실행 설정", 14, 6, 135, 32, Ft(12, true), Ink);
+        Btn(side, "불러오기", 188, 7, 80, LoadConfig);
+        Btn(side, "내보내기", 274, 7, 84, SaveConfig);
+        L(side, "두께와 물성은 실제 설계값을 입력하세요.", 15, 44, 337, 24, Ft(9), Muted);
+        properties.SelectedObject = s;
+        properties.SetBounds(12, 76, 346, side.Height - 171);
+        properties.ToolbarVisible = false;
+        properties.HelpVisible = true;
+        properties.PropertySort = PropertySort.Categorized;
+        properties.Font = Ft(9);
+        properties.LineColor = Paper;
+        properties.ViewForeColor = Ink;
+        properties.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+        side.Controls.Add(properties);
+        lockable.Add(properties);
+        properties.PropertyValueChanged += (o, e) =>
+        {
+            data.Save();
+            Ready();
+        };
+        var nr = Btn(side, "NX 경로", 12, side.Height - 84, 99, Runner);
+        var fd = Btn(side, "결과 폴더 지정", 118, side.Height - 84, 126, Folder);
+        var fo = Btn(side, "폴더 열기", 251, side.Height - 84, 107, () => OpenDir(s.Folder));
+        foreach (var b in new[] { nr, fd, fo })
+            b.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+        tip = L(side, "", 14, side.Height - 49, 340, 43, Ft(8), Muted);
+        tip.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
+        var top = Box(left, 0, 0, left.Width, 48);
+        top.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        Btn(top, "＋  PRT 추가", 8, 7, 113, () => Pick(false), Blue);
+        Btn(top, "I_PRT 추가", 127, 7, 114, () => Pick(true));
+        Btn(top, "목록에서 제외", 247, 7, 115, Remove);
+        filter = new CheckBox { Text = "승인만 보기", Bounds = new Rectangle(377, 8, 117, 32), ForeColor = Ink };
+        filter.CheckedChanged += (o, e) => DrawList();
+        top.Controls.Add(filter);
+        count = L(top, "", top.Width - 250, 9, 236, 28, Ft(9, true), Teal);
+        count.TextAlign = ContentAlignment.MiddleRight;
+        count.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        var table = Box(left, 0, 50, left.Width, left.Height - 441);
+        table.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        queue.View = System.Windows.Forms.View.Details;
+        queue.FullRowSelect = true;
+        queue.HideSelection = false;
+        queue.MultiSelect = true;
+        queue.BorderStyle = BorderStyle.None;
+        queue.ShowItemToolTips = true;
+        queue.Dock = DockStyle.Fill;
+        queue.Font = Ft(9);
+        queue.Columns.Add("파일", 202);
+        queue.Columns.Add("검토 상태", 110);
+        queue.Columns.Add("I_PRT · SHA-256", 136);
+        queue.Columns.Add("실행 기록", 385);
+        var im = new ImageList { ImageSize = new Size(1, 32) };
+        queue.SmallImageList = im;
+        table.Controls.Add(queue);
+        table.Resize += (o, e) => queue.Columns[3].Width = Math.Max(176, table.Width - 474);
+        blank = Box(table, 2, 33, table.Width - 4, table.Height - 34);
+        blank.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        blank.BringToFront();
+        Label msg =
+            L(blank, "PRT 또는 I_PRT를 이곳에 놓으세요", 4, 0, blank.Width - 8, blank.Height - 29, Ft(13, true), Ink);
+        msg.TextAlign = ContentAlignment.MiddleCenter;
+        msg.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        var note = L(blank, "여러 파일을 선택할 수 있습니다. NX 없이 시작하려면 위의 독립 시험을 실행하세요.", 4,
+                     blank.Height / 2 + 2, blank.Width - 8, 34, Ft(9), Muted);
+        note.TextAlign = ContentAlignment.MiddleCenter;
+        blank.Resize += (o, e) => note.Top = blank.Height / 2 + 2;
+        note.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+        queue.SelectedIndexChanged += (o, e) => UpdateButtons();
+        queue.DoubleClick += (o, e) =>
+        {
+            if (Selected().Count != 0)
+                ShowPath(One().Folder);
+        };
+        var ops = Box(left, 0, left.Height - 380, left.Width, 174);
+        ops.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
+        Phase(ops, "01   CAD", 11);
+        Phase(ops, "02   검토", 64);
+        Phase(ops, "03   FEM", 117);
+        inspect = Btn(ops, "형상 분석", 106, 12, 98, () => Batch("scan"));
+        runCad = Btn(ops, "이상화 / 재실행", 211, 12, 133, () => Batch("cad"), Blue);
+        stop = B(ops, "중지", 351, 12, 62, Stop);
+        Btn(ops, "원본 열기", 420, 12, 90, () => View(One().Source));
+        openIdeal = Btn(ops, "I_PRT 열기", 517, 12, 103, () => View(One().Ideal));
+        Btn(ops, "NX 비교", 627, 12, 89, Compare);
+        Btn(ops, "분석 로그", 723, 12, 99, () => ShowPath(One().Review));
+        approve = Btn(ops, "선택 승인", 106, 65, 98, () => State("Approved"), Teal);
+        Btn(ops, "승인 취소", 211, 65, 98, () => State("Pending"));
+        Btn(ops, "반려", 316, 65, 72, () => State("Rejected"));
+        Btn(ops, "재작업", 395, 65, 83, () => State("Rework"));
+        Btn(ops, "수정 I_PRT 연결", 485, 65, 135, Reattach);
+        Btn(ops, "작업 폴더", 627, 65, 98, () => ShowPath(One().Folder));
+        Btn(ops, "완료 확인", 732, 65, 90, ConfirmFem);
+        mesh = Btn(ops, "메시 검증", 106, 118, 98, () => Batch("mesh"));
+        run = Btn(ops, "선택 FEM 생성", 211, 118, 128, () => Batch("fem"), Blue);
+        all = Btn(ops, "승인 전체 생성", 346, 118, 127, () => Batch("all"), Teal);
+        stopFem = B(ops, "중지", 480, 118, 60, Stop);
+        readFem = Btn(ops, "FEM 열기", 547, 118, 88, () => View(One().Fem));
+        Btn(ops, "품질 결과", 642, 118, 91, () => ShowPath(One().Report));
+        Btn(ops, "보기", 740, 118, 68, InspectMesh);
+        ops.AutoScroll = true;
+        tabs = new TabControl { Bounds = new Rectangle(0, left.Height - 196, left.Width, 161),
+                                Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom };
+        left.Controls.Add(tabs);
+        LogTab("실행 로그", status);
+        LogTab("파일별 이력", info);
+        var help = new TextBox();
+        LogTab("사용 안내", help);
+        using (var r = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("Guide.txt")))
+            help.Text = r.ReadToEnd();
+        progress.SetBounds(0, left.Height - 22, left.Width, 9);
+        progress.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+        left.Controls.Add(progress);
+        DragEnter += (o, e) =>
+        {
+            if (!busy && e.Data.GetDataPresent(DataFormats.FileDrop))
+                e.Effect = DragDropEffects.Copy;
+        };
+        DragDrop += (o, e) =>
+        {
+            if (!busy)
+                Add((string[])e.Data.GetData(DataFormats.FileDrop), false, true);
+        };
+        FormClosing += (o, e) =>
+        {
+            if (busy)
+            {
+                Stop();
+                e.Cancel = true;
+            }
+            else
+                data.Save();
+        };
+        poll.Tick += (o, e) =>
+        {
+            if (busy)
+                return;
+            bool change = false;
+            foreach (Job j in data.Jobs.Where(j => j.Approved).ToList())
+            {
+                try
+                {
+                    if (j.Status == "FEM Completed" || !File.Exists(j.Ideal) ||
+                        !j.Hash.EndsWith("-" + File.GetLastWriteTimeUtc(j.Ideal).Ticks) ||
+                        j.MasterHash != "" && !j.MasterHash.EndsWith("-" + File.GetLastWriteTimeUtc(j.Source).Ticks))
+                        change |= j.Refresh();
+                }
+                catch
+                {
+                    change |= j.Refresh();
+                }
+            }
+            if (change)
+            {
+                data.Save();
+                DrawList();
+                Log("변경된 파일 승인 해제");
+            }
+        };
+        poll.Start();
+        foreach (var j in data.Jobs.Where(j => j.Approved))
+            j.Refresh();
+        DrawList();
+        Ready();
+        Log("NX 2007 연동 시험판   |   검토 승인 전에는 FEM이 생성되지 않습니다.");
+        Log("NX 저장 결과는 메시 단계까지 확인합니다. 열물성과 접촉 조건은 별도 검토가 필요합니다.");
+    }
+    void Phase(Panel p, string t, int y)
+    {
+        L(p, t, 13, y, 95, 33, Ft(10, true), Teal);
+    }
+    void LogTab(string title, TextBox b)
+    {
+        var page = new TabPage(title) { BackColor = Color.White, Padding = new Padding(10, 7, 6, 7) };
+        b.ReadOnly = true;
+        b.Multiline = true;
+        b.ScrollBars = ScrollBars.Vertical;
+        b.Font = Ft(9);
+        b.BorderStyle = BorderStyle.None;
+        b.Dock = DockStyle.Fill;
+        b.BackColor = Color.White;
+        b.ForeColor = Ink;
+        page.Controls.Add(b);
+        tabs.TabPages.Add(page);
+    }
+    void Ready()
+    {
+        bool ok = File.Exists(Flow.FindNx("run_journal.exe", s.Runner));
+        ready.Text = ok ? "●   NX 실행기 감지" : "○   NX 경로 미지정";
+        tip.Text = s.Folder + "\r\n" + (ok ? "연동 시험판  ·  NX 실행 후 로그 확인" : "독립 시험은 NX 없이 실행 가능");
+    }
+    void Ui(Action a)
+    {
+        if (InvokeRequired)
+            Invoke(a);
+        else
+            a();
+    }
+    void Log(string t)
+    {
+        Ui(() =>
+           {
+               status.AppendText(DateTime.Now.ToString("HH:mm:ss") + "    " + t + Environment.NewLine);
+               status.SelectionStart = status.TextLength;
+               status.ScrollToCaret();
+           });
+    }
+    List<Job> Selected()
+    {
+        return queue.SelectedItems.Cast<ListViewItem>().Select(t => (Job)t.Tag).ToList();
+    }
+    Job One()
+    {
+        var js = Selected();
+        if (js.Count != 1)
+            throw new Exception("파일 하나를 선택하십시오.");
+        return js[0];
+    }
+    void DrawList()
+    {
+        var sel = Selected();
+        queue.BeginUpdate();
+        queue.Items.Clear();
+        foreach (var j in data.Jobs)
+        {
+            if (filter.Checked && !j.Approved)
+                continue;
+            string state = j.Status == "FEM Completed"   ? "검증 완료"
+                           : j.Status == "Mesh Verified" ? "메시 확인"
+                           : j.Status == "Pending"       ? (j.Ideal == "" ? "원본" : "검토 대기")
+                           : j.Status == "Approved"      ? "승인"
+                           : j.Status == "Failed"        ? "실패"
+                           : j.Status == "Rejected"      ? "반려"
+                                                         : "재작업";
+            var it = new ListViewItem(new[] {
+                Path.GetFileName(j.Source), state, j.Hash.Length > 11 ? j.Hash.Substring(0, 12) : "—", j.Note
+            }) { Tag = j, ToolTipText = j.Source + "\n" + j.Ideal,
+                 ForeColor = j.Status == "Failed" ? Color.Firebrick
+                             : j.Approved         ? Teal
+                                                  : Ink,
+                 BackColor = queue.Items.Count % 2 == 0 ? Color.White : Color.FromArgb(247, 250, 252) };
+            queue.Items.Add(it);
+            it.Selected = sel.Contains(j);
+        }
+        queue.EndUpdate();
+        blank.Visible = queue.Items.Count == 0;
+        count.Text = "전체  " + data.Jobs.Count + "      승인  " + data.Jobs.Count(t => t.Approved) + "      대기  " +
+                     data.Jobs.Count(t => t.Status == "Pending");
+        UpdateButtons();
+    }
+    void UpdateButtons()
+    {
+        if (busy)
+            return;
+        var js = Selected();
+        bool any = js.Count > 0;
+        inspect.Enabled = runCad.Enabled = any;
+        run.Enabled = mesh.Enabled = any && js.All(t => t.Approved);
+        all.Enabled = data.Jobs.Any(j => j.Approved);
+        approve.Enabled = any && js.All(j => j.Ideal != "" && j.Hash != "" && j.Result != "CAD 실패");
+        openIdeal.Enabled = js.Count == 1 && js[0].Ideal != "";
+        readFem.Enabled = js.Count == 1 && js[0].Fem != "";
+        stop.Enabled = stopFem.Enabled = false;
+        info.Text = String.Join("\r\n", js.Select(j => j.Source + "\r\n" + j.Ideal + "\r\n" + j.History + j.Fem +
+                                                       "\r\n" + j.Cad + j.FEMConfig));
+    }
+    void Pick(bool d)
+    {
+        using (var box = new OpenFileDialog { Filter = "NX Part (*.prt)|*.prt",
+                                              Multiselect = true }) if (box.ShowDialog() == DialogResult.OK)
+            Add(box.FileNames, d, false);
+    }
+    void Add(string[] files, bool direct, bool auto)
+    {
+        foreach (string f in files.Where(f => f.EndsWith(".prt", StringComparison.OrdinalIgnoreCase)))
+        {
+            bool d = direct || auto && (f.EndsWith("_i.prt", StringComparison.OrdinalIgnoreCase) ||
+                                        Path.GetFileName(f).StartsWith("i_", StringComparison.OrdinalIgnoreCase));
+            if (!data.Jobs.Any(j => j.Source.Equals(f, StringComparison.OrdinalIgnoreCase) && j.Direct == d))
+                data.Jobs.Add(Job.New(f, d));
+        }
+        filter.Checked = false;
+        data.Save();
+        DrawList();
+    }
+    void Reattach()
+    {
+        Job j = One();
+        using (var box = new OpenFileDialog { Filter = "NX Part|*.prt" }) if (box.ShowDialog() == DialogResult.OK)
+        {
+            j.Attach(box.FileName);
+            j.Result = "외부 수정본";
+            j.MasterHash = "";
+            j.Boundary = j.Review = "";
+            j.Direct = true;
+            j.Record("수정본 연결 · 재승인 필요");
+            data.Save();
+            DrawList();
+        }
+    }
+    void Remove()
+    {
+        var jobs = Selected();
+        if (jobs.Count > 0 &&
+            MessageBox.Show("선택한 " + jobs.Count +
+                                "개 작업의 목록과 승인 이력을 제외합니다. 디스크의 파일은 유지됩니다.",
+                            "목록에서 제외", MessageBoxButtons.OKCancel) == DialogResult.OK)
+        {
+            foreach (var j in jobs)
+                data.Jobs.Remove(j);
+            data.Save();
+            DrawList();
+        }
+    }
+    void State(string state)
+    {
+        var js = Selected();
+        if (js.Count == 0)
+            return;
+        if (state == "Approved" &&
+            MessageBox.Show("실제 NX에서 확인한 I_PRT " + js.Count + "개의 현재 버전을 승인하시겠습니까?\r\n" +
+                                String.Join("\r\n", js.Take(8).Select(j => Path.GetFileName(j.Ideal))),
+                            "검토 승인", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                            MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        foreach (var j in js)
+            try
+            {
+                if (state == "Approved")
+                    j.Approve(s);
+                else
+                    j.Reset(state, "사용자 처리 · " + state);
+            }
+            catch (Exception e)
+            {
+                Log(e.Message);
+            }
+        data.Save();
+        DrawList();
+    }
+    void ConfirmFem()
+    {
+        var j = One();
+        j.Guard(s);
+        if (j.Status != "Mesh Verified" || j.Fem == "" || !File.Exists(j.Fem))
+            throw new Exception("FEM 재열기 대조를 통과한 파일을 먼저 선택하십시오.");
+        string version = Job.Version(j.Fem);
+        if (MessageBox.Show("NX에서 직접 아래 항목을 모두 확인하셨습니까?\r\n\r\n" + j.Fem +
+                                ("\r\n\r\n• 노드 연결과 셸 두께 및 재질\r\n• Core 직교이방성 방향\r\n• 접착층 또는 " +
+                                 "완전 접촉과 정상·과도 열해석\r\n\r\n이 버튼은 사용자의 확인 이력을 기록합니다."),
+                            "사용자 검증 완료", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                            MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        j.Guard(s);
+        if (version != Job.Version(j.Fem))
+            throw new Exception("확인 중 FEM 변경");
+        j.Status = "FEM Completed";
+        j.FemHash = version;
+        j.Record("사용자 열 검증 확인 · " + Environment.UserName + " " + version);
+        data.Save();
+        DrawList();
+    }
+    void Runner()
+    {
+        using (var box =
+                   new OpenFileDialog { Filter = "NX 실행기|run_journal.exe" }) if (box.ShowDialog() == DialogResult.OK)
+        {
+            s.Runner = box.FileName;
+            s.Viewer = Flow.FindNx("ugraf.exe", Path.Combine(Path.GetDirectoryName(s.Runner), "ugraf.exe"));
+            properties.Refresh();
+            data.Save();
+            Ready();
+        }
+    }
+    void Folder()
+    {
+        using (var box = new FolderBrowserDialog { SelectedPath = s.Folder }) if (box.ShowDialog() == DialogResult.OK)
+        {
+            s.Folder = box.SelectedPath;
+            data.Save();
+            properties.Refresh();
+            Ready();
+        }
+    }
+    void SaveConfig()
+    {
+        using (var box = new SaveFileDialog { Filter = "설정 파일|*.ini",
+                                              FileName = "Panel.ini" }) if (box.ShowDialog() == DialogResult.OK)
+            File.WriteAllText(box.FileName, s.Serialize(), Encoding.UTF8);
+    }
+    void LoadConfig()
+    {
+        using (var box =
+                   new OpenFileDialog { Filter = "설정 파일|*.ini;*.txt" }) if (box.ShowDialog() == DialogResult.OK)
+        {
+            var cfg = Settings.Load(box.FileName);
+            cfg.Runner = s.Runner;
+            cfg.Viewer = s.Viewer;
+            cfg.Folder = s.Folder;
+            data.Config = cfg;
+            properties.SelectedObject = cfg;
+            data.Save();
+            Ready();
+        }
+    }
+    static void OpenDir(string d)
+    {
+        Directory.CreateDirectory(d);
+        ShowPath(d);
+    }
+    static void ShowPath(string path)
+    {
+        if (!File.Exists(path) && !Directory.Exists(path))
+            throw new Exception("열 수 있는 결과가 없습니다.");
+        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+    Process View(string file)
+    {
+        if (!File.Exists(file))
+            throw new Exception("대상 파일이 없습니다.");
+        string exe = Flow.FindNx("ugraf.exe", s.Viewer);
+        if (!File.Exists(exe) || !Path.GetFileName(exe).Equals("ugraf.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowPath(file);
+            return null;
+        }
+        return Process.Start(new ProcessStartInfo(exe, "\"" + file + "\"") { UseShellExecute = false });
+    }
+    [DllImport("user32.dll")]
+    static extern bool MoveWindow(IntPtr win, int x, int y, int width, int height, bool redraw);
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr win, int command);
+    void Compare()
+    {
+        Job j = One();
+        if (j.Ideal == j.Source || !File.Exists(j.Ideal))
+            throw new Exception("비교할 별도 I_PRT가 필요합니다.");
+        var a = View(j.Source);
+        var b = View(j.Ideal);
+        var r = Screen.FromControl(this).WorkingArea;
+        ThreadPool.QueueUserWorkItem(
+            o =>
+            {
+                try
+                {
+                    if (a == null || b == null)
+                        return;
+                    for (int i = 0; i < 100; i++)
+                    {
+                        Thread.Sleep(700);
+                        a.Refresh();
+                        b.Refresh();
+                        if (a.MainWindowHandle == IntPtr.Zero || b.MainWindowHandle == IntPtr.Zero)
+                            continue;
+                        int k = 0;
+                        foreach (var p in new[] { a, b })
+                        {
+                            ShowWindow(p.MainWindowHandle, 9);
+                            MoveWindow(p.MainWindowHandle, r.X + r.Width / 2 * k++, r.Y, r.Width / 2, r.Height, true);
+                        }
+                        break;
+                    }
+                }
+                catch
+                {
+                }
+            });
+    }
+    void Stop()
+    {
+        if (current != null)
+        {
+            current.stop = true;
+            Log("중지 요청");
+        }
+    }
+    void Work(Action<Flow> task)
+    {
+        if (busy)
+            return;
+        data.Save();
+        busy = true;
+        foreach (var c in lockable)
+            c.Enabled = false;
+        stop.Enabled = stopFem.Enabled = true;
+        tabs.SelectedIndex = 0;
+        progress.Value = 0;
+        progress.Style = ProgressBarStyle.Marquee;
+        Flow flow = current = new Flow(s, Log);
+        flow.persist = () => Ui(() =>
+                                {
+                                    data.Save();
+                                    DrawList();
+                                });
+        ThreadPool.QueueUserWorkItem(o =>
+                                     {
+                                         try
+                                         {
+                                             task(flow);
+                                         }
+                                         catch (Exception e)
+                                         {
+                                             Log("중단 · " + e.Message);
+                                         }
+                                         finally
+                                         {
+                                             Ui(() =>
+                                                {
+                                                    busy = false;
+                                                    current = null;
+                                                    progress.Style = ProgressBarStyle.Continuous;
+                                                    progress.Value = flow.stop ? 0 : 100;
+                                                    foreach (var c in lockable)
+                                                        c.Enabled = true;
+                                                    data.Save();
+                                                    DrawList();
+                                                });
+                                         }
+                                     });
+    }
+    void Batch(string action)
+    {
+        var jobs = action == "all" ? data.Jobs.Where(j => j.Approved).ToList() : Selected();
+        if (jobs.Count == 0)
+            return;
+        Work(flow =>
+             {
+                 int k = 0;
+                 foreach (var j in jobs)
+                 {
+                     flow.Cancelled();
+                     Log((++k) + " / " + jobs.Count + "   " + Path.GetFileName(j.Source));
+                     try
+                     {
+                         if (action == "cad" || action == "scan")
+                             flow.Cad(j, action == "scan");
+                         else
+                             flow.Fem(j, action != "mesh");
+                         Log(j.Note);
+                     }
+                     catch (Exception e)
+                     {
+                         Log("중단 · " + e.Message);
+                         if (j.Folder != "" && Directory.Exists(j.Folder))
+                             File.AppendAllText(Path.Combine(j.Folder, "events.log"),
+                                                DateTime.Now + " " + e + Environment.NewLine, Encoding.UTF8);
+                     }
+                     flow.persist();
+                     Ui(() =>
+                        {
+                            progress.Style = ProgressBarStyle.Continuous;
+                            progress.Value = 100 * k / jobs.Count;
+                        });
+                 }
+             });
+    }
+    void SelfTest()
+    {
+        Work(flow =>
+             {
+                 demo = Flow.Fresh(s.Folder, "Verification");
+                 Tests.Run(demo, t =>
+                                 {
+                                     flow.Cancelled();
+                                     Log(t);
+                                 });
+                 Flow.TestGuard(demo, t =>
+                                      {
+                                          Log(t);
+                                          File.AppendAllText(Path.Combine(demo, "test.txt"), t + Environment.NewLine);
+                                      });
+                 Log("독립 시험 결과 · " + demo);
+                 Ui(() => new Preview(demo, true).Show(this));
+             });
+    }
+    void InspectMesh()
+    {
+        if (Selected().Count == 0 && demo != "")
+        {
+            new Preview(demo, true).Show(this);
+            return;
+        }
+        Job j = One();
+        if (!File.Exists(j.Report))
+            throw new Exception("메시 검증부터 실행하십시오.");
+        new Preview(Path.GetDirectoryName(j.Report), false).Show(this);
+    }
+    void NxSamples()
+    {
+        Work(flow =>
+             {
+                 for (int i = 1; i <= 10; i++)
+                 {
+                     flow.Cancelled();
+                     string path = flow.Sample(i);
+                     Ui(() => Add(new[] { path }, false, false));
+                 }
+                 Log("NX 시험용 원본 등록 · 원하는 파일을 선택하고 형상 분석을 실행하세요.");
+             });
+    }
+}
+}

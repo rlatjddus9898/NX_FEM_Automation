@@ -1,0 +1,12 @@
+/source/build/
+.vs/
+*.user
+*.suo
+*.prt
+*.fem
+*.sim
+*.lic
+.env
+__pycache__/
+*.pyc
+/dist/.panel-stage-*/

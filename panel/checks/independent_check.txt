@@ -1,0 +1,12 @@
+﻿pyNastran 1.4.1 / SOL 153 deck parsing, cross-reference and independent geometry checks
+TC01 PASS  nodes=2542  CQUAD4=2400  CHEXA=1200  max grid coordinate rounding=1.13687e-13 mm
+TC02 PASS  nodes=2624  CQUAD4=2480  CHEXA=1240  max grid coordinate rounding=5.51381e-12 mm
+TC03 PASS  nodes=6648  CQUAD4=6360  CHEXA=3180  max grid coordinate rounding=5.28644e-12 mm
+TC04 PASS  nodes=12884  CQUAD4=12504  CHEXA=6252  max grid coordinate rounding=5.51381e-12 mm
+TC05 PASS  nodes=7968  CQUAD4=7704  CHEXA=3852  max grid coordinate rounding=5.45697e-12 mm
+TC06 PASS  nodes=7894  CQUAD4=7740  CHEXA=3870  max grid coordinate rounding=5.34328e-12 mm
+TC07 PASS  nodes=2542  CQUAD4=2400  CHEXA=1200  max grid coordinate rounding=1.13687e-13 mm
+TC08 PASS  nodes=2542  CQUAD4=2400  CHEXA=1200  max grid coordinate rounding=5.40012e-11 mm
+TC09 PASS  nodes=2542  CQUAD4=2400  CHEXA=1200  max grid coordinate rounding=1.13687e-13 mm
+TC10 PASS  nodes=8897  CQUAD4=2400  CHEXA=4800  max grid coordinate rounding=1.13687e-13 mm
+No NX or Nastran solver run. Material import, contact definitions, boundary conditions and NX native files require site validation.

@@ -1,0 +1,11 @@
+{
+  "source_sha256": "fe97252cbff27f6359b48e63827994df096b435418558b7aa4246f654baacd95",
+  "artifacts": {
+    "PanelLab.exe": "7267fdc06674b2b1c6b3308c31269f481636b62c66b96a38e7ccb8c8be4738d1",
+    "PanelLab_TestKit.zip": "d9a389ffd36889312d1759ca9245c11cb88db3cab296707f10cd816fb05e957d"
+  },
+  "independent_tests": 10,
+  "approval_test": "passed",
+  "nx2007": "not run",
+  "compiler": "Framework64"
+}
