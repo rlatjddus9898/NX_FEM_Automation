@@ -82,11 +82,11 @@ class Index37
                         line.WriteByte((byte)c);
                         continue;
                     }
-                    string text = Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length).TrimEnd('\r');
+                    string text = Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length).TrimEnd(new[] { '\r' });
                     line.SetLength(0);
                     if (offset == 0)
                     {
-                        text = text.TrimStart('\uFEFF');
+                        text = text.TrimStart(new[] { '\uFEFF' });
                         if (text != "NXCM1\t0" && text != "NXCM1\t1")
                             throw new InvalidDataException("NX ASSY 비교 파일이 아닙니다.");
                         Preview = text.EndsWith("1");
@@ -95,7 +95,7 @@ class Index37
                         Ended = true;
                     else
                     {
-                        string[] a = text.Split('\t');
+                        string[] a = text.Split(new[] { '\t' });
                         if (a.Length != 9 || Ended)
                             throw new InvalidDataException("비교 행 형식 오류");
                         int n = Int32.Parse(a[0]);

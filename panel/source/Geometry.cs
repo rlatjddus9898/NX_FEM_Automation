@@ -79,7 +79,7 @@ public struct P
     }
     public static P Parse(string s)
     {
-        double[] a = s.Split(',').Select(t => double.Parse(t, CultureInfo.InvariantCulture)).ToArray();
+        double[] a = s.Split(new[] { ',' }).Select(t => double.Parse(t, CultureInfo.InvariantCulture)).ToArray();
         return new P(a[0], a[1], a.Length > 2 ? a[2] : 0);
     }
     public override string ToString()
@@ -267,7 +267,7 @@ public class Design
     }
     public static Design Read(string path)
     {
-        string[] lines = File.ReadAllLines(path), v = lines[0].Split(' ');
+        string[] lines = File.ReadAllLines(path), v = lines[0].Split(new[] { ' ' });
         if (v[0] != "PANEL2")
             throw new Exception("경계 데이터 형식 오류");
         Design g = new Design();
@@ -284,7 +284,7 @@ public class Design
             if (s.StartsWith("@"))
                 g.zones.Add(new Region { id = s.Substring(1) });
             else
-                g.zones.Last().Add(new Ring(s.Split(' ').Select(P.Parse)));
+                g.zones.Last().Add(new Ring(s.Split(new[] { ' ' }).Select(P.Parse)));
         }
         if (g.Area <= 0)
             throw new Exception("패널 면적 오류");

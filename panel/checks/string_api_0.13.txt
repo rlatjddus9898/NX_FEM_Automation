@@ -1,0 +1,14 @@
+Panel Lab 0.12
+System.String Trim()
+System.String[] Split(Char, System.StringSplitOptions)
+System.String[] Split(Char[], System.StringSplitOptions)
+System.String TrimEnd(Char)
+System.String TrimStart(Char)
+Incompatible string members 3
+Panel Lab 0.13
+System.String TrimEnd(Char[])
+System.String Trim()
+System.String[] Split(Char[])
+System.String[] Split(Char[], System.StringSplitOptions)
+System.String TrimStart(Char[])
+Incompatible string members 0

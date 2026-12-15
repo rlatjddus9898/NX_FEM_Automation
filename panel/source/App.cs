@@ -15,7 +15,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Panel Lab")]
 [assembly:AssemblyProduct("Panel Lab | NX 2007")]
 [assembly:AssemblyDescription("Panel CAD inspection, approval and swept thermal mesh")]
-[assembly:AssemblyVersion("0.12.0.0")]
+[assembly:AssemblyVersion("0.13.0.0")]
 namespace PanelCore
 {
 class Entry
@@ -62,6 +62,8 @@ class Entry
                 Application.ThreadException += (o, e) =>
                 { MessageBox.Show(e.Exception.Message, "Panel Lab"); };
                 var form = new Home();
+                if(args.Length==1 && args[0].EndsWith(".nxcmp",StringComparison.OrdinalIgnoreCase) && File.Exists(args[0]))
+                    form.Shown += (o,e)=>form.LoadSavedComparison(Path.GetFullPath(args[0]));
                 Application.Run(form);
             }
             catch (Exception e)
@@ -181,18 +183,18 @@ partial class Home : Form
     public Home()
     {
         data = DataStore.Load();
-        Text = "Panel Lab 0.12    |    NX 2007 · 열해석 패널 모델링";
+        Text = "NX ASSY Idealizer 3.7.7    |    Panel Lab 0.13    ·    NX 2007";
         BackColor = Paper;
         ForeColor = Ink;
         Font = Ft(9);
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
-        ClientSize = new Size(1330, 848);
+        ClientSize = new Size(1380, 842);
         MinimumSize = new Size(1090, 705);
         AllowDrop = true;
         if (Environment.OSVersion.Platform == PlatformID.Win32NT)
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        if (Screen.PrimaryScreen.WorkingArea.Height < 890 || Screen.PrimaryScreen.WorkingArea.Width < 1360)
+        if (Screen.PrimaryScreen.WorkingArea.Height < 890 || Screen.PrimaryScreen.WorkingArea.Width < 1400)
             WindowState = FormWindowState.Maximized;
         var header = new Brand { Dock = DockStyle.Top, Height = 64 };
         workspace = new Panel { Size=ClientSize, Dock=DockStyle.Fill };
@@ -407,7 +409,7 @@ partial class Home : Form
         DrawList();
         Ready();
         CreateDesk();
-        Log("Panel Lab 0.12   |   NX ASSY 3.7.7 지원   ·   해석용 FEM은 승인 후 생성합니다.");
+        Log("Panel Lab 0.13   |   NX ASSY 3.7.7 지원   ·   해석용 FEM은 승인 후 생성합니다.");
         Log("NX 저장 결과는 메시 단계까지 확인합니다. 열물성과 접촉 조건은 별도 검토가 필요합니다.");
     }
     void Phase(Panel p, string t, int y)
@@ -432,6 +434,7 @@ partial class Home : Form
     {
         bool ok = File.Exists(Flow.FindNx("run_journal.exe", s.Runner));
         if (runnerLabel!=null) runnerLabel.Text=ok?"NX 실행기 감지":"NX 경로 미지정";
+        Folder37();
         ready.Text = ok ? "●   NX 실행기 감지" : "○   NX 경로 미지정";
         tip.Text = s.Folder + "\r\n" + (ok ? "연동 시험판  ·  NX 실행 후 로그 확인" : "독립 시험은 NX 없이 실행 가능");
     }
@@ -447,6 +450,9 @@ partial class Home : Form
         Ui(() =>
            {
                status.AppendText(DateTime.Now.ToString("HH:mm:ss") + "    " + t + Environment.NewLine);
+               if(journalText!=null && !journalText.IsDisposed) {
+                   journalText.Text=status.Text;journalText.SelectionStart=journalText.TextLength;journalText.ScrollToCaret();
+               }
                status.SelectionStart = status.TextLength;
                status.ScrollToCaret();
            });
@@ -522,7 +528,7 @@ partial class Home : Form
     {
         if (deskActive && files.Length==1 && files[0].EndsWith(".nxcmp",StringComparison.OrdinalIgnoreCase))
         {
-            OpenComparison(files[0]);
+            LoadSavedComparison(files[0]);
             return;
         }
         Job picked = null;
@@ -541,7 +547,7 @@ partial class Home : Form
         {
             OpenDesk(picked);
             if (!picked.Direct && !File.Exists(picked.Comparison) && File.Exists(Flow.FindNx("run_journal.exe",s.Runner)))
-                Start37(true);
+                Start37(true,true);
         }
     }
     void Reattach()
@@ -739,6 +745,7 @@ partial class Home : Form
         if (current != null)
         {
             current.stop = true;
+            if(deskActive) {cancel37.Enabled=false;Message("중지 요청 · NX 작업이 끝날 때까지 기다려 주세요.");}
             Log("중지 요청");
         }
     }
@@ -757,6 +764,7 @@ partial class Home : Form
         progress.Style = ProgressBarStyle.Marquee;
         Flow flow = current = new Flow(s, Log);
         flow.OnReview = (job,path,note)=>Ui(()=>Live37(job,path,note));
+        flow.OnProgress37 = (pc,stage)=>Ui(()=>{Meter37(pc);Log(stage);});
         flow.persist = () => Ui(() =>
                                 {
                                     data.Save();
@@ -789,9 +797,9 @@ partial class Home : Form
                                          }
                                      });
     }
-    void Batch(string action)
+    void Batch(string action, bool wholeList = false)
     {
-        var jobs = action == "all" ? data.Jobs.Where(j => j.Approved).ToList() : Selected();
+        var jobs = action == "all" ? data.Jobs.Where(j => j.Approved).ToList() : wholeList ? data.Jobs.ToList() : Selected();
         if (jobs.Count == 0)
             return;
         bool idealizing = action == "cad" || action == "scan";
@@ -806,7 +814,11 @@ partial class Home : Form
                      try
                      {
                          if (action == "cad" || action == "scan")
+                         {
+                             Ui(()=>Meter37(0));
                              flow.Cad(j, action == "scan");
+                             Ui(()=>Meter37(100));
+                         }
                          else
                              flow.Fem(j, action != "mesh");
                          Log(j.Note);

@@ -570,7 +570,7 @@ public class PanelJournal
     }
     static int[] Integers(string l)
     {
-        return l.Split(',').Select(t => int.Parse(t)).ToArray();
+        return l.Split(new[] { ',' }).Select(t => int.Parse(t)).ToArray();
     }
     static void Elements(NodeElementManager mgr, Dictionary<int, FENode> nodes, string file, bool solid, string name)
     {

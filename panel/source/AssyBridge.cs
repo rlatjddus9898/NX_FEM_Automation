@@ -9,6 +9,7 @@ namespace PanelCore
 public partial class Flow
 {
     public const string AssyHash = "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03";
+    public Action<int, string> OnProgress37 = delegate {};
     public Action<Job, string, string> OnReview = delegate {};
 
     public class Request37
@@ -43,7 +44,7 @@ public partial class Flow
     }
     public class Reply37
     {
-        public string status, message, output, report, review, stage, overall, file;
+        public string status, message, output, report, review, stage, overall, file, percentage, detail_percent;
     }
     static Reply37 ReadReply(string path)
     {
@@ -95,6 +96,7 @@ public partial class Flow
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             bool finished;
+            string progressKey = "";
             do
             {
                 finished = process.WaitForExit(240);
@@ -116,6 +118,12 @@ public partial class Flow
                     {
                         var info = ReadReply(wire + ".progress.json");
                         stage = info.file + "  ·  " + info.stage + "  ·  " + info.overall;
+                        int pct;
+                        if (stage != progressKey && Int32.TryParse(info.percentage, out pct))
+                        {
+                            progressKey = stage;
+                            OnProgress37(pct, stage);
+                        }
                     }
                     if (stop)
                         stage = "중지 요청 · NX 작업을 안전하게 마치는 중입니다.";
@@ -206,7 +214,7 @@ public partial class Flow
                 else if (Directory.Exists(output))
                 {
                     j.Result = "조립품 · 개별 결과 검토";
-                    note += " · 검토 및 FEM에서 원하는 부품을 I_PRT 추가로 등록하세요. " + output;
+                    note += " · 패널 검토 및 FEM에서 원하는 부품을 I_PRT 추가로 등록하세요. " + output;
                     j.Ideal = j.Hash = j.MasterHash = "";
                 }
                 else if (reply.status == "unchanged")

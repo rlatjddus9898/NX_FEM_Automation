@@ -46,6 +46,13 @@ public partial class Flow
                          c.Marks.Length == 20 && c.Marks[0].State == 1 && c.Item.Holes == 12 && c.Item.Blends == 8,
                      "전후 비교");
         Tests.Assert(new Scene37(c.Item, true, c).After == null, "미리보기 결과 억제");
+        File.WriteAllText(live, String.Join("\r\n", lines) + "\r\n", new UTF8Encoding(true));
+        var windows = new Index37(live);
+        Tests.Assert(windows.Refresh() && windows.Ended && windows.Parts.Count == 1, "Windows BOM 및 CRLF 목록");
+        var win = new Scene37(windows.Parts[0], windows.Preview, null);
+        Tests.Assert(win.Before != null && win.After != null && win.Marks.Length == 20 && win.Problem == "",
+                     "Windows 비교 형상");
+        log("PASS  NXCM1 · UTF-8 LF 및 BOM + CRLF · 원본과 결과 및 변경 위치 20개");
         File.WriteAllText(live,
                           "NXCM1\t0\n1\tunchanged\t0\t0\t0\t5\t원본\t변경 없음\tpart.prt\n" +
                               "2\tok\t0\t0\t0\t2\t두번째\t누락 시험\tother.prt\nEND\tok\n",

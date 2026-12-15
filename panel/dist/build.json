@@ -1,9 +1,9 @@
 {
-  "source_sha256": "3da27984ef33291a5c0c58442774cb49b6259e5c24e98eda566ab85e3a7df6d7",
+  "source_sha256": "13cc4e5bcb9ac9e586f1592b40eabc57b587800a4165b54c864d615bb9920c9c",
   "artifacts": {
-    "PanelLab.exe": "4f366f534cc89a8829c3519dd6f7cc5bcc2e73c22b7187fdd3526d0cde1bceae",
-    "PanelLab_TestKit.zip": "553c0364517f7500b332633ea82c5db47fbb22676d3486b920514ea924dc415a",
-    "PanelLab_0.12_Win64.zip": "f071ab74301b49dc065536abcfa7302c4d5c91238c308e3fca2cbfacf073273d"
+    "PanelLab.exe": "9b8d8d8ede93554130a8398ffc8ee04f1aa59d6beaa55e8d44bd5f96c3a7279c",
+    "PanelLab_TestKit.zip": "5d5d05a89c51d7ae468cf215af7cdb721a6781c3df12f8f56c885236b2f9cc3f",
+    "PanelLab_0.13_Win64.zip": "5d3368a9353529b43d12ac00fecab99d9cca36645d411d78c3cce9421bfb6aa3"
   },
   "independent_tests": 10,
   "approval_test": "passed",
@@ -11,5 +11,5 @@
   "comparison_test": "passed",
   "nx_assy_37_sha256": "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03",
   "nx2007": "not run",
-  "compiler": "Mono"
+  "compiler": "Mono (Microsoft .NET Framework 4.8 references)"
 }

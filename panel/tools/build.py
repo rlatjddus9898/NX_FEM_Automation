@@ -14,10 +14,11 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 EXE, KIT = "PanelLab.exe", "PanelLab_TestKit.zip"
 MANIFEST = "build.json"
-PORTABLE = "PanelLab_0.12_Win64.zip"
+PORTABLE = "PanelLab_0.13_Win64.zip"
 OUTPUTS = [EXE, KIT, PORTABLE, "SHA256SUMS", MANIFEST]
 FIXED = {"Build.cmd", "Panel.ico", "Guide.txt", "NX_Assy_37.py", "Example37.txt", "README.txt"}
-CHECKS = ("checks/scripts/test_idealize.py", "checks/idealization_0.12.txt", "checks/journal_0.12.txt",
+CHECKS = ("checks/string_api_0.13.txt", "checks/legacy_review_0.13.txt", "checks/comparison_0.13.png",
+          "docs/verification_0.13.txt", "checks/scripts/test_idealize.py", "checks/idealization_0.12.txt", "checks/journal_0.12.txt",
           "checks/bridge_0.12.txt", "checks/comparison_0.12.png", "docs/verification_0.12.txt", "checks/idealization_0.10.txt",
           "checks/journal_0.11.txt", "checks/removal_0.11.txt", "checks/removal_0.11.png")
 
@@ -95,6 +96,14 @@ def build_and_test(src, results):
             compiler = launcher + [str(fx / "mcs.exe"), "-lib:" + str(fx)]
         else:
             launcher, compiler = ["mono"], ["mcs"]
+        # Mono runtime libraries include String overloads absent on Windows .NET Framework.
+        # Always bind the Windows executable to the 4.8 reference assemblies.
+        refs = Path(os.environ.get("PANEL_NET48_REF", ROOT.parent.parent / "net48/build/.NETFramework/v4.8")).resolve()
+        if not (refs / "mscorlib.dll").is_file():
+            raise RuntimeError("Set PANEL_NET48_REF to Microsoft.NETFramework.ReferenceAssemblies.net48 build/.NETFramework/v4.8")
+        framework = ["mscorlib", "System", "System.Core", "System.Drawing", "System.Windows.Forms",
+                     "System.Xml", "System.Runtime.Serialization"]
+        reference_args = ["-r:" + str(refs / (lib + ".dll")) for lib in framework]
         journal = (src / "Nx.cs").read_text(encoding="utf-8-sig")
         for name in ("Geometry.cs", "Fixtures.cs"):
             text = (src / name).read_text(encoding="utf-8-sig")
@@ -102,9 +111,9 @@ def build_and_test(src, results):
         (out / "Journal.cs").write_text(journal, encoding="utf-8-sig")
         cs = sorted(p.name for p in src.glob("*.cs") if p.name != "Nx.cs")
         command(*compiler, "-langversion:5", "-platform:x64", "-optimize+", "-target:winexe",
-                "-r:System.Core", "-r:System.Drawing", "-r:System.Windows.Forms", "-r:System.Xml",
+                "-noconfig", "-nostdlib", *reference_args,
                 "-out:build/" + EXE, "-resource:build/Journal.cs,PanelJournal.cs",
-                "-resource:NX_Assy_37.py,NX_Assy_37.py", "-resource:Example37.txt,Example37.txt", "-r:System.Runtime.Serialization",
+                "-resource:NX_Assy_37.py,NX_Assy_37.py", "-resource:Example37.txt,Example37.txt",
                 "-resource:Guide.txt,Guide.txt", "-win32icon:Panel.ico", *cs, cwd=src, env=env)
     exe = out / EXE
     binary = exe.read_bytes()
@@ -113,7 +122,7 @@ def build_and_test(src, results):
         raise ValueError("Missing Windows x64 PE")
     command(*launcher, str(exe), "--self-test", str(results), env=env, cwd=src, timeout=240)
     summary = (results / "test.txt").read_text(encoding="utf-8-sig")
-    if not all(f"PASS  {i:02d} " in summary for i in range(1, 11)) or "PASS  승인" not in summary or "PASS  비교" not in summary or "PASS  삭제" not in summary or "PASS  저널" not in summary:
+    if not all(f"PASS  {i:02d} " in summary for i in range(1, 11)) or "PASS  승인" not in summary or "PASS  NXCM1" not in summary or "PASS  비교" not in summary or "PASS  삭제" not in summary or "PASS  저널" not in summary:
         raise ValueError("Missing self-test, approval, deletion or journal result")
     return binary
 
@@ -164,7 +173,7 @@ def build(sources):
         data = {"source_sha256": fingerprint(sources), "artifacts": checks, "independent_tests": 10,
                 "approval_test": "passed", "removal_tests": "passed (simulated file moves)",
                 "comparison_test": "passed", "nx_assy_37_sha256": digest(sources["NX_Assy_37.py"]),
-                "nx2007": "not run", "compiler": "Framework64" if os.name == "nt" else "Mono"}
+                "nx2007": "not run", "compiler": "Framework64" if os.name == "nt" else "Mono (Microsoft .NET Framework 4.8 references)"}
         (stage / MANIFEST).write_bytes((json.dumps(data, indent=2) + "\n").encode())
         if load_sources() != sources:
             raise RuntimeError("Source changed during tests. Run the build again.")

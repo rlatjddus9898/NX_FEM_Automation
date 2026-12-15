@@ -17,8 +17,8 @@ partial class Home
     readonly Camera37 camera = new Camera37();
     readonly ToolTip deskTips = new ToolTip { AutoPopDelay = 22000, InitialDelay = 250 };
     View37 before, after;
-    ComboBox inputs, parts, positions;
-    Label runnerLabel, notice, detail, leftName, rightName, stat, counts;
+    ComboBox parts, positions;
+    Label runnerLabel, notice, detail, leftName, rightName, stat;
     CheckBox markers, promote;
     Button preview37, execute37, cancel37, delete37, report37;
     readonly NumericUpDown[] limits = new NumericUpDown[4];
@@ -35,172 +35,6 @@ partial class Home
         host.Controls.Add(c);
         return c;
     }
-    void CreateDesk()
-    {
-        desk = new Panel { Size = ClientSize, BackColor = Paper, Dock = DockStyle.Fill };
-        Controls.Add(desk);
-        int w = desk.Width;
-        var top = new Brand { Bounds = new Rectangle(0, 0, w, 62), Anchor = LR };
-        desk.Controls.Add(top);
-        L(top, "Panel Lab", 74, 4, 144, 34, Ft(16, true), Color.White);
-        L(top, "NX ASSY  3.7.7", 76, 34, 140, 19, Ft(8, true), Color.FromArgb(148, 214, 226));
-        L(top, "이상화 전후 비교", 226, 11, 201, 39, Ft(13, true), Color.White);
-        runnerLabel = L(top, "", w - 691, 13, 137, 35, Ft(9, true), Color.FromArgb(161, 222, 233));
-        runnerLabel.Anchor = TR;
-        runnerLabel.TextAlign = ContentAlignment.MiddleRight;
-        Color alt = Color.FromArgb(42, 66, 94);
-        Btn(top, "NX 경로", w - 533, 14, 91, Runner, alt).Anchor = TR;
-        Btn(top, "비교 불러오기", w - 432, 14, 127, ReadComparison, alt).Anchor = TR;
-        Btn(top, "예제 보기", w - 295, 14, 103, Example37, alt).Anchor = TR;
-        Btn(top, "검토 및 FEM   ›", w - 179, 14, 159, ShowWorkspace, Teal).Anchor = TR;
-
-        var strip = Box(desk, 16, 76, w - 32, 105);
-        strip.Anchor = LR;
-        int wide = strip.Width;
-        Btn(strip, "＋  PRT 불러오기", 14, 12, 151, () => Pick(false), Blue);
-        inputs = Choice(strip, 177, 14, wide - 635);
-        inputs.Anchor = LR;
-        inputs.SelectedIndexChanged += (o, e) =>
-        {
-            if (!syncing && inputs.SelectedIndex >= 0 && inputs.SelectedIndex < data.Jobs.Count)
-                SelectJob(data.Jobs[inputs.SelectedIndex]);
-        };
-        lockable.Add(inputs);
-        delete37 = Btn(strip, "삭제", wide - 448, 12, 70, Remove);
-        delete37.Anchor = TR;
-        preview37 = Btn(strip, "미리보기", wide - 346, 12, 104, () => Start37(true));
-        preview37.Anchor = TR;
-        execute37 = Btn(strip, "이상화 실행", wide - 232, 12, 133, () => Start37(false), Blue);
-        execute37.Anchor = TR;
-        cancel37 = B(strip, "중지", wide - 89, 12, 74, Stop);
-        cancel37.Anchor = TR;
-        string[] names = { "홀 Ø", "블렌드 R", "음각", "단차" };
-        int[] xs = { 16, 165, 342, 489 }, offset = { 51, 78, 49, 49 };
-        for (int k = 0; k < 4; k++)
-        {
-            int index = k;
-            L(strip, names[k], xs[k], 55, offset[k], 35, Ft(9, true), Muted);
-            var n = limits[k] = new NumericUpDown { Bounds = new Rectangle(xs[k] + offset[k], 60, 79, 29),
-                                                    Font = Ft(9.5f),
-                                                    DecimalPlaces = 2,
-                                                    Minimum = 0,
-                                                    Maximum = 100000,
-                                                    Increment = .1M,
-                                                    ForeColor = Ink };
-            strip.Controls.Add(n);
-            n.ValueChanged += (o, e) =>
-            {
-                if (!syncing)
-                    SetLimit(index, (double)n.Value);
-            };
-            deskTips.SetToolTip(n, names[k] + " 상한 (mm) · 0으로 설정하면 처리하지 않습니다.");
-            lockable.Add(n);
-        }
-        L(strip, "mm   ·   0은 제외", 640, 55, 149, 35, Ft(9), Muted);
-        promote = new CheckBox { Text = "Promote", Bounds = new Rectangle(wide - 259, 56, 112, 32), Anchor = TR,
-                                 Font = Ft(9, true) };
-        strip.Controls.Add(promote);
-        promote.CheckedChanged += (o, e) =>
-        {
-            if (!syncing)
-                s.Promote = promote.Checked;
-        };
-        deskTips.SetToolTip(promote, "원본 PRT에 연결된 Idealized Part를 생성합니다. 해제하면 복사본을 편집합니다.");
-        Btn(strip, "상세 설정", wide - 132, 56, 117, Options37).Anchor = TR;
-        var bar = Box(desk, 16, 190, w - 32, 46);
-        bar.BackColor = Paper;
-        bar.Anchor = LR;
-        L(bar, "부품", 1, 4, 50, 34, Ft(9, true), Muted);
-        parts = Choice(bar, 51, 6, wide - 592);
-        parts.Anchor = LR;
-        parts.SelectedIndexChanged += (o, e) =>
-        {
-            if (!syncing)
-                DisplayPart(parts.SelectedItem as Record37);
-        };
-        markers = new CheckBox { Bounds = new Rectangle(wide - 512, 3, 134, 34), Text = "변경 위치", Font = Ft(9, true),
-                                 Checked = true, Anchor = TR };
-        bar.Controls.Add(markers);
-        markers.CheckedChanged += (o, e) =>
-        {
-            camera.Markers = markers.Checked;
-            camera.Refresh();
-        };
-        deskTips.SetToolTip(
-            markers, "주황은 홀, 보라는 블렌드, 파랑은 음각, 녹색은 단차입니다. 실패는 빨강, 취소는 회색입니다.");
-        B(bar, "정면 보기", wide - 358, 3, 101,
-          () =>
-          {
-              ResetView37(false);
-              camera.Yaw = camera.Elevation = 0;
-              camera.Refresh();
-          }).Anchor = TR;
-        B(bar, "상면 보기", wide - 249, 3, 101, () => ResetView37(true)).Anchor = TR;
-        B(bar, "화면 맞춤", wide - 140, 3, 140, () => ResetView37(false), Teal).Anchor = TR;
-        var center = Box(desk, 16, 240, w - 32, desk.Height - 374);
-        center.Anchor = LR | AnchorStyles.Bottom;
-        center.BackColor = Paper;
-        Panel first = Pane(center, false, out before, out leftName);
-        Panel second = Pane(center, true, out after, out rightName);
-        Action sizePanes = () =>
-        {
-            int cell = (center.Width - 12) / 2;
-            first.SetBounds(0, 0, cell, center.Height);
-            second.SetBounds(cell + 12, 0, center.Width - cell - 12, center.Height);
-        };
-        center.Resize += (o, e) => sizePanes();
-        sizePanes();
-
-        var foot = Box(desk, 16, desk.Height - 123, w - 32, 108);
-        foot.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
-        stat = L(foot, "", 16, 7, 126, 32, Ft(10, true), Teal);
-        counts = L(foot, "", 143, 7, 388, 32, Ft(10, true), Ink);
-        positions = Choice(foot, 543, 9, wide - 822);
-        positions.Anchor = LR;
-        positions.SelectedIndexChanged += (o, e) =>
-        {
-            if (syncing || scene == null)
-                return;
-            int ix = positions.SelectedIndex - 1;
-            if (ix < 0)
-                camera.Fit(scene);
-            else
-            {
-                markers.Checked = true;
-                camera.FocusMark(scene.Marks[ix], ix);
-            }
-        };
-        report37 = Btn(foot, "CSV 열기", wide - 257, 7, 108, () => ShowPath(ActiveReport()));
-        report37.Anchor = TR;
-        Btn(foot, "결과 폴더", wide - 140, 7, 125, OpenResults).Anchor = TR;
-        detail = L(foot, "", 16, 42, wide - 30, 27, Ft(9), Ink);
-        notice = L(foot, "", 16, 70, wide - 566, 27, Ft(9), Muted);
-        detail.Anchor = notice.Anchor = LR;
-        var help = L(foot, "두 화면 연동    ·    왼쪽 드래그 회전    ·    오른쪽 이동    ·    휠 확대", wide - 536, 70,
-                     520, 27, Ft(9), Muted);
-        help.TextAlign = ContentAlignment.MiddleRight;
-        help.Anchor = TR;
-        detail.UseMnemonic = notice.UseMnemonic = leftName.UseMnemonic = rightName.UseMnemonic = false;
-        OpenDesk(data.Jobs.LastOrDefault());
-        Ready();
-    }
-    Panel Pane(Panel center, bool result, out View37 view, out Label file)
-    {
-        var p = Box(center, 0, 0, 600, 400);
-        Color hue = result ? Teal : Blue;
-        var accent = Box(p, 0, 0, p.Width, 3);
-        accent.BackColor = hue;
-        accent.Anchor = LR;
-        L(p, result ? "02    이상화 결과" : "01    원본 PRT", 17, 6, 186, 39, Ft(11, true), hue);
-        file = L(p, "", 200, 7, p.Width - 217, 37, Ft(9), Muted);
-        file.TextAlign = ContentAlignment.MiddleRight;
-        file.Anchor = LR;
-        view = new View37(camera, result) { Bounds = new Rectangle(1, 48, p.Width - 2, p.Height - 49),
-                                            Anchor = LR | AnchorStyles.Bottom };
-        p.Controls.Add(view);
-        return p;
-    }
-
     void SetLimit(int k, double v)
     {
         switch (k)
@@ -283,7 +117,7 @@ partial class Home
         else
             OpenDir(s.Folder);
     }
-    void Start37(bool scan)
+    void Start37(bool scan, bool autoPreview = false)
     {
         if (busy || currentJob == null)
             return;
@@ -294,7 +128,7 @@ partial class Home
             DeskFailure("NX 경로를 지정하십시오.");
             return;
         }
-        Batch(scan ? "scan" : "cad");
+        Batch(scan ? "scan" : "cad", !autoPreview && allInputs37.Checked);
     }
     void ShowWorkspace()
     {
@@ -320,6 +154,8 @@ partial class Home
         workspace.Hide();
         desk.Show();
         desk.BringToFront();
+        if (expanded37)
+            ToggleRail37();
         syncing = true;
         inputs.Items.Clear();
         foreach (var q in data.Jobs)
@@ -338,6 +174,14 @@ partial class Home
         if (desk == null)
             return;
         bool active = !busy && currentJob != null;
+        fileCount37.Text = data.Jobs.Count == 0 && inputs.Items.Count > 0 ? "읽기 전용" : data.Jobs.Count + "개";
+        blank37.Visible = inputs.Items.Count == 0;
+        allInputs37.Enabled = active && data.Jobs.Count > 1;
+        if (data.Jobs.Count < 2 || currentJob == null)
+            allInputs37.Checked = false;
+        RunLabel37();
+        Folder37();
+        inputs.Invalidate();
         cancel37.Enabled = busy;
         execute37.Enabled = preview37.Enabled = delete37.Enabled = active;
         report37.Enabled = active && File.Exists(ActiveReport());
@@ -352,9 +196,7 @@ partial class Home
         syncing = true;
         if (inputs.Items.Count > data.Jobs.Count)
             inputs.Items.RemoveAt(inputs.Items.Count - 1);
-        if (j == null)
-            inputs.Items.Add("원본 PRT를 선택하세요.");
-        inputs.SelectedIndex = j == null ? inputs.Items.Count - 1 : data.Jobs.IndexOf(j);
+        inputs.SelectedIndex = data.Jobs.IndexOf(j);
         deskTips.SetToolTip(inputs, j == null ? "원본 PRT를 불러오세요." : j.Source);
         syncing = false;
         DeskState();
@@ -382,18 +224,20 @@ partial class Home
     void DeskFailure(string text, bool stopped = false)
     {
         Message(text);
+        Meter37(-1);
         notice.ForeColor = Color.Firebrick;
         stat.Text = stopped ? "중지" : "실행 중단";
         stat.ForeColor = Color.Firebrick;
         if (scene == null || scene.After == null)
         {
             after.Empty = stopped ? "사용자가 중지했습니다" : "결과를 만들지 못했습니다";
-            after.Hint = "아래 상태와 실행 로그를 확인하세요.";
+            after.Hint = "아래 상태와 실행 기록을 확인하세요.";
             after.Invalidate();
         }
     }
     void ClearBook()
     {
+        Meter37(-1);
         book = null;
         openPath = "";
         scene = null;
@@ -419,6 +263,8 @@ partial class Home
         }
         else
             TryBook(path);
+        if (scene == null && !String.IsNullOrEmpty(path) && stat.Text != "비교 오류")
+            stat.Text = "처리 중";
         Message(message);
         if (scene != null && scene.After != null && File.Exists(j.Ideal))
             rightName.Text = Path.GetFileName(j.Ideal);
@@ -428,24 +274,43 @@ partial class Home
         if (!File.Exists(examplePath))
             examplePath = Index37.Example();
         BindJob(null);
-        inputs.Items[inputs.SelectedIndex] = "[예제]   DEMO_PANEL.prt   ·   3D 비교 체험";
+        AddReviewEntry37("[예제] DEMO_PANEL.prt", examplePath);
         ClearBook();
         TryBook(examplePath);
         Message("예제 보기   ·   Open CASCADE 시험 형상   ·   실제 NX 작업과 분리된 예제입니다.");
+    }
+    void AddReviewEntry37(string name, string path)
+    {
+        syncing = true;
+        inputs.Items.Add(name);
+        inputs.SelectedIndex = inputs.Items.Count - 1;
+        syncing = false;
+        blank37.Visible = false;
+        deskTips.SetToolTip(inputs, path);
+        if (data.Jobs.Count == 0)
+            fileCount37.Text = name.StartsWith("[예제]") ? "예제" : "읽기 전용";
+        if (expanded37)
+            ToggleRail37();
     }
     void ReadComparison()
     {
         using (var picker = new OpenFileDialog { Filter = "NX ASSY 비교 (*.nxcmp)|*.nxcmp" })
         {
+            string directory = File.Exists(openPath) && openPath != examplePath ? Path.GetDirectoryName(openPath)
+                               : currentJob != null && Directory.Exists(currentJob.Folder) ? currentJob.Folder
+                                                                                           : s.Folder;
+            if (Directory.Exists(directory))
+                picker.InitialDirectory = directory;
+            picker.Title = "3.7 비교 불러오기  ·  review.nxcmp";
             if (picker.ShowDialog(this) != DialogResult.OK)
                 return;
-            OpenComparison(picker.FileName);
+            LoadSavedComparison(picker.FileName);
         }
     }
-    void OpenComparison(string path)
+    public void LoadSavedComparison(string path)
     {
         BindJob(null);
-        inputs.Items[inputs.SelectedIndex] = "[저장된 비교]   " + path;
+        AddReviewEntry37(Path.GetFileName(Path.GetDirectoryName(path)), path);
         ClearBook();
         TryBook(path);
         Message(path);
@@ -503,6 +368,15 @@ partial class Home
         catch (Exception e)
         {
             detail.Text = "비교 자료를 열 수 없습니다.  " + e.Message;
+            before.Empty = "비교 파일을 확인하세요";
+            before.Hint = "기존 작업 폴더에서 review.nxcmp를 선택하세요.";
+            after.Empty = "비교 자료 없음";
+            after.Hint = "같은 폴더에 형상 파일이 있는지 확인하세요.";
+            before.Invalidate();
+            after.Invalidate();
+            stat.Text = "비교 오류";
+            stat.ForeColor = Color.Firebrick;
+            Log(detail.Text + "  ·  " + path);
             detail.ForeColor = Color.Firebrick;
             deskTips.SetToolTip(detail, detail.Text);
         }
@@ -514,6 +388,7 @@ partial class Home
             positions.SelectedIndex = 0;
         syncing = false;
         camera.Fit(scene, top);
+        ShowPosition37();
     }
     void DisplayPart(Record37 rec)
     {
@@ -529,7 +404,8 @@ partial class Home
                                          : "미리보기 또는 이상화 실행을 누르세요.";
         after.Empty = "이상화 결과 대기";
         after.Hint = "NX에서 저장과 검증이 끝나면 여기에 표시됩니다.";
-        counts.Text = "홀    —       블렌드    —       음각    —       단차    —";
+        group37 = 0;
+        camera.Group = 0;
         stat.Text = "준비";
         detail.Text = currentJob == null ? "원본 PRT를 선택하거나 [예제 보기]로 전후 형상을 확인하세요."
                                          : "입력   ·   " + currentJob.Source;
@@ -564,23 +440,20 @@ partial class Home
                 after.Empty = "결과 형상 없음";
                 after.Hint = "저장 및 표시 상태를 아래에서 확인하세요.";
             }
-            counts.Text = String.Format("홀   {0}       블렌드   {1}       음각   {2}       단차   {3}", rec.Holes,
-                                        rec.Blends, rec.Texts, scene.Levels);
             detail.Text = scene.Problem + rec.Message;
             if (scene.Marks.Length > 5000)
                 detail.Text += "   ·   위치 목록은 처음 5,000개까지 표시합니다.";
             if (scene.Problem != "" || (rec.Flags & 16) != 0)
                 detail.ForeColor = Color.Firebrick;
-            positions.BeginUpdate();
-            positions.Items.Add("전체 위치   ·   " + scene.Marks.Length + "개");
-            for (int i = 0; i < Math.Min(5000, scene.Marks.Length); i++)
-                positions.Items.Add((i + 1) + "    " + scene.Marks[i]);
-            positions.SelectedIndex = 0;
-            positions.Enabled = scene.Marks.Length > 0;
-            positions.EndUpdate();
             deskTips.SetToolTip(parts, rec.Source);
         }
         syncing = false;
+        previousPart.Enabled = parts.SelectedIndex > 0;
+        nextPart.Enabled = parts.SelectedIndex >= 0 && parts.SelectedIndex < parts.Items.Count - 1;
+        parts.Enabled = parts.Items.Count > 0;
+        RefreshMarks37();
+        if (!busy)
+            Meter37(-1);
         deskTips.SetToolTip(detail, detail.Text);
         if (!same || camera.Selected >= 0)
             camera.Fit(scene);

@@ -1,0 +1,11 @@
+PASS restore saved job and existing comparison on startup
+PASS multi-input selection
+PASS open 14 legacy review.nxcmp sets via the actual Form including Korean paths
+PASS read-only comparison protected
+PASS hole filter shows 12 positions
+PASS blend filter shows 8 positions
+PASS coordinate focus and zoom
+PASS marker click focuses shared camera
+PASS expanded comparison
+PASS return from archived comparison to selected PRT
+PASS original 3.7.7 engine unchanged

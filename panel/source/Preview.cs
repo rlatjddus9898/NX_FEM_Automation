@@ -47,7 +47,7 @@ class ModelView : Panel
                          .Select(t => P.Parse(t.Substring(t.IndexOf(',') + 1)))
                          .ToArray();
         var cells = File.ReadLines(Path.Combine(dir, "core.csv"))
-                        .Select(t => t.Split(',').Skip(1).Select(k => int.Parse(k) - 1).ToArray())
+                        .Select(t => t.Split(new[] { ',' }).Skip(1).Select(k => int.Parse(k) - 1).ToArray())
                         .ToArray();
         int layers = cells.Length / File.ReadLines(Path.Combine(dir, "lower.csv")).Count();
         count = cells.Length / layers;

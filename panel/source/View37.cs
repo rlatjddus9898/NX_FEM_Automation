@@ -13,7 +13,7 @@ class Camera37
 {
     public double Yaw, Elevation, Zoom, X, Y, Z, Radius = 1, OffsetX, OffsetY;
     public bool Markers = true, Moving;
-    public int Selected = -1;
+    public int Selected = -1, Group;
     public event Action Updated = delegate {};
     public void Refresh()
     {
@@ -64,7 +64,9 @@ class View37 : Control
 {
     readonly Camera37 cam;
     readonly bool right;
-    Point start;
+    Point start, down;
+    public Action<int> PickMark = delegate {};
+    public Action FitAll = delegate {};
     MouseButtons dragging;
     public Scene37 Scene;
     public string Empty, Hint;
@@ -83,7 +85,7 @@ class View37 : Control
         {
             Focus();
             Capture = true;
-            start = e.Location;
+            down = start = e.Location;
             dragging = e.Button;
             cam.Moving = true;
         };
@@ -97,7 +99,11 @@ class View37 : Control
             }
         };
         MouseUp += (o, e) =>
-        { Capture = false; };
+        {
+            Capture = false;
+            if (e.Button == MouseButtons.Left && Math.Abs(e.X - down.X) + Math.Abs(e.Y - down.Y) < 4)
+                Hit(e.Location);
+        };
         MouseMove += (o, e) =>
         {
             if (dragging == MouseButtons.None)
@@ -124,7 +130,11 @@ class View37 : Control
             cam.Zoom = next;
             cam.Refresh();
         };
-        DoubleClick += (o, e) => cam.Fit(Scene);
+        DoubleClick += (o, e) =>
+        {
+            down = new Point(-55, -55);
+            FitAll();
+        };
     }
     protected override void Dispose(bool disposing)
     {
@@ -261,6 +271,37 @@ class View37 : Control
                                        Color.FromArgb(218, 108, 28),
                                        Color.FromArgb(26, 130, 111),
                                        Color.FromArgb(26, 130, 111) };
+    public static int Category(int kind)
+    {
+        return kind == 4 || kind == 5 ? 1 : kind >= 6 ? 4 : kind;
+    }
+    public static Color CategoryColor(int group)
+    {
+        return colors[group == 4 ? 6 : group];
+    }
+    void Hit(Point p)
+    {
+        if (!cam.Markers || Scene == null || (right ? Scene.After : Scene.Before) == null || cam.Selected >= 0)
+            return;
+        int nearest = -1;
+        double min = 14 * 14;
+        int step = Math.Max(1, (Scene.Marks.Length + 11999) / 12000);
+        for (int i = 0; i < Scene.Marks.Length; i += step)
+        {
+            var m = Scene.Marks[i];
+            if (cam.Group != 0 && Category(m.Kind) != cam.Group)
+                continue;
+            var v = Project(m.X, m.Y, m.Z);
+            double dist = (v.X - p.X) * (v.X - p.X) + (v.Y - p.Y) * (v.Y - p.Y);
+            if (dist < min)
+            {
+                min = dist;
+                nearest = i;
+            }
+        }
+        if (nearest >= 0)
+            PickMark(nearest);
+    }
     void DrawMarks(Graphics g)
     {
         if (!cam.Markers)
@@ -272,6 +313,8 @@ class View37 : Control
             for (int i = cam.Selected < 0 ? 0 : cam.Selected; i < Scene.Marks.Length; i += step)
             {
                 var m = Scene.Marks[i];
+                if (cam.Group != 0 && Category(m.Kind) != cam.Group)
+                    continue;
                 var a = Project(m.X, m.Y, m.Z);
                 if (a.X >= -16 && a.Y >= -16 && a.X < Width + 16 && a.Y < Height + 16)
                 {
@@ -309,7 +352,7 @@ class View37 : Control
         se = Math.Sin(cam.Elevation);
         ox = Width * .5 + cam.OffsetX;
         oy = Height * .5 + cam.OffsetY;
-        scale = .45 * Math.Min(Width, Height * 1.2) / cam.Radius * cam.Zoom;
+        scale = .465 * Math.Min(Width, Height * 1.14) / cam.Radius * cam.Zoom;
         var surface = Scene == null ? null : right ? Scene.After : Scene.Before;
         if (surface != null)
         {
@@ -319,7 +362,7 @@ class View37 : Control
             Axis(g, si, -se * co, Home.Teal, "Y");
             Axis(g, 0, -ce, Home.Blue, "Z");
             TextRenderer.DrawText(
-                g, Math.Round(cam.Zoom * 100) + "%   ·   " + (surface.Length / 9).ToString("N0") + " tris", tiny,
+                g, Math.Round(cam.Zoom * 100) + "%   ·   " + (surface.Length / 9).ToString("N0") + " 삼각형", tiny,
                 new Rectangle(0, Height - 36, Width - 18, 22), Home.Muted,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         }

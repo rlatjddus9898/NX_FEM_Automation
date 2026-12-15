@@ -1,0 +1,21 @@
+Panel Lab 0.13  |  3.7 비교 창 및 Windows 호환성
+
+0.12에서 비교 창이 열리지 않던 원인은 Windows .NET Framework 4.8에 없는 문자열 메서드 참조입니다.
+기존 실행 파일의 TrimEnd(Char), TrimStart(Char), Split(Char, StringSplitOptions) 참조를 확인했습니다.
+0.13은 문자 배열을 명시적으로 전달하며 이 세 참조가 모두 사라졌습니다. checks/string_api_0.13.txt에서 대조할 수 있습니다.
+Mono 빌드는 Microsoft.NETFramework.ReferenceAssemblies.net48 1.0.3의 4.8 참조 어셈블리를 사용했습니다.
+개발 환경에서는 패키지의 build/.NETFramework/v4.8 디렉터리로 PANEL_NET48_REF를 지정한 뒤
+python3 tools/build.py build 및 python3 tools/build.py verify를 실행합니다.
+Windows 사용자는 .NET Framework 4.8에서 source/Build.cmd로 직접 빌드할 수 있습니다.
+
+테스트
+- 이전 버전에서 만든 합성 비교 자료 14세트를 Linux의 Mono WinForms에서 실제로 다시 열었습니다.
+- 한글 경로, 공백, UTF-8 LF, BOM이 있는 CRLF, 실시간 행 갱신, 복수 부품 및 누락 파일을 확인했습니다.
+- 저장 작업 재개, 입력 목록, 홀과 블렌드 필터, 변경 위치 클릭과 동시 확대, 넓게 보기, 입력 복귀를 확인했습니다.
+- 모의 실행기에서 원본 및 후보 표시, 처리 결과, 승인 대기, 중지 동작을 검사했습니다.
+- 내장 수치 시험 10종, 승인과 삭제 시험을 실행했습니다.
+- NX ASSY 3.7.7 저널은 제공된 파일의 바이트를 유지했습니다.
+  SHA-256  48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03
+
+원본 3.7 창의 캡처가 없어 조작 순서와 비교 데이터에 맞춰 화면을 구성했습니다.
+사용자 PC에서의 실제 비교 파일, Windows 런타임, Siemens NX 2007에서의 PRT 생성 및 FEM 동작은 확인하지 못했습니다.
