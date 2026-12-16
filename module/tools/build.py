@@ -21,7 +21,8 @@ def packed_source():
     if not data.startswith(HEADER) or b'\0' in data:
         raise ValueError("Missing journal header or unexpected null byte")
     if (('NX Module ' + VERSION).encode() not in data or b'QUAD4' not in data
-            or b'def configure_hexa(' in data or b'CHEXA(8)' in data):
+            or b'CreateBoundedPlaneBuilder' not in data or b'CreateBlockFeatureBuilder' in data
+            or b'HEXA8' in data or b'CHEXA(8)' in data):
         raise ValueError("Expected the current 2D QUAD4 journal")
     lines = data.split(b'\n')
     for token in tokenize.tokenize(io.BytesIO(data).readline):
@@ -52,8 +53,8 @@ def verify():
     launcher = data[:START] + data[START + SIZE:]
     if ((ROOT / ALIAS).read_bytes() != data or journal(data) != packed_source()
             or FILENAME.encode('utf-16le') not in launcher or TITLE.encode() not in launcher
-            or b'HEXA8' in launcher or launcher.count('CAD 체적'.encode()) != 2
-            or any(label.encode() not in launcher for label in ('벽체 두께','바닥 두께','벽·바닥 두께 0은 자동 추정'))):
+            or b'HEXA8' in launcher or launcher.count('총 면적'.encode()) != 2
+            or any(label.encode() not in launcher for label in ('벽체 두께','바닥 두께','벽·바닥 0은 1 mm 적용'))):
         raise ValueError('Release, alias, version or journal mismatch')
     expected = ''.join(sha(data) + '  ' + name + '\n' for name in (FILENAME, ALIAS))
     if (ROOT / 'SHA256SUMS').read_text() != expected:

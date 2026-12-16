@@ -1,4 +1,4 @@
-"""Set NX Module 3.9.0 window captions and Windows file details, preserving layout."""
+"""Set NX Module 3.9.1 window captions and Windows file details, preserving layout."""
 import hashlib
 import struct
 
@@ -6,7 +6,7 @@ import struct
 # original unsigned e3659ab launcher, including the version-resource layout.
 BASE = 'e34a5f6bd1faac6722863b264421ff2aaa1196db176d44db2ad9f81e5809f709'
 START, SIZE = 2553920, 207861
-VERSION = '3.9.0'
+VERSION = '3.9.1'
 FILENAME = 'NX_Module_' + VERSION + '.exe'
 TITLE = 'NX Module ' + VERSION + ' | 2D QUAD4 FEM'
 
@@ -43,22 +43,24 @@ def versioned(data):
         (0x165e9d, 'NX ASSY 3.7 (*.nxcmp)\0*.nxcmp\0\0', 'NX Module   (*.nxcmp)\0*.nxcmp\0\0'),
         (0x1696bf, 'NX ASSY 3.7 비교 자료를 선택하세요.', 'NX Module 비교 자료를 선택하세요.'),
         (0x16aa4f, '표시한 Box를 기준으로 FEM을 생성할까요?', '표시한 형상에 2D QUAD4를 생성할까요?'),
-        # Both format strings take count, node count, aspect and CAD volume.
+        # Both format strings take count, node count, aspect and sheet area.
         (0x16bb80, 'HEXA8 %d개  ·  절점 %d개  ·  최대 종횡비 %.2f\n체적 %.3f mm³',
-         'QUAD4 %d개 · 절점 %d개 · 최대 종횡비 %.2f\nCAD 체적 %.3f mm³'),
+         'QUAD4 %d개 · 절점 %d개 · 최대 종횡비 %.2f\n총 면적 %.3f mm²'),
         (0x16c12f, 'HEXA8  %d개     /     절점  %d개     /     최대 종횡비  %.2f     /     체적  %.2f mm³',
-         '2D QUAD4  %d개    /    절점  %d개    /    최대 종횡비  %.2f    /   CAD 체적  %.2f mm³'),
+         '2D QUAD4  %d개    /    절점  %d개    /    최대 종횡비  %.2f    /   총 면적  %.2f mm²'),
         (0x160f9f, '홀 최대 지름', '홀 입력 무시'),
         (0x160a7f, '블렌드 반경', '블렌드 무시'),
         (0x15fc9c, '음각 깊이', '음각 무시'),
         (0x15fca9, '단차 높이', '벽체 두께'),
         (0x15fcb6, '포켓 깊이', '바닥 두께'),
-        (0x1687a0, '0인 항목은 제거하지 않습니다.', '벽·바닥 두께 0은 자동 추정'),
-        (0x160abf, '이상화 시작', '외곽 만들기'),
-        (0x160acf, '이상화 결과', '외곽 솔리드'),
+        (0x1687a0, '0인 항목은 제거하지 않습니다.', '벽·바닥 0은 1 mm 적용'),
+        (0x160abf, '이상화 시작', '시트 만들기'),
+        (0x160acf, '이상화 결과', '2D 시트'),
         (0x16c260, '오른쪽은 이상화 PRT의 솔리드입니다. 두 화면에서 외곽과 내부 공간을 확인하세요.',
-         '오른쪽은 새 중공 Box입니다. 벽과 바닥의 두께, Foot 위치와 간격을 확인하세요.'),
+         '오른쪽은 박스 6면과 Foot 시트입니다. 승인하면 전체에 QUAD4를 만듭니다.'),
     ):
+        if len(new.encode())>len(old.encode()):
+            raise ValueError('UI label too long: '+new)
         put(offset, old.encode(), new.encode().ljust(len(old.encode())))
 
     # RT_VERSION #1 (0409). Do not move the resource, its sibling icons, or manifest.

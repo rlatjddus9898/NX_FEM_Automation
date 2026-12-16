@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 3.9.0 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 3.9.1 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,15 +12,17 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.0 호환 파일명
-VERSIONED_EXE = "NX_Module_3.9.0.exe"
-OLD_EXES = {"NX_Module_3.8.1.exe": "NX Module 3.8.1",
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.1 호환 파일명
+VERSIONED_EXE = "NX_Module_3.9.1.exe"
+OLD_EXES = {"NX_Module_3.9.0.exe": "NX Module 3.9.0",
+            "NX_Module_3.8.1.exe": "NX Module 3.8.1",
             "NX_Module_3.8.0.exe": "NX Module 3.8.0",
             "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
 EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
-RELEASE_SHA256 = "bce9ebf942a1c7fdb53026d97ef275882d87751d0c40b847819c07cd411ef717"
+RELEASE_SHA256 = "d0a52cda0bc6a95b46087f235126fd0db54fd92b08b81d694326056e1be66475"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 3.9.0",
+    RELEASE_SHA256: "NX Module 3.9.1",
+    "bce9ebf942a1c7fdb53026d97ef275882d87751d0c40b847819c07cd411ef717": "NX Module 3.9.0",
     "17f0e94bd08ac8db4cff48685a1c3b828a1fc934d357ca19b253df87d0330cea": "NX Module 3.8.1",
     "4a6b25e76e39b93b0b027a465917d090b20219dd5f4830634feed5a9b5f29bfb": "NX Module 3.8.0",
     "b5384ec630fd11bf2fb0075181b01404430c6be7a9df3afc15bfb2fd238bfcca": "NX Module 3.7.8",
@@ -131,7 +133,8 @@ def inspect_run(exe, source):
     old = staging(source.parent)
     print("입력 및 결과 폴더  ", source.parent)
     print("대상  ", source.name, " → ", outputs[0].name, " / ", outputs[1].name)
-    print("Box 선택 → 외곽 만들기(이전 버전은 이상화 시작) → 승인 후 FEM 생성 → 완료 메시지 확인 후 프로그램 종료")
+    print("Box 선택 → 시트 만들기(이전 버전은 외곽 만들기 또는 이상화 시작) → 승인 후 FEM 생성 → 완료 확인 후 종료")
+    print("3.9.1에서는 박스 6면과 Foot을 시트로 저장합니다. 벽·덮개와 바닥 두께에 0을 입력하면 각각 1 mm가 적용됩니다.")
     print("NX 경로를 물으면 NXBIN의 run_journal.exe를 선택하세요.", flush=True)
     code, state = launch(exe, source, outputs)
     unchanged = source.is_file() and not source.is_symlink() and digest(source) == before
@@ -156,7 +159,7 @@ def inspect_run(exe, source):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 3.9.0 및 이전 버전 동일 폴더 검사")
+    print("NX Module 3.9.1 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")
@@ -169,7 +172,7 @@ def main():
     rows.insert(0, ("EXE 해시 및 자체 검사", "PASS", build))
     for label, state, detail in rows:
         print("[%s] %s (%s)" % (state, label, detail))
-    print("이 검사는 파일 경로와 상태를 확인합니다. FEM 연결 및 요소 품질은 NX에서 확인하세요.")
+    print("이 검사는 파일 경로와 상태를 확인합니다. FEM 연결과 요소 품질은 NX에서 확인하세요.")
     report = HERE / datetime.now().strftime("folder_check_%Y%m%d_%H%M%S_%f.csv")
     try:
         with report.open("x", encoding="utf-8-sig", newline="") as file:

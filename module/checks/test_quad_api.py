@@ -1,4 +1,5 @@
-"""NXOpen-shaped stubs for the shell writer. No licensed NX session is used."""
+"""NX Python binding variants and CQUAD4 shell readback without NX."""
+from collections import defaultdict
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -15,6 +16,8 @@ class Thickness:
 
     def SetBaseScalarWithDataPropertyValue(self, key, value, unit):
         assert key == 'element thickness' and unit == 'mm'
+        if not isinstance(value, str):
+            raise TypeError('Expression text required')
         self.value = float(value)
         self.unit = unit
 
@@ -25,13 +28,18 @@ class Thickness:
 
 class ShellWriter(unittest.TestCase):
     def setUp(self):
-        # A floor, wall and pad meet along node pair 2-3.
+        # A closed six-face shell. The two mounting pads share their root
+        # edges with both the Box floor and the corresponding side sheet.
+        box = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+               (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+        east = [(1, 2, 9, 8), (8, 9, 11, 10)]
+        north = [(3, 12, 13, 2)]
         self.plan = dict(points=[(0., 0., 0.), (5., 0., 0.), (5., 5., 0.), (0., 5., 0.),
-                                 (5., 0., 6.), (5., 5., 6.), (10., 0., 0.), (10., 5., 0.),
-                                 (5., 0., 12.), (5., 5., 12.)],
-                         elements=[(0, 1, 2, 3), (1, 2, 5, 4), (1, 6, 7, 2), (4, 5, 9, 8)],
-                         regions=['FLOOR', 'WALL', 'FOOT', 'WALL'],
-                         thickness=[2.5, 3., 5., 3.])
+                                 (0., 0., 6.), (5., 0., 6.), (5., 5., 6.), (0., 5., 6.),
+                                 (10., 0., 0.), (10., 5., 0.), (15., 0., 0.), (15., 5., 0.),
+                                 (0., 10., 0.), (5., 10., 0.)],
+                         elements=box+east+north, hex_count=0, box_count=6, foot_count=3,
+                         quads={1.: box, 3.: east, 5.: north})
         self.report = nx.ModuleLog('', 'box.prt')
         self.nodes, self.elements, self.collectors = {}, {}, []
         self.types = ['CQUAD8', 'CTRIA3', 'CQUAD4']
@@ -49,8 +57,8 @@ class ShellWriter(unittest.TestCase):
                  CreateMultipleElementCreateBuilder=self.new_elements)
         fe = NS(NodeElementMgr=mgr, UpdateFemodel=lambda: None,
                 MeshManager=NS(CreateCollectorBuilder=self.collector),
-                FenodeLabelMap=NS(GetNode=self.nodes.__getitem__, NumNodes=10, Dispose=lambda: None),
-                FeelementLabelMap=NS(GetElement=self.elements.__getitem__, NumElements=4, Dispose=lambda: None))
+                FenodeLabelMap=NS(GetNode=self.nodes.__getitem__, Dispose=lambda: None),
+                FeelementLabelMap=NS(GetElement=self.elements.__getitem__, Dispose=lambda: None))
         self.fem = NS(BaseFEModel=fe, PartUnits=2,
                       UnitCollection=NS(FindObject={'MilliMeter': 'mm'}.__getitem__,
                                         Convert=lambda a, b, t: t * {'mm': 1., 'in': 25.4}[a]),
@@ -60,6 +68,7 @@ class ShellWriter(unittest.TestCase):
 
     def property(self, card, lang, solver, name, label):
         self.assertEqual((card, lang, solver), ('PSHELL', 'NX NASTRAN - Structural', 'NX NASTRAN'))
+        self.assertTrue(name.startswith('MODULE_SHELL_'))
         return NS(Name=name, PropertyTable=Thickness())
 
     def collector(self, target, kind):
@@ -73,6 +82,7 @@ class ShellWriter(unittest.TestCase):
 
     def new_nodes(self, count):
         self.assertEqual(self.nodes, {})
+
         def add(points):
             for p in points:
                 k = len(self.nodes)+1
@@ -82,34 +92,39 @@ class ShellWriter(unittest.TestCase):
 
     def new_elements(self, count):
         added = []
-        spec = NS(DestinationCollector=NS(), GetElementTypeNames=lambda: self.types)
+        spec = NS(DestinationCollector=NS())
+        spec.GetElementTypeNames = lambda: self.types
+
         def add(nodes, label):
             self.assertEqual((spec.ElementDimension, spec.ElementOrder, spec.ElementTypeName),
                              ('shell', 'linear', 'CQUAD4'))
             self.assertFalse(spec.DestinationCollector.AutomaticMode)
             self.assertEqual(len(nodes), 4)
             self.assertNotIn(label, self.elements)
-            item = NS(Label=label, Shape='quad', NumberOfCornerNodes=4,
+            item = NS(Label=label, Shape='quad', NumberOfCornerNodes=len(nodes),
                       Mesh=NS(MeshCollector=spec.DestinationCollector.ElementContainer),
                       GetNodes=lambda: nodes)
             self.elements[label] = item
             added.append(item)
-        return NS(ElementType=spec, AddElement=add, CommitElements=lambda: added, Destroy=lambda: None)
+        return NS(ElementType=spec, AddElement=add, CommitElements=lambda: added[::-1], Destroy=lambda: None)
 
     def verify(self):
+        fe = self.fem.BaseFEModel
+        fe.FenodeLabelMap.NumNodes = len(self.nodes)
+        fe.FeelementLabelMap.NumElements = len(self.elements)
         nx.verify_mesh(self.fem, self.sf, self.plan, self.report, True)
 
     def test_shared_nodes_labels_and_thickness_survive_readback(self):
         nx.write_mesh(self.fem, self.plan, self.report)
         self.assertEqual(len(self.collectors), 3)
         self.assertAlmostEqual(self.nodes[2].Coordinates.X, 5/25.4)
-        for label in (1, 2, 3):
-            nodes = self.elements[label].GetNodes()
-            for k in (2, 3):
-                self.assertTrue(any(n is self.nodes[k] for n in nodes))
-        wall = self.elements[2].Mesh.MeshCollector
-        self.assertIs(wall, self.elements[4].Mesh.MeshCollector)
-        table = wall.props['Shell Property'].PropertyTable
+        for label in (1, 4, 5, 7, 9):
+            self.assertTrue(any(n is self.nodes[3] for n in self.elements[label].GetNodes()))
+        east = self.elements[7].Mesh.MeshCollector
+        self.assertIs(east, self.elements[8].Mesh.MeshCollector)
+        self.assertIsNot(east, self.elements[9].Mesh.MeshCollector)
+        self.assertIsNot(east, self.elements[4].Mesh.MeshCollector)
+        table = east.props['Shell Property'].PropertyTable
         self.assertEqual(table.value, 3.)
         table.unit, table.value = 'in', 3./25.4
         self.verify()
@@ -120,29 +135,49 @@ class ShellWriter(unittest.TestCase):
     def test_four_foot_mesh_uses_same_node_objects_across_collectors(self):
         grid, _ = run_fixture(BASE+FEET)
         self.plan = nx.plan_mesh(grid, 8., self.report)
-        fe = self.fem.BaseFEModel
-        fe.FenodeLabelMap.NumNodes = len(self.plan['points'])
-        fe.FeelementLabelMap.NumElements = len(self.plan['elements'])
         nx.write_mesh(self.fem, self.plan, self.report)
         self.verify()
-        self.assertTrue(self.plan['foot_edges'])
-        owners = {}
-        for label, element in self.elements.items():
+        self.assertEqual(len(self.collectors), len(self.plan['quads']))
+        self.assertEqual(len(self.elements), self.plan['box_count'] + self.plan['foot_count'])
+        self.assertEqual(self.plan['hex_count'], 0)
+        self.assertAlmostEqual(self.plan['foot_area'], 12*12 + 8*11 + 15*12 + 15*14)
+        self.assertAlmostEqual(self.plan['area'], 21600 + self.plan['foot_area'])
+        owners = defaultdict(list)
+        for element in self.elements.values():
             nodes = element.GetNodes()
+            for n in nodes:
+                self.assertIs(n, self.nodes[n.Label])
+            role = self.plan['regions'][element.Label-1]
             for a, b in zip(nodes, nodes[1:]+nodes[:1]):
-                edge = tuple(sorted((a.Label-1, b.Label-1)))
-                owners.setdefault(edge, set()).add(self.plan['regions'][label-1])
-                self.assertIs(a, self.nodes[a.Label])
-                self.assertIs(b, self.nodes[b.Label])
-        for edge in self.plan['foot_edges']:
-            self.assertIn('FOOT', owners[edge])
-            self.assertTrue(owners[edge] & {'WALL', 'FLOOR'})
+                owners[tuple(sorted((a.Label, b.Label)))].append(role)
+        common = {edge for edge, roles in owners.items() if 'BOX' in roles and 'FOOT' in roles}
+        self.assertTrue(common)
+        for edge in common:
+            self.assertCountEqual(owners[edge], ['BOX', 'BOX', 'FOOT'])
+        # All three sheets must reuse the very same labels at every pad.
+        for lo, hi in FEET:
+            def on_pad(label):
+                point = self.plan['points'][label-1]
+                return all(a-1e-5 <= p <= b+1e-5 for a, p, b in zip(lo, point, hi))
+            self.assertTrue(any(on_pad(a) and on_pad(b) for a, b in common), (lo, hi))
 
-    def test_reopen_rejects_mixed_shapes_node_rewiring_or_missing_shell(self):
+    def test_box_without_feet_uses_quad_labels_from_one(self):
+        grid, _ = run_fixture(BASE)
+        self.plan = nx.plan_mesh(grid, 8., self.report)
         nx.write_mesh(self.fem, self.plan, self.report)
-        foot = self.elements[3]
+        self.verify()
+        self.assertEqual(self.plan['hex_count'], 0)
+        self.assertEqual(self.plan['foot_count'], 0)
+        self.assertAlmostEqual(self.plan['area'], 21600)
+        self.assertTrue(self.elements)
+        self.assertTrue(all(e.Shape == 'quad' for e in self.elements.values()))
+        self.assertEqual(set(self.elements), set(range(1, len(self.plan['elements'])+1)))
+
+    def test_reopen_rejects_bad_shape_node_rewiring_or_missing_shell(self):
+        nx.write_mesh(self.fem, self.plan, self.report)
+        foot = self.elements[8]
         with patch.object(foot, 'Shape', 'tri'):
-            with self.assertRaisesRegex(RuntimeError, '4절점'):
+            with self.assertRaisesRegex(RuntimeError, 'CQUAD4'):
                 self.verify()
         with patch.object(foot, 'GetNodes', return_value=foot.GetNodes()[::-1]):
             with self.assertRaisesRegex(RuntimeError, '공유 절점'):
@@ -158,10 +193,12 @@ class ShellWriter(unittest.TestCase):
         self.assertFalse(self.elements)
 
     def test_invalid_plan_refused_before_first_node(self):
-        for key, change in [('thickness', [2.5, float('nan'), 5., 3.]),
-                            ('thickness', [2.5]), ('elements', [(1, 2, 3, 3)] * 4)]:
+        for thickness, conn in [(float('nan'), (1, 8, 9, 2)), (0., (1, 8, 9, 2)),
+                                (3., (1, 2, 3, 3)), (3., (0, 1, 2, 99)),
+                                (3., tuple(range(8)))]:
+            plan = dict(self.plan, box_count=1, foot_count=0, elements=[conn], quads={thickness: [conn]})
             with self.assertRaises(RuntimeError):
-                nx.write_mesh(self.fem, dict(self.plan, **{key: change}), self.report)
+                nx.write_mesh(self.fem, plan, self.report)
         self.assertFalse(self.nodes)
 
 

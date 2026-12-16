@@ -1,4 +1,5 @@
-"""Run the shipped journal's reference lookup with fake NX objects. No NX needed."""
+"""Check the shipped launcher and its reference lookup with fake NX objects."""
+import runpy
 import sys
 import tempfile
 import unittest
@@ -7,7 +8,7 @@ from types import ModuleType, SimpleNamespace as NS
 
 MODULE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(MODULE / 'tools'))
-from build import FILENAME, journal, packed_source
+from build import ALIAS, FILENAME, VERSION, journal, packed_source
 
 source = journal((MODULE / FILENAME).read_bytes())
 if source != packed_source():
@@ -87,6 +88,16 @@ class TestReferences(unittest.TestCase):
                                   NS(row=lambda *args: None))
         finally:
             self.assertEqual(self.before, self.opts.state())
+
+    def test_folder_checker_recognizes_the_shipped_build(self):
+        checker = runpy.run_path(str(MODULE / 'checks' / 'folder' / 'verify.py'))
+        self.assertEqual((checker['VERSIONED_EXE'], checker['EXE']), (FILENAME, ALIAS))
+        build = 'NX Module ' + VERSION
+        self.assertEqual(nx.TITLE, build)
+        for name in (FILENAME, ALIAS):
+            digest = checker['digest'](MODULE / name)
+            self.assertEqual(digest, checker['RELEASE_SHA256'])
+            self.assertEqual(checker['ALLOWED_BUILDS'][digest], build)
 
     def test_first_search_and_outputs(self):
         source, ip, fem = nx.filenames(str(self.src))

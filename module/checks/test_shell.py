@@ -1,149 +1,184 @@
-"""2D shell regressions against known dimensions, independent of NX CAE."""
+"""Closed Box sheets, projected Foot patches and common QUAD4 edges."""
+import collections
 import itertools
+import json
 import math
+from types import SimpleNamespace as NS
 import unittest
+from unittest.mock import patch
 
-from test_rough import check_quad_connectivity, rebuild
-from test_silhouette import BASE, FEET, fake_body, model, nx, volume
+from test_rough import rebuild
+from test_silhouette import BASE, BOX, FEET, edge, model, nx
+
+
+def grid_for(pads):
+    return nx.grid_from_blocks(nx.IDENTITY, [('BOX', *BOX[0])] + [('FOOT', *p) for p in pads])
+
+
+def owners(plan):
+    result = collections.defaultdict(list)
+    for i, q in enumerate(plan['elements']):
+        for a, b in zip(q, q[1:] + q[:1]):
+            result[tuple(sorted((a, b)))].append(i)
+    return result
 
 
 class ShellSeams(unittest.TestCase):
     def test_point_and_diagonal_contact_cannot_mask_a_detached_foot(self):
-        # The first Foot shares a full edge with the wall, so an aggregate
-        # count of shared edges alone would miss the disconnected second one.
         for last in ((3, 6, 7, 8), (0, 6, 2, 7), (6, 7, 8, 9)):
-            with self.subTest(last=last):
+            with self.subTest(last=last), self.assertRaises(RuntimeError):
                 quads = [(0, 1, 2, 3), (1, 4, 5, 2), last]
-                with self.assertRaises(RuntimeError):
-                    nx._check_shell_edges(quads, ['WALL', 'FOOT', 'FOOT'], None)
+                nx._check_shell_edges(quads, ['BOX', 'FOOT', 'FOOT'], None)
 
     def check_seams(self, grid, local=lambda p: p):
         plan = nx.plan_mesh(grid, 8., None)
-        owners = check_quad_connectivity(self, plan)
-        points = [tuple(round(x, 4) for x in local(p)) for p in plan['points']]
-        # At the five midsurfaces, these are the only valid wall planes.
-        walls = {(0, 1.5): 3., (0, 97.5): 5., (1, 2.): 4., (1, 57.): 6.}
+        points = [tuple(round(x, 6) for x in local(p)) for p in plan['points']]
+        self.assertEqual(len(set(points)), len(points))
+        self.assertEqual(plan['hex_count'], 0)
+        self.assertEqual(plan['volume'], 0.)
+        self.assertAlmostEqual(plan['area'], 21600 + 622.)
+        self.assertAlmostEqual(plan['foot_area'], 622.)
+        self.assertEqual(plan['box_count'] + plan['foot_count'], len(plan['elements']))
+        self.assertEqual(plan['elements'], [q for qs in plan['quads'].values() for q in qs])
+        # All six outer planes carry outward normals. No midsurface offset.
+        plane_area = collections.Counter()
         for e, region, t in zip(plan['elements'], plan['regions'], plan['thickness']):
-            pts = [points[k] for k in e]
-            if region == 'WALL':
-                key, = [key for key in walls if all(p[key[0]] == key[1] for p in pts)]
-                self.assertAlmostEqual(t, walls[key], places=4)
-            elif region == 'FLOOR':
-                self.assertEqual({p[2] for p in pts}, {1.25})
-                self.assertAlmostEqual(t, 2.5, places=4)
+            a, b, c, d = pts = [points[k] for k in e]
+            n = nx.cross(nx.delta(b, a), nx.delta(d, a))
+            if region == 'BOX':
+                axis, = [j for j in range(3) if len({p[j] for p in pts}) == 1]
+                level = a[axis]
+                self.assertIn(level, (0., BOX[0][1][axis]))
+                self.assertGreater(n[axis] * (1 if level else -1), 0.)
+                plane_area[axis, level] += abs(n[axis])
             else:
                 self.assertEqual(region, 'FOOT')
-                # A full bounding plate across the gap between two pads fails.
-                x, y, z = (sum(v)/4 for v in zip(*pts))
-                pad, = [hi[2] for lo, hi in FEET if lo[1] < y < hi[1]
-                        and (lo[0] < 0) == (x < 50)]
-                self.assertAlmostEqual(t, pad, places=4)
-                self.assertAlmostEqual(z, pad/2, places=4)
+                self.assertEqual({p[2] for p in pts}, {0.})
+                self.assertLess(n[2], 0.)
+                pad, = [hi[2] for lo, hi in FEET
+                        if all(lo[j] <= p[j] <= hi[j] for p in pts for j in (0, 1))]
+                self.assertAlmostEqual(t, pad)
+        self.assertEqual(len(plane_area), 6)
+        for axis, level in plane_area:
+            self.assertAlmostEqual(plane_area[axis, level], (1800., 3000., 6000.)[axis], places=4)
 
-        def seam(region, axis, fixed, z, low, high):
-            # Exact edge pairs must tile the full contact width with no holes,
-            # doubled segments, point-only ties or coincident detached nodes.
-            intervals = []
-            for (a, b), incident in owners.items():
-                if not {region, 'WALL'} <= {plan['regions'][i] for i in incident}:
-                    continue
-                p, q = points[a], points[b]
-                if p[axis] == q[axis] == fixed and p[2] == q[2] == z:
-                    start, end = sorted((p[1-axis], q[1-axis]))
-                    if low <= start < end <= high:
-                        intervals.append((start, end))
-            cursor = low
-            for start, end in sorted(intervals):
+        # The base, side wall and Foot must use the same two endpoint IDs
+        # along every segment of the root, with exactly three incident faces.
+        intervals = [[] for _ in FEET]
+        for pair, incident in owners(plan).items():
+            roles = [plan['regions'][i] for i in incident]
+            if 'FOOT' not in roles:
+                self.assertEqual(len(incident), 2)
+            elif 'BOX' in roles:
+                self.assertCountEqual(roles, ['BOX', 'BOX', 'FOOT'])
+                p, r = [points[i] for i in pair]
+                k, = [k for k, (lo, hi) in enumerate(FEET)
+                      if p[0] == r[0] == (0 if lo[0] < 0 else 100)
+                      and all(lo[1] <= q[1] <= hi[1] for q in (p, r))]
+                intervals[k].append(sorted((p[1], r[1])))
+        for (lo, hi), segments in zip(FEET, intervals):
+            cursor = lo[1]
+            for start, end in sorted(segments):
                 self.assertEqual(start, cursor)
+                self.assertGreater(end, start)
                 cursor = end
-            self.assertEqual(cursor, high, (region, axis, fixed, z, low, high, intervals))
+            self.assertEqual(cursor, hi[1])
 
-        for axis, fixed in walls:
-            bounds = (2., 57.) if axis == 0 else (1.5, 97.5)
-            seam('FLOOR', axis, fixed, 1.25, *bounds)
-        for lo, hi in FEET:
-            wall = 1.5 if lo[0] < 0 else 97.5
-            seam('FOOT', 0, wall, hi[2]/2, max(lo[1], 2.), min(hi[1], 57.))
-        self.assertEqual(min(p[0] for p in points), -12.)
-        self.assertEqual(max(p[0] for p in points), 115.)
-
-    def test_rebuilt_box_all_eight_seams(self):
+    def test_rebuilt_box_all_four_seams(self):
         grid, _ = rebuild(BASE + FEET)
         self.check_seams(grid)
 
-    def test_manual_thickness_repositions_the_common_edges(self):
-        grid, _ = rebuild(BASE + FEET, wall_mm=4., floor_mm=3.)
+    def test_manual_thickness_keeps_six_planes_and_contact_edges(self):
+        grid = grid_for(FEET)
+        grid.wall, grid.floor = 2.25, 3.25
         plan = nx.plan_mesh(grid, 8., None)
-        owners = check_quad_connectivity(self, plan)
-        regions = plan['regions']
-        self.assertEqual({t for t, r in zip(plan['thickness'], regions) if r == 'WALL'}, {4.})
-        self.assertEqual({t for t, r in zip(plan['thickness'], regions) if r == 'FLOOR'}, {3.})
-        contacts = set()
-        for edge, incident in owners.items():
-            pair = {regions[i] for i in incident}
-            if {'WALL', 'FOOT'} <= pair:
-                contacts.update((plan['points'][i][0], plan['points'][i][2]) for i in edge)
-            if {'FLOOR', 'WALL'} <= pair:
-                for i in edge:
-                    self.assertAlmostEqual(plan['points'][i][2], 1.5)
-        self.assertEqual(contacts, {(2., 2.5), (2., 2.), (98., 3.)})
+        for q, t, role in zip(plan['elements'], plan['thickness'], plan['regions']):
+            if role == 'BOX':
+                bottom = all(plan['points'][i][2] == 0. for i in q)
+                self.assertEqual(t, 3.25 if bottom else 2.25)
+        self.check_seams(grid)
 
-    def test_rotated_inch_prt_unordered_bodies_on_resume(self):
+    def test_rotated_inch_prt_unordered_sheets_on_resume(self):
         c, s = math.cos(.51), math.sin(.51)
-        # Turn the open end downwards, then tilt and translate the part.
-        def world(p):
-            x, y, z = p
-            return (100+x*c-z*s, 70-y, 45-x*s-z*c)
+        axes = ((c, 0., -s), (0., -1., 0.), (-s, 0., -c))
+        origin = (100., 70., 45.)
 
         def local(p):
-            x, y, z = nx.delta(p, (100, 70, 45))
-            return (x*c-z*s, -y, -x*s-z*c)
+            return nx.project(nx.delta(p, origin), axes)
 
-        m = model()
-        m.AskMassProps3d = lambda *args: ([0, volume(BASE + FEET)*1.e-9], [])
-        bodies = [fake_body(m, [b], units=2, convert=world) for b in BASE + FEET]
-        for i, b in enumerate(bodies):
-            b.Name = 'MODULE_%s_%04d' % ('SHELL' if i < 5 else 'FOOT', i+1)
-        order = [bodies[i] for i in (8, 4, 2, 1, 6, 3, 7, 0, 5)]
-        grid = nx.read_box(bodies[0].OwningPart, order, m, None)
-        self.check_seams(grid, local)
+        shift = nx.project(origin, axes)
+        blocks = [('BOX' if i == 0 else 'FOOT',
+                   tuple(x + y for x, y in zip(lo, shift)), tuple(x + y for x, y in zip(hi, shift)))
+                  for i, (lo, hi) in enumerate(BOX + FEET)]
+        grid = nx.grid_from_blocks(axes, blocks)
+        m, ip, bodies = model(), NS(PartUnits=2), []
+        for i, tile in enumerate(nx.shell_tiles(grid), 1):
+            points = [nx.scaled(grid.world(p), 1./25.4) for p in nx._sheet_corners(tile)]
+            edges = [edge(a, b) for a, b in zip(points, points[1:] + points[:1])]
+            for e in edges:
+                e.SolidEdgeType = 1
+            m.data[i] = (nx.PLANE, points[0], nx.scaled(axes[tile[1]], tile[2]), (), 0., 0., 1)
+            attrs = {'MODULE_SHEET': json.dumps(tile)}
+            if i == 1:
+                attrs['MODULE_AXES'] = json.dumps(axes)
+            bodies.append(NS(Tag=i, Name='MODULE_%s_%04d' % (tile[0], i), OwningPart=ip,
+                             IsSheetBody=True, IsSolidBody=False, IsBlanked=False,
+                             GetStringUserAttribute=lambda key, n, a=attrs: a[key],
+                             GetFaces=lambda tag=i: [NS(Tag=tag)],
+                             GetEdges=lambda es=edges: es[::-1]))
+        with patch.object(nx.NXOpen, 'Edge', NS(EdgeType=NS(Linear=1)), create=True):
+            recovered = nx.read_box(ip, bodies[::-1], m, None)
+        self.check_seams(recovered, local)
 
-    def test_four_underside_pads_are_bonded_patches_with_local_thickness(self):
+    def test_four_underside_pads_replace_floor_once_with_local_thickness(self):
         pads = [((x, y, -depth), (x+12, y+12, 0))
                 for (x, y), depth in zip(itertools.product((8, 79), (8, 40)), (3, 4, 5, 6))]
         grid, _ = rebuild(BASE + pads)
+        grid.floor = 2.5
         plan = nx.plan_mesh(grid, 6., None)
-        owners = check_quad_connectivity(self, plan)
-        lengths = [0.] * len(pads)
-        for (a, b), elements in owners.items():
-            if {'FLOOR', 'FOOT'} != {plan['regions'][i] for i in elements}:
+        self.assertAlmostEqual(plan['area'], 21600.)
+        self.assertAlmostEqual(plan['foot_area'], 4*144.)
+        lengths = collections.Counter()
+        for (a, b), incident in owners(plan).items():
+            self.assertEqual(len(incident), 2)
+            if {'BOX', 'FOOT'} != {plan['regions'][i] for i in incident}:
                 continue
             p, q = [plan['points'][k] for k in (a, b)]
-            self.assertAlmostEqual(p[2], 1.25)
-            self.assertAlmostEqual(q[2], 1.25)
             pad, = [k for k, (lo, hi) in enumerate(pads)
                     if all(lo[j] <= u[j] <= hi[j] for u in (p, q) for j in (0, 1))]
+            self.assertEqual(p[2], 0.)
+            self.assertEqual(q[2], 0.)
             lengths[pad] += math.dist(p, q)
-            foot, = [i for i in elements if plan['regions'][i] == 'FOOT']
-            self.assertAlmostEqual(plan['thickness'][foot], 2.5-pads[pad][0][2])
-        for perimeter in lengths:
-            self.assertAlmostEqual(perimeter, 48.)
+            self.assertCountEqual([plan['thickness'][i] for i in incident], [2.5, -pads[pad][0][2]])
+        for k in range(4):
+            self.assertAlmostEqual(lengths[k], 48.)
 
-    def test_midsurface_extensions_do_not_double_count_pad_material(self):
-        # At a corner the two projected root extensions cover the same 5 mm.
+    def test_corner_and_stacked_pads_never_double_count_material(self):
         corner = [((-10, -10, 0), (0, 1, 5)), ((0, -10, 0), (1, 0, 5))]
-        # Along the side the 3 mm underside and 5 mm top layers add to 8 mm.
-        # Under the floor only 3 mm is added to the original 2.5 mm floor.
         stepped = [((-8, 8, -3), (4, 15, 0)), ((-8, 8, 0), (0, 15, 5)),
                    ((70, 12, -3), (85, 26, 0))]
-        for pads, expected in ((corner, {5.}), (stepped, {8., 5.5})):
+        for pads, expected in ((corner, {5.: 120.}), (stepped, {8.: 56., 3.: 238.})):
             with self.subTest(pads=pads):
-                grid, _ = rebuild(BASE + pads)
-                plan = nx.plan_mesh(grid, 8., None)
-                check_quad_connectivity(self, plan)
-                actual = {t for t, region in zip(plan['thickness'], plan['regions'])
-                          if region == 'FOOT'}
-                self.assertEqual(actual, expected)
+                plan = nx.plan_mesh(grid_for(pads), 8., None)
+                actual = collections.Counter()
+                for q, t, role in zip(plan['elements'], plan['thickness'], plan['regions']):
+                    if role == 'FOOT':
+                        a, b, c, d = (plan['points'][i] for i in q)
+                        actual[t] -= nx.cross(nx.delta(b, a), nx.delta(d, a))[2]
+                self.assertEqual(set(actual), set(expected))
+                for t in expected:
+                    self.assertAlmostEqual(actual[t], expected[t])
+
+    def test_reopened_sheet_overlap_missing_lid_and_inverted_normals_rejected(self):
+        grid = grid_for([])
+        tiles = nx.shell_tiles(grid)
+        role, axis, sign, lo, hi, t = tiles[0]
+        wrong = (role, axis, -sign, lo, hi, t)
+        for invalid in (tiles + tiles[:1], [x for x in tiles if not (x[1] == 2 and x[2] == 1)],
+                        [wrong] + tiles[1:]):
+            grid.tiles = invalid
+            with self.subTest(count=len(invalid)), self.assertRaises(RuntimeError):
+                nx.plan_mesh(grid, 8., None)
 
 
 if __name__ == '__main__':
