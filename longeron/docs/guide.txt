@@ -1,9 +1,9 @@
-﻿Longeron 2.6
+﻿Longeron 2.7
 
-1. Longeron_2.6.exe를 열고 Frame_assy.prt를 선택합니다.
+1. Longeron_2.7.exe를 열고 Frame_assy.prt를 선택합니다.
 2. 왼쪽 부품 목록에서 파일명을 한 번 눌러 미리 보고, 처리할 부품만 체크합니다.
-3. [일괄 이상화 실행]을 누릅니다. 각 부품의 *_i.prt가 입력 폴더에 저장됩니다.
-4. 왼쪽 부품명을 다시 누르면 원본 PRT와 해당 *_i.prt를 나란히 볼 수 있습니다.
+3. [일괄 이상화 실행]을 누릅니다. 분할한 *_split.prt와 셸 형상 *_i.prt가 입력 폴더에 저장됩니다.
+4. 왼쪽 부품명을 다시 누르면 위에서 원본과 *_i.prt를 비교하고 아래에서 분할 바디를 확인할 수 있습니다.
 5. [분할 바디]에서 경계와 개수를 확인하고, 셸 검토가 끝나면 [FEM 생성]을 누릅니다.
 
 *_split.prt  단차 제거 및 평면 분할을 마친 3D 바디입니다. NX에서 개별 바디를 선택할 수 있습니다.
@@ -29,15 +29,18 @@ NX를 찾지 못한 경우에만 NXBIN 폴더의 run_journal.exe를 선택합니
 높이 상한을 양수로 지정하면 각 구간의 최외곽면까지 누적 깊이가 그 값 이하인 곳만 채웁니다.
 면 이름이나 NX 문자열 속성 LONGERON_ROLE에 BOLT, THERMAL_CONTACT, INTERFACE, KEEP, RIB, WEB,
 VERTICAL_FLANGE 등을 지정한 영역은 유지합니다. LIGHT_WEIGHTING과 POCKET은 기본적으로 채웁니다.
+높이 제한이 없는 기본 설정에서는 양끝 단면이 일치하는 직선 레일의 국부 홈과 폭 일부 단차도 검사합니다.
+원본 재료가 전부 보존되고 보호면이 없을 때 복원합니다. 이때 폭에 따라 달라지는 CAD 두께는 thickness.csv에
+숫자 하나로 표시하지 않고 원본 두께 칸을 비워 두며 filled:variable을 기록합니다.
 명령행의 --preserve-lightening은 경량화 보호와 기본 최대 5 mm인 이전 통합 방식을 사용합니다.
 --limit 값은 mm이며 --no-merge는 단차 통합, --no-split은 솔리드 분할을 끕니다.
-  Longeron_2.6.exe --input "D:\CAD\Frame_assy.prt" --target "D:\CAD\top_rail_b.prt" --solid-only
+  Longeron_2.7.exe --input "D:\CAD\Frame_assy.prt" --target "D:\CAD\top_rail_b.prt" --solid-only
 --solid-only는 분할 솔리드까지 처리합니다. --rectified-only는 직각화만 처리합니다.
 보존 표시 위에 마우스를 올리면 위치와 사유가 표시됩니다.
 
 3D 분할과 셸 기준면
-단차를 제거하고 남은 모든 면의 평면을 연장해 전체 바디를 분할합니다. 제거한 경사면이나 바닥면은
-다시 삽입하지 않습니다. 원본과 직각화 경계의 축방향 위치 및 보강재 중심을 추가 절단면으로 사용합니다.
+3.7 정리 직후의 모든 원본 평면과 단차를 채운 뒤의 모든 평면을 연장해 바디를 분할합니다.
+채우기 전의 경사와 바닥 높이는 내부의 분할 기준으로만 남습니다. 원본과 직각화 경계의 축방향 위치 및 보강재 중심을 추가 절단면으로 사용합니다.
 법선이 반대인 중복 평면도 합칩니다. 외부에 닿기만 하는 평면은 절단 수가 0입니다.
 선택 부품의 단면을 인식할 수 없어도 닫힌 평면 솔리드라면 기존 평면으로 바디 분할을 시도합니다.
 이 경우 단차는 유지되고 자동 셸을 만들지 못한 부품은 FEM 대상에서 빠집니다.
@@ -58,9 +61,10 @@ FEM과 결과 기록
   assembly.csv, run.log, report.html   부품별 상태, 경고, 선택 근거 및 체적 변화
   rectification.csv, reopened_solid.csv   재구성 직후와 PRT 재개방 후의 전이 구간별 체적·위치·각도
   changes.csv, kept_steps.csv          처리 내역과 보존 구간별 사유. 보존 구간이 있을 때만 보존 목록 생성
+  original_faces.csv                  원본 바디·면 번호와 평면 번호, 법선, 실제 절단 수
   split_planes.csv, reopened_split.csv     절단 평면별 근거와 절단 횟수, 재개방 바디 수와 체적
   stations.csv, shell_planes.csv       솔리드와 셸 분할 위치, 평면 원점과 법선, 분할 근거
   shell_regions.csv, thickness.csv     셸 꼭짓점과 기준면, 전처리 후 단차 통합 전 국부 두께, 적용 두께와 오프셋
   mating.txt, quality.csv              공유 절점과 요소별 품질
 재료 기본값은 예시입니다. 실제 해석 전 물성, 단위, 두께와 오프셋, 변경 체적, 접합 및 경계조건을 검토하세요.
-실제 PRT와 FEM 저장에는 Windows와 NX가 필요합니다. 검증한 범위는 docs/verification_2.6.txt에 있습니다.
+실제 PRT와 FEM 저장에는 Windows와 NX가 필요합니다. 검증한 범위는 docs/verification_2.7.txt에 있습니다.

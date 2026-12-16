@@ -151,7 +151,11 @@ partial class Model {
      bool pocket=cfg.Square&&cfg.Replace&&!locked&&pair&&G.Eq(first.T,last.U);
      string why=!cfg.Square?"disabled":locked?"protected":pocket?"closed bevel":"uncertain";
      audit.Add("ramp",i,bevel,0,first.T,last.U,0,why);
-     if(cfg.Square&&!locked&&!pocket)audit.Warn("F"+(i+1)+" 경사 유지 @ "+G.F(first.A)+" mm");
+     if(cfg.Square&&!locked&&!pocket){
+      string at="F"+(i+1)+" x="+G.F(first.A)+" mm";
+      if(cfg.Flatten&&cfg.Replace)audit.Log(at+" · 직각화 생략, 평탄화 단계에서 후속 판정");
+      else audit.Warn(at+" · 경사 유지");
+     }
      j=end;continue;
     }
     var wall=LocateWall(w,i,facets,a.U,b.T,cfg.Position);

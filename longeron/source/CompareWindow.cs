@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -12,6 +13,7 @@ partial class MainWindow {
  Button[] modes;
  CheckBox pins;
  Label gestures;
+ LinkLabel splitFile;
  int mode=1;
  CompareBook live;
  readonly List<ComparePart> published=new List<ComparePart>();
@@ -29,22 +31,45 @@ partial class MainWindow {
     Btn(right,"QUAD",310,56,62,31,()=>Mode(4))};
   pins=Flag(right,"위치 표시",58,true,382,86);
   pins.CheckedChanged+=(s,e)=>{view.ShowMarks=pins.Checked;view.Invalidate();};
-  fit=Btn(right,"맞춤",480,56,58,31,()=>{view.ResetView();after.Invalidate();splitBodies.Invalidate();quads.Invalidate();});
+  fit=Btn(right,"맞춤",480,56,58,31,()=>view.ResetView());
   view=Add(right,new SceneView(),18,98,715,350);
   after=Add(right,new SceneView{Eye=view.Eye,OutputSide=true},18,98,715,350);
   splitBodies=Add(right,new SceneView{Eye=view.Eye,OutputSide=true},18,98,715,350);
   quads=Add(right,new SceneView{Eye=view.Eye,OutputSide=true},18,98,715,350);
+  var panes=new[]{view,after,splitBodies,quads};
+  view.Eye.Changed=()=>{foreach(var pane in panes)if(pane.Visible)pane.Invalidate();};
   gestures=TextAt(right,"왼쪽 드래그 회전     ·     오른쪽 드래그 이동     ·     휠 확대     ·     두 번 클릭 맞춤",18,440,715,24,false,8);
   stats=TextAt(right,"",18,410,715,30,true,9);stats.AutoEllipsis=true;
+  splitFile=Add(right,new LinkLabel{Text="분할 파일 위치 열기",Font=F(8.5f,true),LinkColor=teal,
+   TextAlign=ContentAlignment.MiddleRight,Visible=false},600,410,120,26);
+  splitFile.LinkClicked+=(s,e)=>RevealSplit();
+ }
+ void RevealSplit(){
+  string path=splitFile.Tag as string;
+  if(!File.Exists(path)){MessageBox.Show(this,"저장한 분할 PRT를 찾을 수 없습니다.","분할 파일 확인");return;}
+  // Select the actual published name, including any collision suffix.
+  try{
+   string explorer=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
+   Process.Start(new ProcessStartInfo(explorer,"/select,\""+Path.GetFullPath(path)+"\""){UseShellExecute=false});
+  }
+  catch(Exception ex){MessageBox.Show(this,ex.Message,"분할 파일 위치 열기");}
  }
  void PlaceViews(){
   int w=right.Width-36,h=right.Height-353;
+  bool stacked=mode==0&&splitBodies.HasData;
+  bool showSplit=stacked||mode==3;
   int span=mode==0?(w-8)/2:w;
-  view.Visible=mode==0||mode==1;after.Visible=mode==0||mode==2;splitBodies.Visible=mode==3;quads.Visible=mode==4;
+  int upper=stacked?h*2/5+20:h;
+  view.Visible=mode==0||mode==1;after.Visible=mode==0||mode==2;splitBodies.Visible=showSplit;quads.Visible=mode==4;
   view.Peer=mode==0?after:null;after.Peer=mode==0?view:null;
-  view.SetBounds(18,98,span,h);after.SetBounds(mode==0?18+span+8:18,98,span,h);
-  splitBodies.SetBounds(18,98,w,h);quads.SetBounds(18,98,w,h);
-  view.Invalidate();after.Invalidate();splitBodies.Invalidate();quads.Invalidate();
+  view.Compact=after.Compact=splitBodies.Compact=stacked;
+  view.SetBounds(18,98,span,upper);after.SetBounds(mode==0?18+span+8:18,98,span,upper);
+  int offset=stacked?upper+8:0;
+  splitBodies.SetBounds(18,98+offset,w,h-offset);quads.SetBounds(18,98,w,h);
+  splitFile.Visible=showSplit;
+  splitFile.SetBounds(right.Width-18-splitFile.Width,98+h,splitFile.Width,26);
+  stats.SetBounds(18,98+h,showSplit?w-splitFile.Width-8:w,26);
+  view.Eye.Changed();
  }
  void Mode(int next){
   modes[0].Enabled=view.HasData&&after.HasData;modes[1].Enabled=view.HasData;
@@ -57,12 +82,13 @@ partial class MainWindow {
    modes[i].BackColor=on?ink:Color.White;modes[i].ForeColor=on?Color.White:ink;
   }
   pins.Enabled=view.PinCount>0&&(mode==0||mode==1);
-  stats.Text=mode==3?splitInfo:mode==4?meshInfo:info;
+  stats.Text=mode==4?meshInfo:(mode==3||mode==0&&splitBodies.HasData)?splitInfo:info;
   PlaceViews();
  }
  void ClearViews(string msg){
   view.LoadScene(null,null,null,msg);
   after.LoadScene(null,null,null,"");splitBodies.LoadScene(null,null,null,"");quads.LoadScene(null,null,null,"");
+  splitFile.Tag=null;splitFile.AccessibleDescription="";
   info=meshInfo=splitInfo="";Mode(1);
  }
  void ShowAsset(SceneView pane,ReviewScene data,string title){
@@ -120,10 +146,9 @@ partial class MainWindow {
    view.Align(part.Orientation);after.Align(part.Orientation);
    if(HasSplit(part)){
     splitBodies.LoadSplit(part.Orientation,part.SplitBodies,"분할 바디   ·   "+Path.GetFileName(part.SplitPrt));
-    string count="솔리드 바디 "+part.SplitBodies.Count+"개";
-    info=count+"   /   "+info;
-    splitInfo=count+"   /   전체 면 "+part.SplitBodies.Sum(b=>b.Faces.Count)+"개   ·   "+
-     (part.Ready?"바디별 색상과 경계선 표시":"셸 저장 안 됨 · FEM 생성 불가");
+    splitFile.Tag=part.SplitPrt;splitFile.AccessibleDescription=part.SplitPrt;
+    splitInfo="단차 채움 "+part.MergedSteps+"곳   /   원본 면 "+part.OriginalFaces+"개   /   분할 바디 "+
+     part.SplitBodies.Count+"개"+(part.Ready?"":"   ·   셸 미저장");
    }
    if(!string.IsNullOrWhiteSpace(meshPart.Fem))try{
     quads.LoadScene(part.Orientation,null,meshPart.Display(),"QUAD   ·   "+Path.GetFileName(meshPart.Fem));
@@ -131,7 +156,8 @@ partial class MainWindow {
    }catch(Exception ex){log.AppendText(ex.Message+"\r\n");}
   }
   if(!view.HasData&&!after.HasData&&!splitBodies.HasData&&!quads.HasData)view.LoadScene(null,null,null,"비교 파일을 확인하세요");
-  Mode(quads.HasData&&!compare?4:splitBodies.HasData&&!after.HasData?3:0);
+  bool splitOnly=splitBodies.HasData&&(!view.HasData||!after.HasData);
+  Mode(quads.HasData&&!compare?4:splitOnly?3:0);
  }
  void FillResults(){
   bool femResult=active.Cfg!=null&&active.Cfg.CleanupMode==Settings.FemOnly;

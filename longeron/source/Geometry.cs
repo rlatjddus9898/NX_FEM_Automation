@@ -39,6 +39,7 @@ struct V {
 }
 class Face {
  public string Name;
+ public int SourceId;
  public List<V> P;
  public Face(string n,params V[] p){Name=n;P=p.ToList();}
  public V A{get{var a=new V();for(int i=2;i<P.Count;i++)a+=(P[i-1]-P[0]).Cross(P[i]-P[0]);return a*.5;}}
@@ -59,6 +60,112 @@ class Snap {
   }
   var key=Tuple.Create(x,y,z);if(!map.TryGetValue(key,out bucket))map[key]=bucket=new List<V>();
   bucket.Add(p);return p;
+ }
+}
+// NX returns an unordered set of edges for each planar face, including the
+// boundaries of cutouts. Recover cycles before making simple STEP polygons.
+static class PlanarLoops {
+ static bool OnSegment(V p,V a,V b){
+  V d=b-a;
+  double t=Math.Max(0,Math.Min(1,(p-a).Dot(d)/d.Dot(d)));
+  return p.Near(a+d*t);
+ }
+ static void Validate(List<Tuple<V,V>> edges,V n,string label){
+  for(int i=0;i<edges.Count;i++)for(int j=0;j<i;j++){
+   V a=edges[i].Item1,b=edges[i].Item2,c=edges[j].Item1,d=edges[j].Item2;
+   // Adjacent edges may touch at their shared endpoint, but cannot double back.
+   bool touch=(!a.Equals(c)&&!a.Equals(d)&&OnSegment(a,c,d))||
+              (!b.Equals(c)&&!b.Equals(d)&&OnSegment(b,c,d))||
+              (!c.Equals(a)&&!c.Equals(b)&&OnSegment(c,a,b))||
+              (!d.Equals(a)&&!d.Equals(b)&&OnSegment(d,a,b));
+   V u=n.Cross(b-a),v=n.Cross(d-c);
+   bool cross=!a.Equals(c)&&!a.Equals(d)&&!b.Equals(c)&&!b.Equals(d)&&
+     (c-a).Dot(u)*(d-a).Dot(u)<0&&(a-c).Dot(v)*(b-c).Dot(v)<0;
+   G.Require(!touch&&!cross,"면 경계 교차 또는 중첩 "+label);
+  }
+ }
+ static bool Inside(Face ring,V p,V u,V v){
+  bool inside=false;
+  foreach(var e in ring.Edges()){
+   V a=e.Item1-p,b=e.Item2-p;
+   double y=a.Dot(v),z=b.Dot(v);
+   if((y>0)!=(z>0)&&G.Mix(a.Dot(u),b.Dot(u),y/(y-z))>0)inside=!inside;
+  }
+  return inside;
+ }
+ public static List<Face> Read(string label,List<Tuple<V,V>> edges,Snap snap){
+  G.Require(edges.Count>=3,"면 경계 없음 "+label);
+  var links=new Dictionary<V,List<V>>();
+  Action<V,V> link=(a,b)=>{
+   if(!links.ContainsKey(a))links[a]=new List<V>();
+   G.Require(!a.Near(b)&&!links[a].Contains(b),"짧거나 중복된 모서리 "+label);
+   links[a].Add(b);
+  };
+  foreach(var edge in edges){link(edge.Item1,edge.Item2);link(edge.Item2,edge.Item1);}
+  G.Require(links.Values.All(neighbors=>neighbors.Count==2),"열린 면 또는 분기된 경계 "+label);
+  var rings=new List<Face>();
+  var seen=new HashSet<V>();
+  foreach(var edge in edges){
+   V start=edge.Item1;
+   if(seen.Contains(start))continue;
+   var points=new List<V>{start};seen.Add(start);
+   V prev=start,current=edge.Item2;
+   while(!current.Equals(start)){
+    G.Require(seen.Add(current),"경계 정점 중복 "+label);
+    points.Add(current);
+    var neighbors=links[current];
+    V next=neighbors[0].Equals(prev)?neighbors[1]:neighbors[0];
+    prev=current;current=next;
+   }
+   var ring=new Face(label,points.ToArray());
+   G.Require(ring.Area>1e-8,"면 경계 면적 오류 "+label);
+   rings.Add(ring);
+  }
+  Face outer=rings.OrderByDescending(f=>f.Area).First();
+  V n=outer.N,o=outer.P[0];
+  G.Require(links.Keys.All(p=>Math.Abs((p-o).Dot(n))<G.E),"비평면 경계 "+label);
+  Validate(edges,n,label);
+  if(rings.Count==1)return rings;
+
+  V u=outer.Edges().Select(e=>e.Item2-e.Item1).OrderByDescending(d=>d.Len).First().Unit;
+  V v=n.Cross(u).Unit;
+  double area=0;
+  foreach(var ring in rings){
+   G.Require(ring==outer||Inside(outer,ring.P[0],u,v),"분리된 면 경계 "+label);
+   int depth=rings.Count(other=>other!=ring&&Inside(other,ring.P[0],u,v));
+   area+=depth%2==0?ring.Area:-ring.Area;
+  }
+  // Between consecutive vertex stations, crossing order is invariant. Pair
+  // crossings by parity, so a hole subtracts material regardless of winding.
+  var levels=new List<double>();var x=new Dictionary<V,double>();
+  foreach(V p in links.Keys.OrderBy(q=>(q-o).Dot(u))){
+   double s=(p-o).Dot(u);
+   if(levels.Count==0||!G.Eq(levels.Last(),s))levels.Add(s);
+   x[p]=levels.Last();
+  }
+  Func<Tuple<V,V>,double,V> at=(edge,s)=>{
+   V a=edge.Item1,b=edge.Item2;
+   if(x[a]==s)return a;
+   if(x[b]==s)return b;
+   return a+(b-a)*((s-x[a])/(x[b]-x[a]));
+  };
+  var pieces=new List<Face>();
+  for(int i=1;i<levels.Count;i++){
+   double l=levels[i-1],r=levels[i],mid=(l+r)*.5;
+   var hits=edges.Where(e=>(x[e.Item1]<mid)!=(x[e.Item2]<mid))
+    .OrderBy(e=>(at(e,mid)-o).Dot(v)).ToList();
+   G.Require(hits.Count%2==0,"면 단면 교차수 오류 "+label);
+   for(int j=0;j<hits.Count;j+=2){
+    var low=hits[j];var high=hits[j+1];
+    V[] pts=new[]{at(low,l),at(low,r),at(high,r),at(high,l)}.Select(snap.Point).Distinct().ToArray();
+    var piece=new Face(label,pts).Orient(n);
+    G.Require(pts.Length>=3&&piece.Area>1e-8,"면 분해 공차 오류 "+label);
+    pieces.Add(piece);
+   }
+  }
+  G.Require(pieces.Count>0&&Math.Abs(pieces.Sum(f=>f.Area)-area)<Math.Max(G.E,area*1e-7),
+            "면 내부 경계 분해 면적 불일치 "+label);
+  return pieces;
  }
 }
 class Solid {
@@ -115,20 +222,21 @@ class Solid {
  }
  public static List<Solid> Read(string path){
   var snap=new Snap();var r=new List<Solid>();var edges=new List<Tuple<V,V>>();string label=null;
+  var subdivided=new HashSet<Solid>();int faceId=0;
   foreach(var ln in File.ReadLines(path).Concat(new[]{"END"})){
-   var a=ln.Split('|');if(a[0]=="E"){edges.Add(Tuple.Create(snap.Point(V.From(a[1])),snap.Point(V.From(a[2]))));continue;}
+   var a=ln.Split('|');if(a[0]=="E"){G.Require(label!=null,"면 이름 누락");edges.Add(Tuple.Create(snap.Point(V.From(a[1])),snap.Point(V.From(a[2]))));continue;}
    if(label!=null){
-    G.Require(edges.Count>=3,"면 경계 없음 "+label);
-    var loop=new List<V>{edges[0].Item1};V end=edges[0].Item2;edges.RemoveAt(0);
-    while(!end.Near(loop[0])){
-     int i=edges.FindIndex(e=>e.Item1.Near(end)||e.Item2.Near(end));G.Require(i>=0,"열린 면 "+label);
-     loop.Add(end);end=edges[i].Item1.Near(end)?edges[i].Item2:edges[i].Item1;edges.RemoveAt(i);
-    }
-    G.Require(edges.Count==0,"면 내부에 구멍 또는 추가 루프가 있습니다. 기존 정리 저널을 적용하세요. "+label);
-    r.Last().Faces.Add(new Face(label,loop.ToArray()));label=null;
+    var pieces=PlanarLoops.Read(label,edges,snap);
+    faceId++;
+    foreach(var face in pieces)face.SourceId=faceId;
+    if(pieces.Count>1)subdivided.Add(r.Last());
+    r.Last().Faces.AddRange(pieces);edges.Clear();label=null;
    }
-   if(a[0]=="B")r.Add(new Solid(a[1]));else if(a[0]=="F")label=a[1];else if(a[0]!="END")throw new InvalidDataException("알 수 없는 형상 레코드");
+   if(a[0]=="B"){r.Add(new Solid(a[1]));faceId=0;}
+   else if(a[0]=="F"){G.Require(r.Count>0,"솔리드 이름 누락");label=a[1];}
+   else if(a[0]!="END")throw new InvalidDataException("알 수 없는 형상 레코드");
   }
+  foreach(var s in subdivided)s.Conform();
   G.Require(r.Count>0,"솔리드가 없습니다.");foreach(var s in r)s.Check();return r;
  }
 }

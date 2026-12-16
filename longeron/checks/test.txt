@@ -77,148 +77,174 @@ ok 76 split of a fused section retains a connected L in each interval
 ok 77 partial thermal label protects the complete affected ramp
 ok 78 partial-width relief must not be extrapolated to a full-width step
 ok 79 rotated miter on one solid with two width changes inside the ramps
-ok 80 miter 120 degree solid: fill named 8/4/8 relief without mutating source or squared solid
-ok 81 miter outer skin leaves only two end walls and accounts for added solid volume
-ok 82 miter re-read is idempotent
-ok 83 miter merge off, preservation mode and explicit inclusive height limit
-ok 84 direct corner 120 degree solid: fill named 8/4/8 relief without mutating source or squared solid
-ok 85 direct corner outer skin leaves only two end walls and accounts for added solid volume
-ok 86 direct corner re-read is idempotent
-ok 87 direct corner merge off, preservation mode and explicit inclusive height limit
-ok 88 both flanges level independently across repeated, unmarked, short, deep and terminal steps
-ok 89 outer fill crosses a rib footprint while retaining its solid and true width kinks
-ok 90 LIGHT THERMAL_CONTACT separates neighboring datum planes
-ok 91 BOLT separates neighboring datum planes
-ok 92 KEEP separates neighboring datum planes
-ok 93 VERTICAL_FLANGE separates neighboring datum planes
-ok 94 STIFFENER separates neighboring datum planes
-ok 95 reject an extension that would invert a tapered tip
-ok 96 only exterior support planes leave a rectangular solid intact
-ok 97 coincident and tangent planes merge, oblique plane through existing edges cuts both halves
-ok 98 planes of a remote body extend through the complete first solid
-ok 99 non-rail solids split by every existing plane without claiming flange removal
-ok 100 rotated 120 degree ribbed L partitions into twenty flange cells and two web cells
-ok 101 all face and station planes become physical boundaries with no straddling solids
-ok 102 reordered split bodies match while a missing piece replaced by a duplicate is rejected
-ok 103 90 deg axis aligned angle, length, rib
-ok 104 90 deg axis aligned four ramps, volume
-ok 105 90 deg axis aligned tagged and untagged steps removed, LIGHT kept
-ok 106 90 deg axis aligned no residual step cuts
-ok 107 90 deg axis aligned ref 0 all QUAD
-ok 108 90 deg axis aligned ref 1 all QUAD
-ok 109 90 deg axis aligned ref 2 all QUAD
-ok 110 90 deg rotated angle, length, rib
-ok 111 90 deg rotated four ramps, volume
-ok 112 90 deg rotated tagged and untagged steps removed, LIGHT kept
-ok 113 90 deg rotated no residual step cuts
-ok 114 90 deg rotated ref 0 all QUAD
-ok 115 90 deg rotated ref 1 all QUAD
-ok 116 90 deg rotated ref 2 all QUAD
-ok 117 120 deg axis aligned angle, length, rib
-ok 118 120 deg axis aligned four ramps, volume
-ok 119 120 deg axis aligned tagged and untagged steps removed, LIGHT kept
-ok 120 120 deg axis aligned no residual step cuts
-ok 121 120 deg axis aligned ref 0 all QUAD
-ok 122 120 deg axis aligned ref 1 all QUAD
-ok 123 120 deg axis aligned ref 2 all QUAD
-ok 124 120 deg rotated angle, length, rib
-ok 125 120 deg rotated four ramps, volume
-ok 126 120 deg rotated tagged and untagged steps removed, LIGHT kept
-ok 127 120 deg rotated no residual step cuts
-ok 128 120 deg rotated ref 0 all QUAD
-ok 129 120 deg rotated ref 1 all QUAD
-ok 130 120 deg rotated ref 2 all QUAD
-ok 131 103 deg axis aligned angle, length, rib
-ok 132 103 deg axis aligned four ramps, volume
-ok 133 103 deg axis aligned tagged and untagged steps removed, LIGHT kept
-ok 134 103 deg axis aligned no residual step cuts
-ok 135 103 deg axis aligned ref 0 all QUAD
-ok 136 103 deg axis aligned ref 1 all QUAD
-ok 137 103 deg axis aligned ref 2 all QUAD
-ok 138 103 deg rotated angle, length, rib
-ok 139 103 deg rotated four ramps, volume
-ok 140 103 deg rotated tagged and untagged steps removed, LIGHT kept
-ok 141 103 deg rotated no residual step cuts
-ok 142 103 deg rotated ref 0 all QUAD
-ok 143 103 deg rotated ref 1 all QUAD
-ok 144 103 deg rotated ref 2 all QUAD
-ok 145 135 deg axis aligned angle, length, rib
-ok 146 135 deg axis aligned four ramps, volume
-ok 147 135 deg axis aligned tagged and untagged steps removed, LIGHT kept
-ok 148 135 deg axis aligned no residual step cuts
-ok 149 135 deg axis aligned ref 0 all QUAD
-ok 150 135 deg axis aligned ref 1 all QUAD
-ok 151 135 deg axis aligned ref 2 all QUAD
-ok 152 135 deg rotated angle, length, rib
-ok 153 135 deg rotated four ramps, volume
-ok 154 135 deg rotated tagged and untagged steps removed, LIGHT kept
-ok 155 135 deg rotated no residual step cuts
-ok 156 135 deg rotated ref 0 all QUAD
-ok 157 135 deg rotated ref 1 all QUAD
-ok 158 135 deg rotated ref 2 all QUAD
-ok 159 75 deg axis aligned angle, length, rib
-ok 160 75 deg axis aligned four ramps, volume
-ok 161 75 deg axis aligned tagged and untagged steps removed, LIGHT kept
-ok 162 75 deg axis aligned no residual step cuts
-ok 163 75 deg axis aligned ref 0 all QUAD
-ok 164 75 deg axis aligned ref 1 all QUAD
-ok 165 75 deg axis aligned ref 2 all QUAD
-ok 166 75 deg rotated angle, length, rib
-ok 167 75 deg rotated four ramps, volume
-ok 168 75 deg rotated tagged and untagged steps removed, LIGHT kept
-ok 169 75 deg rotated no residual step cuts
-ok 170 75 deg rotated ref 0 all QUAD
-ok 171 75 deg rotated ref 1 all QUAD
-ok 172 75 deg rotated ref 2 all QUAD
-ok 173 maximum step limit applied
-ok 174 merge disabled
-ok 175 rectify disabled
-ok 176 midpoint differs from volume method
-ok 177 each split patch is a separate four-sided sheet
-ok 178 saved and reloaded split geometry, thickness, orientation and offsets
-ok 179 matching GRID chains on entire edges, including three-way rib
-ok 180 reject zero-thickness saved patch
-ok 181 point contact alone does not create a joint
-ok 182 reject duplicate split faces
-ok 183 disabled ties create a rejected, disconnected mesh
-ok 184 strict threshold rejects elements
-ok 185 triangular rib quad subdivision
-ok 186 uniform unrestrained Auto reference
-ok 187 reject open solid
-ok 188 staged run stops after replace
-ok 189 missing NX logged, verified outputs retained
-ok 190 3.7 PRT promote defaults
-ok 191 relative PRT uses its own parent
-ok 192 new PRT refreshes search folder
-ok 193 pair keeps input and nested component folders
-ok 194 STEP uses input folder
-ok 195 demo and standalone poly have no CAD references
-ok 196 STEP/STP dispatch
-ok 197 NX independent demo/POLY
-ok 198 bypass for precleaned PRT
-ok 199 3.7 standalone modes
-ok 200 reject invalid 3.7 mode or limits
-ok 201 reject invalid 3.7 mode or limits
-ok 202 reject invalid 3.7 mode or limits
-ok 203 reject invalid 3.7 mode or limits
-ok 204 reject invalid 3.7 mode or limits
-ok 205 no implicit selection, duplicate or parent
-ok 206 preview matches exact path, not basename
-ok 207 missing mesh does not shift following previews
-ok 208 missing and already idealized references unavailable
-ok 209 empty checklist blocked before NX
-ok 210 checklist filters only eligible full paths
-ok 211 modified part requires refresh
-ok 212 standalone part selected directly
-ok 213 review reads only final before+after assets
-ok 214 invalid review header
-ok 215 ignore uncommitted live row
-ok 216 draft uses .d and no result
-ok 217 idle read and draft exclusion
-ok 218 replace draft with final pair
-ok 219 preview never exposes a result
-ok 220 explicit same geometry flag
-ok 221 failed output never shown
-ok 222 do not match same basename
-ok 223 Windows path comparison
-PASS: 223 checks
+ok 80 compound and repeated V reliefs fill to the real land, with analytic added volume
+ok 81 re-read filled V solid without ramps, residual lightening labels or source edits
+ok 82 a depth cap retains the entire deep bevel and fills only the shallower V
+ok 83 V relief respects no-square
+ok 84 V relief respects no-merge
+ok 85 V relief respects preserve-lightening
+ok 86 constant width partial shoulders, a low land and both end transitions are leveled without shifting width knots
+ok 87 tapered direct corner partial shoulders, a low land and both end transitions are leveled without shifting width knots
+ok 88 preserve unsupported taper, raised crown or protected bevel: 8LIGHT
+ok 89 preserve unsupported taper, raised crown or protected bevel: 8/8/10/8
+ok 90 preserve unsupported taper, raised crown or protected bevel: 8/8/4LIGHT RIB/8
+ok 91 preserve unsupported taper, raised crown or protected bevel: 8CONTACT/8/4/8
+ok 92 miter 120 degree solid: fill named 8/4/8 relief without mutating source or squared solid
+ok 93 miter outer skin leaves only two end walls and accounts for added solid volume
+ok 94 miter re-read is idempotent
+ok 95 miter merge off, preservation mode and explicit inclusive height limit
+ok 96 direct corner 120 degree solid: fill named 8/4/8 relief without mutating source or squared solid
+ok 97 direct corner outer skin leaves only two end walls and accounts for added solid volume
+ok 98 direct corner re-read is idempotent
+ok 99 direct corner merge off, preservation mode and explicit inclusive height limit
+ok 100 both flanges level independently across repeated, unmarked, short, deep and terminal steps
+ok 101 outer fill crosses a rib footprint while retaining its solid and true width kinks
+ok 102 LIGHT THERMAL_CONTACT separates neighboring datum planes
+ok 103 BOLT separates neighboring datum planes
+ok 104 KEEP separates neighboring datum planes
+ok 105 VERTICAL_FLANGE separates neighboring datum planes
+ok 106 STIFFENER separates neighboring datum planes
+ok 107 reject an extension that would invert a tapered tip
+ok 108 both removed ramps and the floor cut the filled volume together with axial stations
+ok 109 slender rail merges equivalent planes over its actual width and retains a resolvable narrow slab
+ok 110 distinct shallow intersections retain both thin wedges
+ok 111 only exterior support planes leave a rectangular solid intact
+ok 112 coincident and tangent planes merge, oblique plane through existing edges cuts both halves
+ok 113 planes of a remote body extend through the complete first solid
+ok 114 non-rail solids split by every existing plane without claiming flange removal
+ok 115 rotated 120 degree ribbed L partitions into twenty flange cells and two web cells
+ok 116 all face and station planes become physical boundaries with no straddling solids
+ok 117 reordered split bodies match while a missing piece replaced by a duplicate is rejected
+ok 118 nested island alternates polygon material independently of loop winding
+ok 119 rotated closed plate with two through apertures retains area, outward normals and source face IDs
+ok 120 through apertures survive all-plane body splitting
+ok 121 open, dangling and duplicate edges rejected
+ok 122 self-intersection, crossing holes and touching loops rejected
+ok 123 disjoint outer loops and nonplanar inner loops rejected
+ok 124 variable thickness across width: both ends certify full-height L sweep
+ok 125 partial-width relief is filled to 8 mm and the 120 degree corner survives
+ok 126 end sweep respects disabled or limited recovery
+ok 127 marked contact excludes inferred material
+ok 128 width bulge outside the end sweep is retained
+ok 129 90 deg axis aligned angle, length, rib
+ok 130 90 deg axis aligned four ramps, volume
+ok 131 90 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 132 90 deg axis aligned no residual step cuts
+ok 133 90 deg axis aligned ref 0 all QUAD
+ok 134 90 deg axis aligned ref 1 all QUAD
+ok 135 90 deg axis aligned ref 2 all QUAD
+ok 136 90 deg rotated angle, length, rib
+ok 137 90 deg rotated four ramps, volume
+ok 138 90 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 139 90 deg rotated no residual step cuts
+ok 140 90 deg rotated ref 0 all QUAD
+ok 141 90 deg rotated ref 1 all QUAD
+ok 142 90 deg rotated ref 2 all QUAD
+ok 143 120 deg axis aligned angle, length, rib
+ok 144 120 deg axis aligned four ramps, volume
+ok 145 120 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 146 120 deg axis aligned no residual step cuts
+ok 147 120 deg axis aligned ref 0 all QUAD
+ok 148 120 deg axis aligned ref 1 all QUAD
+ok 149 120 deg axis aligned ref 2 all QUAD
+ok 150 120 deg rotated angle, length, rib
+ok 151 120 deg rotated four ramps, volume
+ok 152 120 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 153 120 deg rotated no residual step cuts
+ok 154 120 deg rotated ref 0 all QUAD
+ok 155 120 deg rotated ref 1 all QUAD
+ok 156 120 deg rotated ref 2 all QUAD
+ok 157 103 deg axis aligned angle, length, rib
+ok 158 103 deg axis aligned four ramps, volume
+ok 159 103 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 160 103 deg axis aligned no residual step cuts
+ok 161 103 deg axis aligned ref 0 all QUAD
+ok 162 103 deg axis aligned ref 1 all QUAD
+ok 163 103 deg axis aligned ref 2 all QUAD
+ok 164 103 deg rotated angle, length, rib
+ok 165 103 deg rotated four ramps, volume
+ok 166 103 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 167 103 deg rotated no residual step cuts
+ok 168 103 deg rotated ref 0 all QUAD
+ok 169 103 deg rotated ref 1 all QUAD
+ok 170 103 deg rotated ref 2 all QUAD
+ok 171 135 deg axis aligned angle, length, rib
+ok 172 135 deg axis aligned four ramps, volume
+ok 173 135 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 174 135 deg axis aligned no residual step cuts
+ok 175 135 deg axis aligned ref 0 all QUAD
+ok 176 135 deg axis aligned ref 1 all QUAD
+ok 177 135 deg axis aligned ref 2 all QUAD
+ok 178 135 deg rotated angle, length, rib
+ok 179 135 deg rotated four ramps, volume
+ok 180 135 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 181 135 deg rotated no residual step cuts
+ok 182 135 deg rotated ref 0 all QUAD
+ok 183 135 deg rotated ref 1 all QUAD
+ok 184 135 deg rotated ref 2 all QUAD
+ok 185 75 deg axis aligned angle, length, rib
+ok 186 75 deg axis aligned four ramps, volume
+ok 187 75 deg axis aligned tagged and untagged steps removed, LIGHT kept
+ok 188 75 deg axis aligned no residual step cuts
+ok 189 75 deg axis aligned ref 0 all QUAD
+ok 190 75 deg axis aligned ref 1 all QUAD
+ok 191 75 deg axis aligned ref 2 all QUAD
+ok 192 75 deg rotated angle, length, rib
+ok 193 75 deg rotated four ramps, volume
+ok 194 75 deg rotated tagged and untagged steps removed, LIGHT kept
+ok 195 75 deg rotated no residual step cuts
+ok 196 75 deg rotated ref 0 all QUAD
+ok 197 75 deg rotated ref 1 all QUAD
+ok 198 75 deg rotated ref 2 all QUAD
+ok 199 maximum step limit applied
+ok 200 merge disabled
+ok 201 rectify disabled
+ok 202 midpoint differs from volume method
+ok 203 each split patch is a separate four-sided sheet
+ok 204 saved and reloaded split geometry, thickness, orientation and offsets
+ok 205 matching GRID chains on entire edges, including three-way rib
+ok 206 reject zero-thickness saved patch
+ok 207 point contact alone does not create a joint
+ok 208 reject duplicate split faces
+ok 209 disabled ties create a rejected, disconnected mesh
+ok 210 strict threshold rejects elements
+ok 211 triangular rib quad subdivision
+ok 212 uniform unrestrained Auto reference
+ok 213 reject open solid
+ok 214 staged run stops after replace
+ok 215 missing NX logged, verified outputs retained
+ok 216 3.7 PRT promote defaults
+ok 217 relative PRT uses its own parent
+ok 218 new PRT refreshes search folder
+ok 219 pair keeps input and nested component folders
+ok 220 STEP uses input folder
+ok 221 demo and standalone poly have no CAD references
+ok 222 STEP/STP dispatch
+ok 223 NX independent demo/POLY
+ok 224 bypass for precleaned PRT
+ok 225 3.7 standalone modes
+ok 226 reject invalid 3.7 mode or limits
+ok 227 reject invalid 3.7 mode or limits
+ok 228 reject invalid 3.7 mode or limits
+ok 229 reject invalid 3.7 mode or limits
+ok 230 reject invalid 3.7 mode or limits
+ok 231 no implicit selection, duplicate or parent
+ok 232 preview matches exact path, not basename
+ok 233 missing mesh does not shift following previews
+ok 234 missing and already idealized references unavailable
+ok 235 empty checklist blocked before NX
+ok 236 checklist filters only eligible full paths
+ok 237 modified part requires refresh
+ok 238 standalone part selected directly
+ok 239 review reads only final before+after assets
+ok 240 invalid review header
+ok 241 ignore uncommitted live row
+ok 242 draft uses .d and no result
+ok 243 idle read and draft exclusion
+ok 244 replace draft with final pair
+ok 245 preview never exposes a result
+ok 246 explicit same geometry flag
+ok 247 failed output never shown
+ok 248 do not match same basename
+ok 249 Windows path comparison
+PASS: 249 checks

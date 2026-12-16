@@ -220,6 +220,7 @@ elif mode in ('rectify','split'):
     splitting=mode=='split'
     stem='split' if splitting else 'rectified'
     prefix='split_' if splitting else 'solid_'
+    if not splitting and case.startswith('optional_'):prefix='optional_'
     fault=case[len(prefix):] if case.startswith(prefix) else ''
     assert not any(P(name).exists() for name in (
         '05_sheets.step','shell.map','nx_mesh.txt','06_longeron.bdf',stem+'.poly',mode+'.ok'))
@@ -231,6 +232,9 @@ elif mode in ('rectify','split'):
     assert bodies>0 and step.count('MANIFOLD_SOLID_BREP(')==bodies and 'OPEN_SHELL(' not in step
     original=P('source.poly').read_text(encoding='utf-8-sig')
     if not splitting:assert expected!=original
+    if fault=='runner':
+        print('Simulated NX failure during '+mode, file=sys.stderr)
+        sys.exit(7)
     if fault=='original':
         expected=original
     elif fault=='retained':

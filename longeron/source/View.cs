@@ -11,15 +11,16 @@ partial class SceneView : Control {
  V pivot,a,d,n;
  internal class Camera {
   internal double roll=.73,turn=.25,zoom=1,dx,dy;
+  internal Action Changed;
   public void Reset(){roll=.73;turn=.25;zoom=1;dx=dy=0;}
  }
  public Camera Eye=new Camera();
  public SceneView Peer;
- public bool ShowMarks=true,OutputSide;
+ public bool ShowMarks=true,OutputSide,Compact;
  public bool HasData{get{return polys.Count>0;}}
  public int PinCount{get{return marks.Count;}}
- const double tilt=.40;
- void UpdateView(){Invalidate();if(Peer!=null)Peer.Invalidate();}
+ double CenterY{get{return Height*.5+(Compact&&split?11:0);}}
+ void UpdateView(){if(Eye.Changed!=null)Eye.Changed();else Invalidate();}
  public void Align(Model m){
   if(m==null){a=new V(1,0,0);d=new V(0,1,0);n=new V(0,0,1);}
   else{a=m.A;d=m.W[0].D;n=m.A.Cross(d);if(n.Dot(m.W[1].D)<0)n=-n;}
@@ -27,10 +28,11 @@ partial class SceneView : Control {
  void DrawCaption(Graphics g){
   var flags=TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter;
   int w=Math.Min(Width-20,TextRenderer.MeasureText(Label,Font).Width+23);
-  using(var bg=new SolidBrush(Color.FromArgb(242,255,255,255)))g.FillRectangle(bg,10,9,w,29);
+  int y=Compact?4:9,h=Compact?23:29;
+  using(var bg=new SolidBrush(Color.FromArgb(242,255,255,255)))g.FillRectangle(bg,10,y,w,h);
   Color ink=OutputSide?Color.FromArgb(0,112,102):Color.FromArgb(37,76,108);
-  using(var accent=new SolidBrush(ink))g.FillRectangle(accent,10,9,4,29);
-  TextRenderer.DrawText(g,Label,Font,new Rectangle(20,9,w-12,29),ink,flags);
+  using(var accent=new SolidBrush(ink))g.FillRectangle(accent,10,y,4,h);
+  TextRenderer.DrawText(g,Label,Font,new Rectangle(20,y,w-12,h),ink,flags);
  }
  Point start;bool drag;
  public string Label="";public bool IsMesh;
@@ -40,7 +42,7 @@ partial class SceneView : Control {
   MouseMove+=(s,e)=>{if(!drag)return;if(e.Button==MouseButtons.Right||e.Button==MouseButtons.Middle){Eye.dx+=e.X-start.X;Eye.dy+=e.Y-start.Y;}
    else{Eye.turn+=(e.X-start.X)*.008;Eye.roll+=(e.Y-start.Y)*.012;}start=e.Location;UpdateView();};
   MouseWheel+=(s,e)=>{double z=Math.Max(.25,Math.Min(36,Eye.zoom*Math.Pow(1.14,e.Delta/120.0)));
-   Eye.dx+=(e.X-Width*.5-Eye.dx)*(1-z/Eye.zoom);Eye.dy+=(e.Y-Height*.5-Eye.dy)*(1-z/Eye.zoom);
+   Eye.dx+=(e.X-Width*.5-Eye.dx)*(1-z/Eye.zoom);Eye.dy+=(e.Y-CenterY-Eye.dy)*(1-z/Eye.zoom);
    Eye.zoom=z;UpdateView();};
   DoubleClick+=(s,e)=>ResetView();
  }
@@ -108,7 +110,7 @@ partial class SceneView : Control {
    return;
   }
   using(var pen=new Pen(Color.FromArgb(222,232,237)))for(int x=w/2%24;x<w;x+=24)for(int y=h/2%24;y<h;y+=24)g.DrawLine(pen,x,y,x+.7f,y);
-  double roll=Eye.roll,turn=Eye.turn,zoom=Eye.zoom;
+  double roll=Eye.roll,turn=Eye.turn,zoom=Eye.zoom,tilt=Compact?.065:.40;
   double cr=Math.Cos(roll),sr=Math.Sin(roll),ct=Math.Cos(turn),st=Math.Sin(turn);
   V up=d*(-sr)+n*cr,toward=d*cr+n*sr,side=a*ct-toward*st,front=a*st+toward*ct;
   V xdir=side*Math.Cos(tilt)-up*Math.Sin(tilt),ydir=side*Math.Sin(tilt)+up*Math.Cos(tilt);
@@ -116,17 +118,23 @@ partial class SceneView : Control {
   V origin=Peer!=null&&OutputSide?Peer.pivot:pivot;
   // Use the same projection, union of extents and pixel scale on both sides.
   for(int k=0;k<(Peer==null?1:2);k++){
+   // Split and input geometry use the pixel depth buffer, never painter sorting.
+   bool sort=k==0&&!split&&!review;
    foreach(var tile in k==0?polys:Peer.polys){
     double z=0;
     foreach(var pt in tile.P){V q=pt-origin;
-     double x=q.Dot(xdir),y=q.Dot(ydir);z+=q.Dot(front);
+     double x=q.Dot(xdir),y=q.Dot(ydir);if(sort)z+=q.Dot(front);
      xmin=Math.Min(xmin,x);xmax=Math.Max(xmax,x);ymin=Math.Min(ymin,y);ymax=Math.Max(ymax,y);
     }
-    if(k==0)tile.Z=z/tile.P.Length;
+    if(sort)tile.Z=z/tile.P.Length;
    }
   }
-  double scale=zoom*Math.Min((w-42)/Math.Max(.001,xmax-xmin),(h-88)/Math.Max(.001,ymax-ymin));if(scale<=0)return;
-  Func<V,PointF> px=q=>new PointF((float)(w*.5+Eye.dx+((q-origin).Dot(xdir)-(xmax+xmin)/2)*scale),(float)(h*.5+Eye.dy-((q-origin).Dot(ydir)-(ymax+ymin)/2)*scale));
+  // Stacked previews reserve room for the top labels and the two legends.
+  // The lower split viewport needs no legend, so give its space to the part.
+  int margin=Compact?(split?38:60):88;
+  double scale=zoom*Math.Min((w-(Compact?26:42))/Math.Max(.001,xmax-xmin),(h-margin)/Math.Max(.001,ymax-ymin));if(scale<=0)return;
+  double cx=w*.5+Eye.dx,cy=CenterY+Eye.dy;
+  Func<V,PointF> px=q=>new PointF((float)(cx+((q-origin).Dot(xdir)-(xmax+xmin)/2)*scale),(float)(cy-((q-origin).Dot(ydir)-(ymax+ymin)/2)*scale));
   if(split){Surface(g,px,front,(front+a*.48+n*.72).Unit);DrawCaption(g);return;}
   if(review){PaintReview(g,px,front,h);return;}
   Color[] palette={Color.FromArgb(84,177,177),Color.FromArgb(104,151,196),Color.FromArgb(245,171,72),Color.FromArgb(168,211,206),Color.FromArgb(152,101,195),Color.FromArgb(222,78,66),Color.FromArgb(47,99,121)};

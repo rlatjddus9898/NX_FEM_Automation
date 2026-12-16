@@ -17,61 +17,105 @@ partial class Model {
   audit.Warn("F"+(i+1)+" x="+G.F(s.A)+" ~ "+G.F(s.B)+" mm · 단차 유지 · "+reason);
  }
  static double ReplacePlane(Wing wing,Span s,int i,double outer,Audit audit){
-  if(outer-s.T<=G.E)return 0;
+  double low=Math.Min(s.T,s.U);
+  if(outer-low<=G.E)return 0;
+  G.Require(Math.Max(s.T,s.U)<=outer+G.E,"최외곽 평면을 넘어선 돌출부는 채울 수 없습니다.");
   double delta=wing.Integrate(s.A,s.B,x=>outer)-wing.Integrate(s.A,s.B,s.H);
-  audit.Add("replace",i,s,s.A,s.T,outer,delta,"최외곽 평면 · 법선 거리 "+G.F(outer-s.T)+" mm");
+  string original=s.Flat?G.F(s.T):"경사 "+G.F(s.T)+" ~ "+G.F(s.U);
+  audit.Add("replace",i,s,s.A,low,outer,delta,original+" mm · 최외곽 평면까지 최대 법선 거리 "+G.F(outer-low)+" mm");
   audit.Merges++;audit.AddedVolume+=delta;
-  audit.Log("F"+(i+1)+" x="+G.F(s.A)+" ~ "+G.F(s.B)+" mm · 단차 통합 "+G.F(s.T)+" → "+G.F(outer)+" mm");
+  audit.Log("F"+(i+1)+" x="+G.F(s.A)+" ~ "+G.F(s.B)+" mm · 단차 통합 "+original+" → "+G.F(outer)+" mm");
   // Rebuild both lateral surfaces and trim the end walls at this level
   // in Model.Make. Removing a redundant station removes its step wall.
   s.T=s.U=outer;s.Tag="MERGED";s.Src=null;
   return delta;
  }
- // Each connected strip of parallel outer faces has its own datum.
+ // Rectify needs two matching flat lands. A V-shaped pocket, a partial
+ // bevel ending at a vertical shoulder, or a run reaching a physical end
+ // can instead be filled directly. Only an actual flat land sets the datum.
+ static bool[] Fillable(Wing w,bool square){
+  var p=w.Profile;
+  var use=p.Select(s=>!s.Locked&&Landing(w,s)).ToArray();
+  if(!square)return use;
+  for(int k=0;k<p.Count;k++){
+   if(p[k].Flat)continue;
+   int first=k;
+   while(k+1<p.Count&&!p[k+1].Flat&&G.Eq(p[k].B,p[k+1].A))k++;
+   bool left=first>0&&use[first-1]&&G.Eq(p[first-1].B,p[first].A);
+   bool right=k+1<p.Count&&use[k+1]&&G.Eq(p[k].B,p[k+1].A);
+   // A contact, gap or invalid neighboring face is never a rail end.
+   if((!left&&!right)||(!left&&first>0)||(!right&&k+1<p.Count))continue;
+   double datum=Math.Max(left?p[first-1].T:0,right?p[k+1].T:0);
+   // The low land next to an end bevel can itself be a stepped floor.
+   // Find its outer land without crossing a lock or another incline.
+   if(!left||!right){
+    int dir=left?-1:1;
+    for(int j=left?first-1:k+1;j>=0&&j<p.Count&&use[j]&&p[j].Flat;j+=dir){
+     if(!G.Eq(dir<0?p[j].B:p[j].A,dir<0?p[j+1].A:p[j-1].B))break;
+     datum=Math.Max(datum,p[j].T);
+    }
+   }
+   bool safe=true;
+   for(int j=first;j<=k;j++)if(p[j].Locked||Math.Max(p[j].T,p[j].U)>datum+G.E)safe=false;
+   if(safe)for(int j=first;j<=k;j++)use[j]=true;
+  }
+  return use;
+ }
+ // Each connected strip of editable outer faces has its own datum.
  // Transverse webs attach to the unchanged inner planes. Their presence
  // does not prevent extending the outer skin across a weight relief.
  static void FlattenSteps(Wing w,int i,Settings cfg,Audit audit){
-  var p=w.Profile;
+  var p=w.Profile;var use=Fillable(w,cfg.Square);
   int relief=0,assembly=0,other=0;double added=0;
   for(int first=0;first<p.Count;){
    var start=p[first];
-   if(start.Locked||!Landing(w,start)){
+   if(!use[first]){
     KeepStep(audit,i,start,start.U,start.Locked?"체결·방열·보강 등 보호면":"평행 기준면을 확정할 수 없는 경사",!start.Locked);
     first++;continue;
    }
-   int last=first;double outer=start.T;
-   while(last+1<p.Count&&G.Eq(p[last].B,p[last+1].A)&&!p[last+1].Locked&&Landing(w,p[last+1])){
-    last++;outer=Math.Max(outer,p[last].T);
+   int last=first;double outer=start.Flat?start.T:0;
+   while(last+1<p.Count&&G.Eq(p[last].B,p[last+1].A)&&use[last+1]){
+    last++;if(p[last].Flat)outer=Math.Max(outer,p[last].T);
    }
    bool changed=false;
    for(int k=first;k<=last;k++){
-    var s=p[k];double depth=outer-s.T;
+    // Treat a compound bevel as one feature. Never fill the shallow
+    // facets of a V and leave an isolated deep facet in its center.
+    int from=k;
+    double low=Math.Min(p[k].T,p[k].U);
+    while(!p[k].Flat&&k<last&&!p[k+1].Flat){
+     k++;low=Math.Min(low,Math.Min(p[k].T,p[k].U));
+    }
+    double depth=outer-low;
     if(depth<=G.E)continue;
+    var region=from==k?p[k]:new Span(p[from].A,p[k].B,low,low);
     // A positive limit always applies to the final elevation, even when
     // several smaller steps lead there. Zero means unlimited in this mode.
     if(cfg.StepLimit>0&&depth>cfg.StepLimit+1e-8){
-     KeepStep(audit,i,s,outer,"법선 거리 "+G.F(depth)+" mm · 한계 "+G.F(cfg.StepLimit)+" mm 초과",true);
+     KeepStep(audit,i,region,outer,"법선 거리 "+G.F(depth)+" mm · 한계 "+G.F(cfg.StepLimit)+" mm 초과",true);
      continue;
     }
     // On a tapered flange with a slanted tip the extension must leave
     // a positive width at both ends and at every intervening width knot.
     double offset=w.RootOffset+(w.M+w.Tip)*outer;
-    if(offset<0&&w.Widths.Any(v=>v.B>s.A&&v.A<s.B&&
-       Math.Min(v.H(Math.Max(s.A,v.A)),v.H(Math.Min(s.B,v.B)))+offset<=G.E)){
-     KeepStep(audit,i,s,outer,"최외곽 평면까지 확장하면 플랜지 폭이 사라짐",true);continue;
+    if(offset<0&&w.Widths.Any(v=>v.B>region.A&&v.A<region.B&&
+       Math.Min(v.H(Math.Max(region.A,v.A)),v.H(Math.Min(region.B,v.B)))+offset<=G.E)){
+     KeepStep(audit,i,region,outer,"최외곽 평면까지 확장하면 플랜지 폭이 사라짐",true);continue;
     }
-    string reason;
-    if(s.RectifiedFloor||s.Protected){relief++;reason="경량화 단차";}
-    else if(s.AssemblyStep){assembly++;reason="조립 단차";}
-    else{other++;reason="일반 단차";}
-    audit.Add("candidate",i,s,s.A,s.T,outer,0,reason+" · 동일 플랜지 최외곽 평면");
-    added+=ReplacePlane(w,s,i,outer,audit);changed=true;
+    for(int j=from;j<=k;j++){
+     var s=p[j];string reason;
+     if(!s.Flat||s.RectifiedFloor||s.Protected){relief++;reason=s.Flat?"경량화 단차":"경사 전이부";}
+     else if(s.AssemblyStep){assembly++;reason="조립 단차";}
+     else{other++;reason="일반 단차";}
+     audit.Add("candidate",i,s,s.A,Math.Min(s.T,s.U),outer,0,reason+" · 동일 플랜지 최외곽 평면");
+     added+=ReplacePlane(w,s,i,outer,audit);changed=true;
+    }
    }
    // Retire inferred and named relief boundaries only on the level we
    // actually merged. Otherwise Join can propagate a deleted floor's tag
    // over the entire flange and leave artificial split stations behind.
    if(changed)for(int k=first;k<=last;k++){
-    var s=p[k];if(!G.Eq(s.T,outer))continue;
+    var s=p[k];if(!s.Flat||!G.Eq(s.T,outer))continue;
     s.RectifiedLand=s.RectifiedFloor=false;
     if(s.Protected||s.AssemblyStep)s.Tag="MERGED";
    }

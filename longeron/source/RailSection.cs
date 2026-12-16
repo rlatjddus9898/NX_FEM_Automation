@@ -7,7 +7,7 @@ partial class Job {
  // Named rails can also be straight open channels or thin flat strips.
  // Their opposite end loops must be congruent translations. Both paths
  // through the section have to agree on every wall, including both tips.
- internal static Shell ConstantSection(List<Solid> solids,Settings cfg){
+ internal static Shell ConstantSection(List<Solid> solids,Settings cfg,Solid original=null){
   if(solids.Count!=1)return null;
   Solid s=solids[0];
   foreach(var face in s.Faces.OrderBy(f=>f.Area)){
@@ -44,8 +44,11 @@ partial class Job {
      sh.Patches.Add(new Patch{Region="F"+(k+1),X=0,Inner=inner,T=thick[k],U=thick[k],
       Normal=normals[k]*(inner&&bl<al?-1:1),P=new[]{first,first+sweep,end+sweep,end}});
     }
-    var cuts=Shell.Blocks(new List<double>{0,len},sh.Patches.Min(x=>x.Length(1)),cfg);
-    foreach(var x in cuts)sh.Plan[x]=G.Eq(x,0)||G.Eq(x,len)?"end":"mapped:aspect";
+    var marks=new List<double>{0,len};
+    if(original!=null&&cfg.Split)
+     marks=G.Dist(marks.Concat(original.Points.Select(q=>Math.Max(0,Math.Min(len,(q-p[0]).Dot(axis))))));
+    var cuts=Shell.Blocks(marks,sh.Patches.Min(x=>x.Length(1)),cfg);
+    foreach(var x in cuts)sh.Plan[x]=G.Eq(x,0)||G.Eq(x,len)?"end":marks.Contains(x)?"edge":"mapped:aspect";
     var faces=new List<Patch>();
     foreach(Patch patch in sh.Patches)for(int j=1;j<cuts.Count;j++){
      double u=cuts[j-1]/len,v=cuts[j]/len;
@@ -59,12 +62,27 @@ partial class Job {
  }
  bool Prismatic(List<Solid> source,Action publishSplit=null){
   Shell=ConstantSection(source,Cfg);
-  if(Shell==null)return false;
-  Export(0,source);
+  var raw=source;
+  if(Shell==null){
+   Solid filled;
+   try{filled=RecoverSection(source,Cfg);}
+   catch(InvalidDataException ex){Audit.Warn("양단 단면 복원 보류 • "+ex.Message);return false;}
+   if(filled==null)return false;
+   source=new List<Solid>{filled};
+   Shell=ConstantSection(source,Cfg,raw[0]);
+   if(Shell==null)return false;
+   Audit.Merges++;Audit.AddedVolume=filled.Vol-raw[0].Vol;
+   Audit.Events.Add(G.Csv("fill","section",0,Shell.Plan.Keys.Max(),"","","",Audit.AddedVolume,"양단 단면 일치 · 원본 재료 포함 확인"));
+   Log("국부 단차 통합 · 양단 단면 일치 · 추가 체적 "+G.F(Audit.AddedVolume)+" mm³");
+   File.WriteAllLines(PathOf("changes.csv"),Audit.Events,G.Utf);
+  }
+  if(Scenes.Count==0)Export(0,raw);
+  if(raw!=source||Cfg.Stage==2)Export(2,source);
+  if(Cfg.Stage==2){Status="단차 처리 완료";return true;}
   var start=Shell.Patches[0].P;
   V axis=(start[1]-start[0]).Unit;
   SplitSolids(source,Shell.Plan.OrderBy(k=>k.Key).Select(k=>new CutPlane(start[0]+axis*k.Key,axis,k.Value)),publishSplit);
-  if(Cfg.SolidOnly)return true;
+  if(Cfg.SolidOnly||Cfg.Stage==3){Status="바디 분할 완료";return true;}
   WriteShellRecords();
   Export(4,Shell.Geometry());
   Audit.Log("직선 레일의 일정한 두께와 단면을 확인했습니다.");

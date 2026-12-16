@@ -7,7 +7,7 @@ static class RecognitionTests {
  // Build an actual single BRep from measured outer-plane intersections,
  // independent of the rail reconstruction routines. Split the down-ramp
  // into triangular facets and the up-ramp along its width.
- static Solid JoinedInput(bool partial,bool locked){
+ internal static Solid JoinedInput(bool partial,bool locked){
   double sin=Math.Sqrt(3)*.5;
   Func<double,double,V[]> outline=(x,t)=>{
    var points=new List<V>{new V(x,0,0),new V(x,60,0)};

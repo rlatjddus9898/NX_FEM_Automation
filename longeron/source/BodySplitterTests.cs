@@ -37,7 +37,39 @@ static class BodySplitterTests {
   face(new[]{p(4,0,3),p(6,0,3),p(6,5,3),p(4,5,3)});
   body.Check();return body;
  }
+ static void HistoricalPlanes(Action<bool,string> check){
+  List<CutPlane> used;
+  V x=new V(1,0,0),z=new V(0,0,1);
+  var filled=new List<Solid>{Box(0,0,10)};
+  // The original 4 mm land and both ramps are gone from the filled solid.
+  // Their extended planes must still cut it, in addition to axial stations.
+  var planes=new List<CutPlane>{
+   new CutPlane(z*4,z,"original:floor"),
+   new CutPlane(x*4+z*4,x*2+z,"original:down"),
+   new CutPlane(x*6+z*4,-x*2+z,"original:up")
+  };
+  foreach(int station in new[]{2,3,4,6,7,8})planes.Add(new CutPlane(x*station,x,"station"));
+  var parts=BodySplitter.Split(filled,planes,out used);
+  check(used.Count==15&&used.Count(p=>p.Cuts>0)==9&&parts.Count==1+used.Sum(p=>p.Cuts)&&
+        G.Eq(parts.Sum(s=>s.Vol),1000)&&filled[0].Faces.Count==6&&
+        planes.All(p=>parts.All(s=>s.Points.Min(p.Distance)>=-G.E||s.Points.Max(p.Distance)<=G.E)&&
+          parts.Any(s=>s.Faces.Any(f=>f.P.All(q=>Math.Abs(p.Distance(q))<G.E)))),
+        "both removed ramps and the floor cut the filled volume together with axial stations");
+  V mid=new V(5000,5,5);
+  var near=new[]{new CutPlane(mid,x,"center"),new CutPlane(mid,new V(-1,1e-6,0),"reversed"),
+                 new CutPlane(mid+x*(2*G.E),x,"narrow")};
+  parts=BodySplitter.Split(new List<Solid>{Box(0,0,10000)},near,out used);
+  check(parts.Count==3&&used.Count==8&&used.Any(p=>p.Reason=="center+reversed")&&
+        G.Eq(parts.Min(s=>s.Vol),200*G.E)&&G.Eq(parts.Sum(s=>s.Vol),1000000),
+        "slender rail merges equivalent planes over its actual width and retains a resolvable narrow slab");
+  V center=new V(5,5,5);
+  parts=BodySplitter.Split(filled,new[]{new CutPlane(center,x,"center"),
+    new CutPlane(center,new V(1,4e-6,0),"shallow")},out used);
+  check(parts.Count==4&&used.Count(p=>p.Cuts>0)==2&&parts.All(s=>s.Vol>0)&&
+        G.Eq(parts.Sum(s=>s.Vol),1000),"distinct shallow intersections retain both thin wedges");
+ }
  public static void Run(Action<bool,string> check){
+  HistoricalPlanes(check);
   List<CutPlane> used;
   var box=Box(0,0,10);
   var input=new List<Solid>{box};

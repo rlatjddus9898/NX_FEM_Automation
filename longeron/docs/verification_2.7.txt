@@ -1,0 +1,35 @@
+﻿Longeron 2.7 검증 범위
+
+실행 파일
+- .NET Framework 4.8 참조 어셈블리로 Windows EXE를 빌드하고 Mono에서 핵심 기능 249건을 확인했습니다.
+- 내장 NX ASSY 3.7 정리 저널 11건, 모의 NX 조립품 87건, 가상 화면 WinForms 72건을 통과했습니다.
+- Bridge.vb의 NXOpen·UF 호출은 대체 API로 검사했습니다. 111건의 결과와 사용한 저널 해시는
+  checks/bridge_2.7.txt에 있습니다. 실제 NX 2007과 사용자 조립품은 실행 환경에 없습니다.
+  실제 PRT·FEM 변환, NX 화면, 라이선스, 해석 실행은 검증하지 않았습니다.
+
+별도 CAD 커널 검사
+- 기본 설정에서 평탄화하면 재료가 추가됩니다. 채운 솔리드와 분할 바디의 합을 비교했습니다.
+  200 mm 일정 폭 시험편은 8 → 4 → 8 mm의 두께를 8 mm로 통합했습니다. 채움은 24,000 mm³입니다.
+  분할 후 76개 솔리드의 합은 약 166,400 mm³입니다. checks/solid_2.7에서 네 단계의 STEP을 비교할 수 있습니다.
+- checks/scripts/validate_split.py는 일정 폭, 가변 폭, 반복 단차와 보강재, 직접 교차 코너, 혼합 단차,
+  회전 시험편의 STEP을 Open CASCADE로 다시 읽었습니다. 6종의 솔리드 1,003개가 모두 유효했습니다.
+  제거된 원본 지지 평면 32개 모두에 실제로 마주 보는 절단면이 있었습니다. 최대 분할 체적 차이는
+  0.00002238 mm³입니다. checks/split_2.7.csv 참조.
+- checks/scripts/validate_pocket.py는 막힌 홈, 플랜지 폭 일부의 단차, 회전된 얇은 레일을 검사했습니다.
+  3종에서 36개, 97개, 18개로 분할됐습니다. 두 검사 모두 독립적으로 생성한 원재료 형상과 차집합을
+  계산해 공백 및 초과 체적을 확인하고, 각 셀이 절단 평면을 가로지르는지 검사했습니다. checks/pocket_2.7.csv 참조.
+- checks/scripts/validate_rectified.py는 --preserve-lightening을 지정한 경우의 기존 직각화 동작을 검사합니다.
+- 도구에 내장된 90° 및 120° 예제는 각각 826개와 820개 솔리드, 각 61개 셸로 재개방했습니다.
+  각 BDF에 CQUAD4 617개, GRID 684개, 공통 경계 103쌍이 있음을 확인했습니다.
+
+재현
+  python tools/build.py build
+  python tools/build.py verify
+  python checks/scripts/validate_split.py
+  python checks/scripts/validate_pocket.py
+  python checks/scripts/validate_rectified.py
+  python checks/scripts/validate.py --compare
+  python checks/scripts/test_assembly.py
+
+CAD 검사는 CadQuery 2.7, BDF 검사는 pyNastran을 사용합니다. 모의 조립품 스크립트는 Linux와 Mono를 사용합니다.
+검사에서 출력한 가상 PRT와 FEM은 NX 결과물로 배포하지 않습니다.

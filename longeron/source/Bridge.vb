@@ -169,7 +169,8 @@ Module LongeronJournal
             Return matched
         End If
         Dim labels As New Dictionary(Of String,String)
-        Dim ambiguous As Boolean=False,reliefOnly As Boolean=True
+        Dim ambiguous As Boolean=False,reliefOnly As Boolean=True,unmappedLock As Boolean=False
+        Dim duplicates As New HashSet(Of String)
         For Each b As Body In master.Bodies
             If Not b.IsSolidBody OrElse b.IsOccurrence OrElse (b.OwningPart IsNot Nothing AndAlso b.OwningPart.Tag<>master.Tag) Then Continue For
             Dim bodyRole As String=Role(b,True)
@@ -183,23 +184,44 @@ Module LongeronJournal
                 Dim key As String=If(f.SolidFaceType=Face.FaceType.Planar,BoundaryKey(f.GetEdges()),"")
                 If key="" OrElse labels.ContainsKey(key) Then
                     ambiguous=True
+                    If FixedArea.IsMatch(title) Then unmappedLock=True
+                    If key<>"" Then duplicates.Add(key)
                 Else
                     labels.Add(key,title)
                 End If
             Next
         Next
         If labels.Count=0 AndAlso Not ambiguous Then Return matched
-        Dim seen As New HashSet(Of String)
+        Dim seen As New Dictionary(Of String,Tag)
         For Each b As Body In src.Bodies
             If Not b.IsSolidBody OrElse b.IsOccurrence OrElse (b.OwningPart IsNot Nothing AndAlso b.OwningPart.Tag<>src.Tag) Then Continue For
             For Each f As Face In b.GetFaces()
                 Dim key As String=BoundaryKey(f.GetEdges())
                 If Not labels.ContainsKey(key) Then Continue For
-                If Not seen.Add(key) Then ambiguous=True
-                matched.Add(f.Tag,labels(key))
+                If seen.ContainsKey(key) Then
+                    duplicates.Add(key)
+                Else
+                    seen.Add(key,f.Tag)
+                End If
             Next
         Next
-        If ambiguous OrElse seen.Count<>labels.Count Then
+        For Each pair As KeyValuePair(Of String,String) In labels
+            If duplicates.Contains(pair.Key) OrElse Not seen.ContainsKey(pair.Key) Then
+                ambiguous=True
+                If FixedArea.IsMatch(pair.Value) Then unmappedLock=True
+            Else
+                matched.Add(seen(pair.Key),pair.Value)
+            End If
+        Next
+        If ambiguous Then
+            ' Cleanup can change just one relief or assembly-step outline. Do not
+            ' convert that soft label to a part-wide lock in explicit flatten mode.
+            ' A real unresolved contact, reinforcement or KEEP still blocks edits.
+            If Environment.GetEnvironmentVariable("LONG_FLATTEN")="1" AndAlso Not unmappedLock Then
+                fallback=""
+                RoleWarning("원본의 일부 경량화·조립 단차 면이 변경되었습니다. 대응되는 보호면은 유지하고 나머지는 현재 형상으로 평탄화를 검사합니다.")
+                Return matched
+            End If
             ' An uncertain relief boundary prevents filling depressions, but is not a
             ' contact constraint. A mixed or fixed role remains a full protection.
             fallback=If(reliefOnly,"LIGHT_WEIGHTING","KEEP")
@@ -565,15 +587,42 @@ Module LongeronJournal
     Private Sub SplitBodies()
         SaveStandalone(True)
     End Sub
-    Private Sub MarkSplitBody(ByVal b As Body,ByVal index As Integer)
+    Private Sub MarkSplitBodies(ByVal bodies As List(Of Body))
         Dim palette() As Integer={36,70,103,134,186,211,42,156}
-        Try
-            b.SetName("SPLIT_" & (index+1).ToString("D4",ci))
-            b.Color=palette(index Mod palette.Length)
-        Catch ex As NXException
-            Trace("Split body display: " & ex.Message)
-        End Try
+        For i As Integer=0 To bodies.Count-1
+            Try
+                bodies(i).SetName("SPLIT_" & (i+1).ToString("D4",ci))
+            Catch ex As NXException
+                Trace("Split body name: " & ex.Message)
+            End Try
+        Next
+        ' A STEP face can override the body colour. Update all its faces in
+        ' one display operation per colour, even on rails with many cuts.
+        For k As Integer=0 To Math.Min(palette.Length,bodies.Count)-1
+            Dim group As New List(Of DisplayableObject)
+            For i As Integer=k To bodies.Count-1 Step palette.Length
+                group.Add(bodies(i))
+            Next
+            Try
+                Using change As DisplayModification=sess.DisplayManager.NewDisplayModification()
+                    change.ApplyToAllFaces=True
+                    change.NewColor=palette(k)
+                    change.Apply(group.ToArray())
+                End Using
+            Catch ex As NXException
+                Trace("Split body display: " & ex.Message)
+            End Try
+        Next
     End Sub
+    Private Function StepSolidCount(ByVal geometry As String) As Integer
+        Dim count As Integer=0
+        For Each line As String In File.ReadLines(Local(geometry & ".step"))
+            Dim pos As Integer=line.IndexOf("=MANIFOLD_SOLID_BREP(",StringComparison.Ordinal)
+            If pos>0 AndAlso line(0)="#"c AndAlso pos=line.IndexOf("="c) Then count+=1
+        Next
+        If count=0 Then Throw New InvalidDataException("No closed solid in " & geometry & ".step")
+        Return count
+    End Function
     ' STEP contains one closed BREP per planned piece. Never sew them together.
     ' Export the boundaries only from the saved PRT for the host's geometry check.
     Private Sub SaveStandalone(ByVal splitting As Boolean)
@@ -582,21 +631,17 @@ Module LongeronJournal
         Dim partPath As String=Local(kind & ".prt"),poly As String=Local(kind & ".poly")
         Dim marker As String=Local(If(splitting,"split.ok","rectify.ok"))
         If File.Exists(partPath) OrElse File.Exists(poly) OrElse File.Exists(poly & ".part") OrElse File.Exists(marker) Then Throw New IOException(kind & " output already exists.")
-        Dim expected As Integer=0
-        For Each line As String In File.ReadLines(Local(geometry & ".step"))
-            If line.StartsWith("#",StringComparison.Ordinal) AndAlso line.Substring(line.IndexOf("="c)+1).StartsWith("MANIFOLD_SOLID_BREP(",StringComparison.Ordinal) Then expected+=1
-        Next
-        If expected=0 Then Throw New InvalidDataException("No closed solid in " & geometry & ".step")
+        Dim expected As Integer=StepSolidCount(geometry)
         Dim names As Dictionary(Of String,String)=SourceNames(kind & "_expected.poly",If(splitting,expected,0))
         Dim work As Part=sess.Parts.NewDisplay(partPath,Part.Units.Millimeters)
         Dim volume As Double
         Try
             ImportGeometry(geometry,False)
             Dim bodies As List(Of Body)=StandaloneSolids(work,partPath,expected,True)
-            For i As Integer=0 To bodies.Count-1
-                RestoreNames(bodies(i),names,True)
-                If splitting Then MarkSplitBody(bodies(i),i)
+            For Each body As Body In bodies
+                RestoreNames(body,names,True)
             Next
+            If splitting Then MarkSplitBodies(bodies)
             volume=SolidVolume(bodies,kind)
             Try
                 If work.ModelingViews.WorkView IsNot Nothing Then work.ModelingViews.WorkView.Fit()
@@ -637,9 +682,7 @@ Module LongeronJournal
         ' Only the unblanked reference sheets participate in the associated shell FEM.
         Dim expectedSolids As Integer=0
         If File.Exists(Local("04_split.step")) Then
-            For Each line As String In File.ReadLines(Local("04_split.step"))
-                If line.Contains("=MANIFOLD_SOLID_BREP(") Then expectedSolids+=1
-            Next
+            expectedSolids=StepSolidCount("04_split")
             ImportGeometry("04_split",False)
             Dim count As Integer=0
             For Each b As Body In work.Bodies

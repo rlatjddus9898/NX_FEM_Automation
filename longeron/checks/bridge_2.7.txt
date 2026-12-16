@@ -1,0 +1,127 @@
+Longeron 2.7 — Bridge.vb
+NXOpen and UF API calls were simulated. No licensed NX 2007 session was used.
+PRT and FEM saving, reopening, display and NX consistency checks used test doubles.
+The STEP geometry checks used Open CASCADE with real STEP files and the Longeron C# boundary checker.
+111 checks passed. Negative tests pass when the journal rejects the injected error.
+All volumes are in mm³. Cases case27_0 and case27_1 used 2.7 demo90 and demo120, respectively.
+Their independent STEP volumes were 383942.500001089 and 375098.3536294021.
+Bridge.vb SHA-256  eabee0ba56bce82b205163b6f10a8f96c76ee88c3fc3a8ce6c9a2ba707f89ce4
+
+Role transfer, sheet publishing, FEM and shared-edge checks (62)
+PASS publish 3 split sheets and 1 hidden solid
+PASS restore exact order, reversed edges, sheets only
+PASS Changed sheet boundary (Changed sheet boundary, patch 3)
+PASS Changed or missing (Changed or missing split patch data.)
+PASS Missing Longeron (Missing Longeron part attribute.)
+PASS Changed or missing (Changed or missing split patch data.)
+PASS sheet-only extract
+PASS legacy detection
+PASS ASM_STEP on face, no geometry record injection
+PASS body not authorized to merge all steps
+PASS body protection
+PASS unknown role retention
+PASS promoted role recovery on reversed edges
+PASS changed signature retained + warning
+PASS ambiguous signature retained + warning
+PASS ambiguous original role LIGHT fallback LIGHT_WEIGHTING
+PASS ambiguous original role Light-weighting fallback LIGHT_WEIGHTING
+PASS ambiguous original role POCKET fallback LIGHT_WEIGHTING
+PASS ambiguous original role 경량화 fallback LIGHT_WEIGHTING
+PASS ambiguous original role WEIGHT_REDUCTION fallback LIGHT_WEIGHTING
+PASS ambiguous original role LIGHT BOLT fallback KEEP
+PASS ambiguous original role LIGHT ASM_STEP fallback KEEP
+PASS ambiguous original role KEEP fallback KEEP
+PASS ambiguous original role UNKNOWN fallback KEEP
+PASS flatten ambiguous master/cleaned LIGHT lock=False
+PASS flatten ambiguous master/cleaned Light-weighting lock=False
+PASS flatten ambiguous master/cleaned POCKET lock=False
+PASS flatten ambiguous master/cleaned 경량화 lock=False
+PASS flatten ambiguous master/cleaned ASM_STEP lock=False
+PASS flatten ambiguous master/cleaned 조립용 단차 lock=False
+PASS flatten ambiguous master/cleaned LIGHT ASM_STEP lock=False
+PASS flatten ambiguous master/cleaned KEEP lock=True
+PASS flatten ambiguous master/cleaned BOLT lock=True
+PASS flatten ambiguous master/cleaned THERMAL_CONTACT lock=True
+PASS flatten ambiguous master/cleaned LIGHT FASTENER lock=True
+PASS flatten ambiguous master/cleaned UNKNOWN lock=True
+PASS one changed pocket preserves exact contact and assembly
+PASS changed assembly still respects local bolt
+PASS one changed KEEP still locks all
+PASS nonplanar original LIGHT
+PASS nonplanar original ASM_STEP
+PASS nonplanar original BOLT
+PASS nonplanar original MOUNTING
+PASS duplicate source ASM+LIGHT does not imply KEEP
+PASS duplicate source ASM+CONTACT locks
+PASS duplicate source CONTACT+ASM locks
+PASS preserve mode remains conservative on ambiguous ASM+LIGHT
+PASS unavailable master uses local labels and warns
+PASS reopened linked FEM, 3-way mating
+PASS tapered patch inner +t/2
+PASS offset mismatch (Local thickness / shell offset mismatch on element 1)
+PASS thickness / shell offset (Local thickness / shell offset mismatch on element 1)
+PASS Reversed inner shell (Reversed inner shell offset on element 1)
+PASS offset mismatch (Local thickness / shell offset mismatch on element 1)
+PASS connectivity mismatch (Reopened element connectivity mismatch 2)
+PASS Incomplete mating chain (Incomplete mating chain list.)
+PASS Mating node position (Mating node position mismatch 4)
+PASS Missing shared GRID (Missing shared GRID segment 2-3)
+PASS Expected linear QUAD (Expected linear QUAD 3)
+PASS not associated (FEM is not associated with the requested PRT. test.fem)
+PASS demo90 61 patches 684 nodes 617 quads 103 links
+PASS demo120 61 patches 684 nodes 617 quads 103 links
+
+Rectified solid journal and error handling (19)
+PASS valid 90 re-open 3 valid solids, volume 342558.714531177
+PASS no bodies (rectified solid count mismatch. Expected 3, got 0)
+PASS bad body (Body consistency faults: 2 on 1)
+PASS pre-save occurrence (Expected only local 3D solids in rectified PRT.)
+PASS bad UF volume (Invalid rectified solid volume.)
+PASS reopened kernel (Body consistency faults: 1 on 1)
+PASS reopened mass (rectified volume changed after reopen.)
+PASS reopened path (Wrong rectified PRT or part units.)
+PASS reopened sheet (Expected only local 3D solids in rectified PRT.)
+PASS reopened other owner (Expected only local 3D solids in rectified PRT.)
+PASS reopened hidden (rectified solid is hidden.)
+PASS reopened layer (rectified solid is hidden.)
+PASS reopened missing (rectified solid count mismatch. Expected 3, got 2)
+PASS reopened dependency (rectified PRT contains component references.)
+PASS incomplete reopen (Incomplete rectified PRT reopen.)
+PASS nonplanar reopened (Non-planar face 47. Run cleanup first.)
+PASS nonlinear reopened (Nonlinear edge Null)
+PASS valid rotated 120 re-open 3 valid solids, volume 334937.248327713
+PASS stale result rejection
+
+Split solid journal and error handling (20)
+PASS valid 90 re-open 21 valid solids, volume 348742.714531173
+PASS plan mismatch (STEP solid count differs from split_expected.poly)
+PASS no bodies (split solid count mismatch. Expected 21, got 0)
+PASS bad body (Body consistency faults: 2 on 1)
+PASS pre-save occurrence (Expected only local 3D solids in split PRT.)
+PASS bad UF volume (Invalid split solid volume.)
+PASS reopened kernel (Body consistency faults: 1 on 1)
+PASS reopened mass (split volume changed after reopen.)
+PASS reopened path (Wrong split PRT or part units.)
+PASS reopened sheet (Expected only local 3D solids in split PRT.)
+PASS reopened other owner (Expected only local 3D solids in split PRT.)
+PASS reopened hidden (split solid is hidden.)
+PASS reopened layer (split solid is hidden.)
+PASS reopened missing (split solid count mismatch. Expected 21, got 20)
+PASS reopened dependency (split PRT contains component references.)
+PASS incomplete reopen (Incomplete split PRT reopen.)
+PASS nonplanar reopened (Non-planar face 9. Run cleanup first.)
+PASS nonlinear reopened (Nonlinear edge Null)
+PASS valid rotated 120 re-open 21 valid solids, volume 340901.470468187
+PASS stale result rejection
+
+STEP solids, simulated journal readback and C# SolidProof.MatchBodies (10)
+PASS case1 re-open 107 valid solids, volume 385279.999999666
+PASS case2 re-open 108 valid solids, volume 382719.999999337
+PASS case27_0 re-open 826 valid solids, volume 383942.499999983
+PASS case27_1 re-open 820 valid solids, volume 375098.353642662
+PASS case3 re-open 91 valid solids, volume 385279.999999633
+PASS case4 re-open 92 valid solids, volume 382719.999999319
+PASS case5 re-open 107 valid solids, volume 376377.739299757
+PASS case6 re-open 109 valid solids, volume 374160.714266131
+PASS case7 re-open 91 valid solids, volume 376377.739299861
+PASS case8 re-open 93 valid solids, volume 374160.714266164

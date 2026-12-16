@@ -30,7 +30,10 @@ partial class Job {
     Patch p=all[i];bool rib=p.Region.StartsWith("R");
     double x0=p.X,x1=rib?x0:(p.P[1]-origin).Dot(axis);
     if(rib||Start==null){
-     w.WriteLine(G.Csv(i+1,p.Region,x0,x1,p.T,p.U,p.T,p.U,p.Inner?p.T*.5:0,p.Inner?p.U*.5:0,rib?"rib":"constant"));continue;
+     if(!rib&&Audit.Merges>0)
+      w.WriteLine(G.Csv(i+1,p.Region,x0,x1,"","",p.T,p.U,p.Inner?p.T*.5:0,p.Inner?p.U*.5:0,"filled:variable"));
+     else w.WriteLine(G.Csv(i+1,p.Region,x0,x1,p.T,p.U,p.T,p.U,p.Inner?p.T*.5:0,p.Inner?p.U*.5:0,rib?"rib":"constant"));
+     continue;
     }
     G.Require(x1>x0,"셸 두께 구간 방향 오류");
     var profile=Start.W[int.Parse(p.Region.Substring(1),G.CI)-1].Profile;

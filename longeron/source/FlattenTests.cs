@@ -20,7 +20,58 @@ static class FlattenTests {
  static double Added(Audit audit){
   return audit.Events.Where(r=>r.StartsWith("\"replace\",",StringComparison.Ordinal)).Sum(r=>G.D(r.Split(',')[7]));
  }
+ static void Bevels(Action<bool,string> check){
+  var cfg=new Settings();var log=Record();
+  var m=JoinedSample(false);
+  m.W[0].Profile=new List<Span>{new Span(0,20,8,8),new Span(20,30,8,6,"LIGHT"),
+   new Span(30,40,6,2,"POCKET"),new Span(40,55,2,8),new Span(55,100,8,8),
+   new Span(100,110,8,4),new Span(110,120,4,8),new Span(120,200,8,8)};
+  var input=Model.Detect(m.Build(),log.Log);
+  var squared=input.Rectify(cfg,log);var filled=squared.Merge(cfg,log);
+  var solid=filled.Build().Single();
+  // At 60 mm constant width the missing cross-section areas are
+  // 10+40+45 and 20+20 mm2. Neither valley has a horizontal floor.
+  check(log.Ramps==0&&log.Merges==5&&G.Eq(Added(log),8100)&&G.Eq(log.AddedVolume,8100)&&
+   G.Eq(solid.Vol-input.Vol,8100)&&G.Eq(solid.Vol,166400)&&
+   solid.Faces.Count(f=>Math.Abs(f.N.Dot(filled.A))>G.E)==2,
+   "compound and repeated V reliefs fill to the real land, with analytic added volume");
+  var back=Model.Detect(new List<Solid>{solid},log.Log);
+  check(G.Eq(back.Angle,120)&&back.W.All(w=>w.Profile.All(s=>s.Flat&&G.Eq(s.T,8)&&!s.Protected))&&
+   squared.W[0].Profile.Count(s=>!s.Flat)==5,"re-read filled V solid without ramps, residual lightening labels or source edits");
+  log=Record();var limited=squared.Merge(new Settings{StepLimit=4},log);
+  check(G.Eq(log.AddedVolume,2400)&&log.Review==1&&limited.W[0].Profile.Count(s=>!s.Flat)==3&&
+   G.Eq(limited.Build().Single().Vol-input.Vol,2400),"a depth cap retains the entire deep bevel and fills only the shallower V");
+  foreach(var opt in new[]{new Settings{Square=false},new Settings{Replace=false},new Settings{Flatten=false,StepLimit=5}}){
+   log=Record();var kept=input.Rectify(opt,log).Merge(opt,log);
+   check(log.Merges==0&&G.Eq(kept.Build().Single().Vol,input.Vol)&&kept.W[0].Profile.Count(s=>!s.Flat)==5,
+    "V relief respects "+(!opt.Square?"no-square":!opt.Replace?"no-merge":"preserve-lightening"));
+  }
+  foreach(bool direct in new[]{false,true}){
+   m=JoinedSample(direct);
+   if(direct)m.W[0].Widths=new List<Span>{new Span(0,50,40,50),new Span(50,200,50,60)};
+   m.W[0].Profile=new List<Span>{new Span(0,10,3,8),new Span(10,40,8,8),
+    new Span(40,60,7,4,"LIGHT_WEIGHTING"),new Span(60,100,3,3,"경량화"),new Span(100,120,5,7),
+    new Span(120,155,8,8),new Span(155,180,4,4),new Span(180,200,4,8,"POCKET")};
+   log=Record();input=Model.Detect(m.Build(),log.Log);
+   filled=input.Rectify(cfg,log).Merge(cfg,log);solid=filled.Build().Single();
+   check(log.Ramps==0&&log.Merges==6&&G.Eq(solid.Vol-input.Vol,log.AddedVolume)&&G.Eq(log.AddedVolume,Added(log))&&
+    (direct||G.Eq(log.AddedVolume,27300))&&filled.W[0].Profile.Count==1&&G.Eq(filled.W[0].Profile[0].T,8)&&
+    G.Eq(filled.W[0].W(50),input.W[0].W(50)),(direct?"tapered direct corner":"constant width")+
+    " partial shoulders, a low land and both end transitions are leveled without shifting width knots");
+  }
+  foreach(var profile in new[]{
+   new[]{new Span(0,200,8,4,"LIGHT")},
+   new[]{new Span(0,50,8,8),new Span(50,70,8,10),new Span(70,90,10,8),new Span(90,200,8,8)},
+   new[]{new Span(0,50,8,8),new Span(50,70,8,4),new Span(70,90,4,8,"LIGHT RIB"),new Span(90,200,8,8)},
+   new[]{new Span(0,50,8,8,"CONTACT"),new Span(50,70,8,4),new Span(70,90,4,8),new Span(90,200,8,8)}}){
+   m=JoinedSample(false);m.W[0].Profile=profile.ToList();
+   log=Record();var kept=m.Rectify(cfg,log).Merge(cfg,log);
+   check(log.Merges==0&&G.Eq(kept.Build().Single().Vol,m.Vol)&&kept.W[0].Profile.Count==profile.Length,
+    "preserve unsupported taper, raised crown or protected bevel: "+string.Join("/",profile.Select(p=>G.F(p.T)+p.Tag)));
+  }
+ }
  public static void Run(Action<bool,string> check){
+  Bevels(check);
   var cfg=new Settings();
   foreach(bool direct in new[]{false,true}){
    var before=JoinedSample(direct);var audit=Record();

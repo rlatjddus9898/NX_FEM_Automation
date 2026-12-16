@@ -2,10 +2,13 @@
 
 The temporary PRT/FEM files are test data only. No licensed NX API is run here.
 The optional --ui <PreviewUI.exe> <screenshots> smoke test needs Xvfb.
+Independent CLI cases run up to three at once. Set LONGERON_TEST_WORKERS=1 for serial runs.
 """
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path as P
 import csv
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -15,7 +18,7 @@ import tempfile
 if os.name != 'posix' or not __debug__:
     sys.exit("Run in Linux with Python assertions enabled and Mono installed.")
 root = P(__file__).resolve().parents[2]
-default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.6.exe'
+default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.7.exe'
 exe = P(os.getenv('LONGERON_TEST_EXE',default)).resolve()
 temp = tempfile.TemporaryDirectory(prefix='longeron-assembly-')
 base = P(temp.name)
@@ -25,7 +28,7 @@ nx.write_bytes(('#!' + sys.executable + '\n').encode() + P(__file__).with_name('
 nx.chmod(0o700)
 for angle in (90,120):
     dest = base/str(angle)
-    subprocess.run(['mono', str(exe), '--demo', str(angle), '--out', str(dest)],
+    subprocess.run(['mono', str(exe), '--demo', str(angle), '--stage', '0', '--out', str(dest)],
                    check=True, stdout=subprocess.PIPE, timeout=90)
     shutil.copyfile(next(dest.glob('Longeron_*/source.poly')), base/(str(angle)+'.poly'))
 
@@ -178,6 +181,60 @@ def check_solids(dest,output,expected):
     return paths
 
 
+def check_planes(work,pieces):
+    """Check the original faces and every reopened cell against the actual cutting planes."""
+    # The length tolerance is 0.00001 mm, plus CSV rounding of unit normals.
+    tolerance=1.01e-5
+    original={}
+    bodies=0
+    for line in read(work/'source.poly').splitlines():
+        if line.startswith('B|'):
+            bodies+=1
+            face=0
+        elif line.startswith('F|'):
+            face+=1
+            points=original[f'original:{bodies}/{face}']=set()
+        elif line.startswith('E|'):
+            points.update(line.split('|')[1:])
+    assert original
+    planes=[]
+    mapping={}
+    cuts=0
+    with (work/'split_planes.csv').open(encoding='utf-8-sig') as stream:
+        for row in csv.DictReader(stream):
+            nx,ny,nz=(float(row[k]) for k in ('nx','ny','nz'))
+            px,py,pz=(float(row['plane_origin_'+axis+'_mm']) for axis in 'xyz')
+            assert abs(nx*nx+ny*ny+nz*nz-1)<1e-8,row
+            offset=nx*px+ny*py+nz*pz
+            assert math.isfinite(offset)
+            planes.append((nx,ny,nz,offset,row['reason']))
+            cuts+=int(row['cuts'])
+            for label in row['reason'].split('+'):
+                if not label.startswith('original:'):continue
+                vertices=original.pop(label)
+                mapping[label]=(len(planes),int(row['cuts']))
+                assert len(vertices)>=3
+                for vertex in vertices:
+                    x,y,z=map(float,vertex.split())
+                    assert abs(nx*x+ny*y+nz*z-offset)<=tolerance,(label,vertex,row)
+    assert not original,('missing original face planes',list(original))
+    with (work/'original_faces.csv').open(encoding='utf-8-sig') as stream:
+        records=list(csv.DictReader(stream))
+    assert len(records)==len(mapping)
+    for row in records:
+        assert mapping.pop(row['source_face'])==(int(row['plane_id']),int(row['cuts']))
+    assert len(pieces)==bodies+cuts
+    # A vertex set spanning both open half-spaces means a cut was missed.
+    for piece in pieces:
+        ends={p for line in piece.splitlines() if line.startswith('E|') for p in line.split('|')[1:]}
+        vertices=[tuple(map(float,p.split())) for p in ends]
+        assert len(vertices)>=4 and all(math.isfinite(v) for xyz in vertices for v in xyz)
+        for nx,ny,nz,offset,reason in planes:
+            distances=[nx*x+ny*y+nz*z-offset for x,y,z in vertices]
+            assert min(distances)>=-tolerance or max(distances)<=tolerance,(
+                piece.split('\n',1)[0],reason,min(distances),max(distances))
+
+
 def check_splits(dest,output,expected):
     """Verify the independent split solid for every selected component, including strips."""
     reported=[r for r in rows(dest) if r['분할 PRT']]
@@ -198,10 +255,8 @@ def check_splits(dest,output,expected):
             proof,=csv.DictReader(stream)
         assert int(proof['planned_bodies'])==int(proof['reopened_bodies'])==int(r['분할 바디 수'])==len(pieces)
         assert abs(float(proof['planned_mm3'])-float(proof['reopened_mm3']))<.001
-        with (work/'split_planes.csv').open(encoding='utf-8-sig') as stream:
-            cuts=sum(int(row['cuts']) for row in csv.DictReader(stream))
-        assert len(pieces)==read(work/'source.poly').count('B|')+cuts
-        if (work/'rectify.ok').exists():
+        check_planes(work,pieces)
+        if r['직각화 PRT']:
             assert len(pieces)>read(work/'rectified.poly').count('B|')
         if r['결과 PRT']:
             assert check_sheets(P(r['결과 PRT']))['poly']==body['poly']
@@ -311,7 +366,7 @@ def stage_run(case,d):
         assert not list(dest.rglob('nx_mesh.txt')) and not list(dest.rglob('*.bdf'))
         assert not list(dest.rglob('mating.txt'))
         # No access to any old intermediate files after moving just the PRT.
-        relocated=base/case/'다른 경로'
+        relocated=d.parent/'다른 경로'
         relocated.mkdir()
         part=relocated/'품번,A_i.prt'
         shutil.copyfile(d/part.name,part)
@@ -372,9 +427,10 @@ target_cases = {
     'targets_partial':[top,st],
 }
 invalid_cases = ['targets_missing','targets_blank','targets_catalog','targets_idealized']
-solid_faults = ['solid_missing','solid_empty','solid_no_ack','solid_no_boundary',
+solid_faults = ['solid_runner','solid_missing','solid_empty','solid_no_ack','solid_no_boundary',
                 'solid_corrupt','solid_original','solid_shift','solid_reused_file']
 solid_cases = ['solid_only','solid_selected','solid_collision','solid_no_ramp']+solid_faults
+optional_cases = ['optional_runner','optional_shift']
 split_faults = [case.replace('solid_','split_') for case in solid_faults]+['split_count','split_retained']
 split_invalid = {'split_conflict':'--no-split','split_batch':'--batch','split_both':'--rectified-only'}
 split_profiles = {
@@ -391,8 +447,8 @@ def node_trace(dest):
 
 
 def solid_run(case,d):
-    # A failed readback must stop the standard idealization path too.
-    options=[] if case in solid_faults else ['--rectified-only']
+    # The intermediate PRT is required when it is the requested final result.
+    options=['--rectified-only']
     source=d/'Longeron-B.prt'
     if case in ('solid_selected','solid_no_ramp'):
         source=d/frame
@@ -420,6 +476,26 @@ def solid_run(case,d):
     else:
         assert saved==d/(target.stem+'_rectified.prt')
         assert list(d.glob('*_rectified.prt'))==[saved]
+
+
+def optional_run(case,d):
+    # Only publishing the intermediate NX PRT can fail here. Geometry checks
+    # must still pass, and downstream work must use the in-memory solid.
+    source=d/'Longeron-B.prt'
+    dest,modes=invoke(case,source)
+    assert modes==['idealizer','scan','rectify','split','publish'],modes
+    row,=rows(dest)
+    assert not row['직각화 PRT'] and not list(d.glob('*_rectified.prt'))
+    work=dest/'work'/('%05d'%int(row['번호']))
+    with (work/'rectification.csv').open(encoding='utf-8-sig') as stream:
+        walls=list(csv.DictReader(stream))
+    assert len(walls)==4 and all(abs(float(r['volume_error_mm3']))<=.001 for r in walls)
+    assert '직각화 중간 파일 저장 실패' in read(work/'run.log')
+    assert read(work/'rectified_export_error.log').strip()
+    if case=='optional_runner':
+        assert 'Simulated NX failure during rectify' in read(work/'nx_runner.log')
+    split,=check_splits(dest,d,[source])
+    assert split==d/'Longeron-B_split.prt' and outputs(d)==({'Longeron-B_i'},set())
 
 
 def check_thickness(poly,expected):
@@ -600,15 +676,24 @@ if sys.argv[1:2]==['--ui']:
     assert sorted(processed)==sorted([d/top,d/st]),processed
     print('PASS UI checked parts only')
 else:
-    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases+solid_cases+split_cases
-    for case in (sys.argv[1:] or cases):
+    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases+solid_cases+optional_cases+split_cases
+
+    def run_case(case):
         if case not in cases:raise ValueError(case)
-        d=fixture(base/case)
-        if case in batch:batch_run(case,d)
-        elif case in solid_cases:solid_run(case,d)
-        elif case in split_cases:split_run(case,d)
-        elif case in catalog_cases:catalog_run(case,d)
-        elif case in target_cases or case in invalid_cases:target_run(case,d)
-        else:stage_run(case,d)
-        preserved(d)
-        print('PASS',case,flush=True)
+        # Discard large STEP files after each case, even on assertion failure.
+        with tempfile.TemporaryDirectory(dir=base,prefix=case+'-') as scratch:
+            d=fixture(P(scratch))
+            if case in batch:batch_run(case,d)
+            elif case in solid_cases:solid_run(case,d)
+            elif case in optional_cases:optional_run(case,d)
+            elif case in split_cases:split_run(case,d)
+            elif case in catalog_cases:catalog_run(case,d)
+            elif case in target_cases or case in invalid_cases:target_run(case,d)
+            else:stage_run(case,d)
+            preserved(d)
+        return case
+
+    workers=min(3,os.cpu_count() or 1,int(os.getenv('LONGERON_TEST_WORKERS','3')))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for case in pool.map(run_case,sys.argv[1:] or cases):
+            print('PASS',case,flush=True)

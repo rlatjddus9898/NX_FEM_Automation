@@ -62,6 +62,7 @@ partial class Job {
   };
   pi.EnvironmentVariables["LONG_DIR"]=Dir;pi.EnvironmentVariables["LONG_MODE"]=mode;
   pi.EnvironmentVariables["LONG_REFERENCE_DIR"]=Cfg.ReferenceDir;
+  pi.EnvironmentVariables["LONG_FLATTEN"]=Cfg.Flatten&&Cfg.Replace&&!Cfg.RectifiedOnly?"1":"0";
   pi.EnvironmentVariables["LONG_COMPONENT_DIR"]=Cfg.ComponentDir??"";
   bool alreadyIdeal=Cfg.Python||(Cfg.CleanupMode==Settings.Cleaned&&Cfg.Input.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase));
   pi.EnvironmentVariables["LONG_PROMOTE"]=Cfg.Prt&&!alreadyIdeal?"1":"0";
@@ -129,8 +130,9 @@ partial class Job {
    }else if(Path.GetExtension(s.Input).ToLowerInvariant()==".poly")File.Copy(s.Input,path);
    else throw new InvalidDataException("지원 입력 • .prt, .step, .stp, .poly 또는 내장 시험편");
    Phase=Stages[0];source=Solid.Read(path);CheckHandoff(source.Sum(x=>x.Vol));Export(0,source);
-   try{Start=Final=Model.Detect(source,Log);}
+   try{Start=Final=Model.Detect(source,Log,s.Flatten&&s.Replace&&s.Stage>=2);}
    catch(InvalidDataException ex){
+    if(s.Stage>=2&&!s.Prt&&!s.Fem&&Prismatic(source))return;
     if(s.Stage!=3||!s.Split||s.Prt||s.Fem)throw;
     Audit.Warn("단면 미인식 · 단차 변경 없이 기존 평면으로 분할 • "+ex.Message);
     SplitSolids(source,new CutPlane[0],null);
@@ -154,7 +156,16 @@ partial class Job {
      Solid.Write(PathOf("rectified_expected.poly"),bodies);
      var records=SolidProof.Inspect(Start,Squared,Scenes[0],bodies,Audit.Transitions);
      File.WriteAllLines(PathOf("rectification.csv"),records,G.Utf);
-     if(publishSolid!=null)publishSolid();
+     if(publishSolid!=null){
+      // The intermediate file is optional. Never let an unavailable NX
+      // translator for this preview suppress the actual 3D body split.
+      try{publishSolid();}
+      catch(Exception ex){
+       if(s.RectifiedOnly||!s.Split)throw;
+       File.WriteAllText(PathOf("rectified_export_error.log"),ex.ToString(),G.Utf);
+       Audit.Warn("직각화 중간 파일 저장 실패 · 단차 제거 및 분할 계속 • "+ex.Message);
+      }
+     }
     }else if(s.RectifiedOnly)throw new InvalidDataException("직각화 가능한 경사 전이부를 찾지 못했습니다. 보호면 및 인접 평면을 확인하세요.");
    }
    if(s.Stage>=2){

@@ -1,4 +1,4 @@
-"""Check the default fill and all-plane body split with Open CASCADE.
+"""Check fill and splitting by all original and replaced planes with Open CASCADE.
 
 Run with Python 3, CadQuery 2.7 and Mono on non-Windows systems. The only
 inputs to the checks are the independent fixtures and the reopened STEP files.
@@ -18,7 +18,7 @@ import cadquery as cq
 from validate_rectified import ROOT, TOL, VOL, cases, fixture, require, stations, write_boundary
 
 
-DEFAULT = (ROOT / 'dist' if (ROOT / 'dist').is_dir() else ROOT) / 'Longeron_2.6.exe'
+DEFAULT = (ROOT / 'dist' if (ROOT / 'dist').is_dir() else ROOT) / 'Longeron_2.7.exe'
 
 
 def fixtures():
@@ -80,44 +80,75 @@ def envelope(expected, bodies, label):
     return total, gap, excess
 
 
-def required_planes(name, model, squared, flat, length):
+def orientation(n, d, normal, offset):
+    """Return +1 or -1 for identical supports, zero for distinct planes."""
+    sign = 1 if normal.dot(n) > 0 else -1
+    if (normal - n*sign).Length < 1e-7 and abs(offset - d*sign) < TOL:
+        return sign
+    return 0
+
+
+def required_planes(name, model, source, squared, flat, length):
     planes = []
 
     def add(n, d):
-        for normal, offset in planes:
-            sign = 1 if normal.dot(n) > 0 else -1
-            if (normal - n*sign).Length < 1e-7 and abs(offset - d*sign) < TOL:
-                return
+        for index, plane in enumerate(planes):
+            if orientation(n, d, *plane):
+                return index
         planes.append((n, d))
+        return len(planes)-1
 
-    for face in flat.Faces():
-        normal = face.normalAt()
-        add(normal, normal.dot(face.Center()))
-    supports = len(planes)
+    def supports(body):
+        indices = set()
+        for face in body.Faces():
+            normal = face.normalAt()
+            indices.add(add(normal, normal.dot(face.Center())))
+        return indices
+
+    replaced = supports(flat)
+    original = supports(source)
+    # After filling, ramps and floors are no longer external faces of 03.
+    # Their original supporting planes must still split the entire filled rail.
+    removed = [planes[i] for i in sorted(original - replaced)]
+    require(removed, f'{name} expected original faces removed during fill')
 
     origin = place(name, cq.Vertex.makeVertex(0, 0, 0)).Center()
     axis = (place(name, cq.Vertex.makeVertex(1, 0, 0)).Center() - origin).normalized()
-    for vertex in model.Vertices():
-        add(axis, axis.dot(vertex.Center()))
-    for face in squared.Faces():
-        if axis.cross(face.normalAt()).Length < 1e-7:
-            add(axis, axis.dot(face.Center()))
+    for shape in (model, source, squared, flat):
+        for vertex in shape.Vertices():
+            add(axis, axis.dot(vertex.Center()))
     if name == 'repeated':
         add(axis, axis.dot(origin) + length/2)
     axial = sum(axis.cross(n).Length < 1e-7 for n, _ in planes)
-    return planes, supports, axial
+    return planes, len(replaced), axial, len(original), removed
 
 
-def check_partition(bodies, planes, label):
+def check_partition(bodies, planes, label, removed=()):
     # For straight edges and planar faces the signed extrema occur at vertices.
     # A plane tangent to the outside needs no cut. Any plane through the interior
     # must leave every resulting body wholly within one of its two half spaces.
+    contacts = [set() for _ in removed]
     for i, body in enumerate(bodies):
         points = [v.Center() for v in body.Vertices()]
         for normal, offset in planes:
             distances = [normal.dot(v) - offset for v in points]
             require(min(distances) >= -TOL or max(distances) <= TOL,
                     f'{label} solid {i} crosses plane {normal.toTuple()} at {offset}')
+        if not removed:
+            continue
+        for face in body.Faces():
+            n = face.normalAt()
+            d = n.dot(face.Center())
+            for seen, plane in zip(contacts, removed):
+                sign = orientation(n, d, *plane)
+                if sign:
+                    seen.add(sign)
+                    break
+    # Each missing support in these fixtures crosses the filled solid. Look
+    # for actual opposing STEP faces, including at every former pocket floor.
+    for seen, (normal, offset) in zip(contacts, removed):
+        require(seen == {-1, 1},
+                f'{label} no opposing cut faces on original plane {normal.toTuple()} at {offset}')
 
 
 def run(exe, folder, output):
@@ -144,8 +175,9 @@ def run(exe, folder, output):
         volume, _, _ = envelope(expected, [flat], name + '/replaced')
         filled = volume - source.Volume()
         require(filled > VOL, f'{name} relief was not filled')
-        planes, supports, axial = required_planes(name, model, squared, flat, length)
-        check_partition(cells, planes, name)
+        planes, supports, axial, original, removed = required_planes(
+            name, model, source, squared, flat, length)
+        check_partition(cells, planes, name, removed)
         total, gap, excess = envelope(expected, cells, name + '/split')
         require(abs(total - volume) < VOL, f'{name} split volume drift')
         if output:
@@ -154,7 +186,8 @@ def run(exe, folder, output):
             for path in [src, *paths]:
                 shutil.copyfile(path, dest / path.name)
         yield (name, supports, axial, len(cells),
-               *(f'{v:.8f}' for v in (filled, volume, total, total-volume, gap, excess)))
+               *(f'{v:.8f}' for v in (filled, volume, total, total-volume, gap, excess)),
+               original, len(removed), len(planes))
 
 
 if __name__ == '__main__':
@@ -166,5 +199,6 @@ if __name__ == '__main__':
         records = list(run(args.exe, Path(tmp), args.out))
     writer = csv.writer(sys.stdout, lineterminator='\n')
     writer.writerow(('case', 'support_planes', 'axial_stations', 'split_solids', 'filled_mm3',
-                     'replaced_mm3', 'split_mm3', 'delta_mm3', 'gap_mm3', 'excess_or_overlap_mm3'))
+                     'replaced_mm3', 'split_mm3', 'delta_mm3', 'gap_mm3', 'excess_or_overlap_mm3',
+                     'source_planes', 'removed_planes', 'distinct_planes'))
     writer.writerows(records)

@@ -7,7 +7,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Longeron")]
 [assembly:AssemblyProduct("Longeron CAD & QUAD")]
 [assembly:AssemblyDescription("Planar shell meshing and NX Open journal launcher")]
-[assembly:AssemblyVersion("2.6.0.0")]
+[assembly:AssemblyVersion("2.7.0.0")]
 namespace Longeron {
 static class Program {
  [STAThread] public static int Main(string[] args){

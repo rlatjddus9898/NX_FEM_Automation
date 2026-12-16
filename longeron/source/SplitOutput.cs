@@ -4,8 +4,19 @@ using System.Linq;
 using System.Collections.Generic;
 namespace Longeron {
 partial class Job {
- // Retain axial boundaries from before filling, without recreating the
- // deleted inclined faces or the old thickness levels inside the flange.
+ // Extend all original support planes through the filled material, including
+ // removed ramps and floors. Only the internal partitions follow old heights.
+ static IEnumerable<CutPlane> OriginalPlanes(List<Solid> originals){
+  for(int i=0;i<originals.Count;i++){
+   var faces=originals[i].Faces;
+   var seen=new HashSet<int>();
+   for(int j=0;j<faces.Count;j++){
+    var face=faces[j];
+    int id=face.SourceId>0?face.SourceId:j+1;
+    if(seen.Add(id))yield return new CutPlane(face.P[0],face.N,"original:"+(i+1)+"/"+id);
+   }
+  }
+ }
  void SplitRail(Action publish){
   var axial=G.Dist(Scenes.Take(3).SelectMany(list=>list).SelectMany(b=>b.Points)
    .Select(p=>(p-Final.O).Dot(Final.A)).Concat(Final.Ribs.Select(r=>r.X)).Concat(Audit.Transitions.Select(t=>t.X)));
@@ -17,7 +28,16 @@ partial class Job {
   if(!Cfg.Split){Export(3,source);return;}
   var extra=additional.ToList();
   List<CutPlane> planes;
-  var output=BodySplitter.Split(source,extra,out planes);
+  var original=OriginalPlanes(Scenes[0]).ToList();
+  var output=BodySplitter.Split(source,original.Concat(extra),out planes);
+  var ids=new Dictionary<string,int>();
+  for(int i=0;i<planes.Count;i++)
+   foreach(var reason in planes[i].Reason.Split('+'))
+    if(reason.StartsWith("original:",StringComparison.Ordinal))ids.Add(reason,i);
+  G.Require(ids.Count==original.Count,"원본 분할 기준면 누락");
+  File.WriteAllLines(PathOf("original_faces.csv"),new[]{"source_face,plane_id,origin_x,origin_y,origin_z,nx,ny,nz,cuts"}
+    .Concat(original.Select(p=>G.Csv(p.Reason,ids[p.Reason]+1,p.Point.X,p.Point.Y,p.Point.Z,p.Normal.X,p.Normal.Y,p.Normal.Z,planes[ids[p.Reason]].Cuts))),G.Utf);
+  Log("원본 평면 "+original.Count+"개 전부 반영 · 중복 제외 "+ids.Values.Distinct().Count()+"개");
   Export(3,output);
   File.WriteAllLines(PathOf("split_planes.csv"),new[]{"plane_origin_x_mm,plane_origin_y_mm,plane_origin_z_mm,nx,ny,nz,reason,cuts"}
     .Concat(planes.Select(p=>G.Csv(p.Point.X,p.Point.Y,p.Point.Z,p.Normal.X,p.Normal.Y,p.Normal.Z,p.Reason,p.Cuts))),G.Utf);
@@ -44,6 +64,8 @@ partial class Job {
   G.Require(!stopRequested,"분할 솔리드 저장 중지 요청");
   part.SplitPrt=MoveSolid(staged,part,"_split.prt");
   part.SplitBodies=reopened;
+  part.MergedSteps=job.Audit.Merges;
+  part.OriginalFaces=OriginalPlanes(job.Scenes[0]).Count();
   job.Log("분할 바디 재개방 검사 통과 · "+reopened.Count+"개   "+part.SplitPrt);
  }
  string MoveSolid(string staged,RailPart part,string ending){

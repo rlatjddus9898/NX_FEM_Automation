@@ -45,7 +45,7 @@ partial class Model {
   public Span Segment;
   public double RootA,RootB;
  }
- static List<SkinPiece> ScanSkin(List<Face> faces,Wing w,int i,Func<V,double> X,Func<V,double> Y,Func<V,double> T){
+ static List<SkinPiece> ScanSkin(List<Face> faces,Wing w,int i,Func<V,double> X,Func<V,double> Y,Func<V,double> T,bool flatten){
   string name="F"+(i+1);
   var outer=faces.Where(f=>f.N.Dot(w.N)>G.E&&Math.Abs(f.N.Dot(w.D))<=G.E&&f.P.Min(T)>G.E)
    .Select(f=>new{Face=f,Min=f.P.Min(X),Max=f.P.Max(X),Edges=f.Edges().ToArray()}).ToList();
@@ -88,7 +88,7 @@ partial class Model {
    G.Require(tip.Left-root.Left>G.E&&tip.Right-root.Right>G.E&&t>G.E&&u>G.E,
      name+" • 외측 면 폭 또는 높이 오류 @ "+G.F(a));
    // Do not turn a partial assembly marking into permission to fill the full width.
-   if(assembly&&unmarked)names.Add("KEEP");
+   if(!flatten&&assembly&&unmarked)names.Add("KEEP");
    string role=string.Join(" ",names.OrderBy(n=>n,StringComparer.Ordinal));
    var section=new Span(a,b,t,u,role);
    pieces.Add(new SkinPiece{Segment=section,RootA=root.Left,RootB=root.Right});
@@ -129,7 +129,7 @@ partial class Model {
   if(joined)G.Require((W[0].N-W[0].D*W[0].M).Unit.Near((W[1].N-W[1].D*W[1].M).Unit),
     "두 플랜지의 코너 연결을 재구성할 수 없습니다.");
  }
- public static Model Detect(List<Solid> ss,Action<string> log){
+ public static Model Detect(List<Solid> ss,Action<string> log,bool flatten=false){
   var m=new Model();V axis=Dominant(ss);var points=ss.SelectMany(s=>s.Points).ToArray();
   double len=Range(points.Select(p=>p.Dot(axis)));
   var wings=ss.Where(s=>Range(s.Points.Select(p=>p.Dot(axis)))>.90*len).ToList();
@@ -170,7 +170,7 @@ partial class Model {
     var last=w.Widths.LastOrDefault();
     if(last!=null&&G.Eq(last.H(r),b)){last.B=r;last.U=b;}else w.Widths.Add(new Span(l,r,a,b));
    }
-   skins[i]=ScanSkin(fs,w,i,X,Y,T);
+   skins[i]=ScanSkin(fs,w,i,X,Y,T,flatten);
    // A constraint on the matching inner face also protects the outer
    // section. Include a labelled transverse shoulder touching this wing.
    foreach(var f in pl.F.Concat(fs.Where(f=>Math.Abs(f.N.Dot(m.A))>.999999&&

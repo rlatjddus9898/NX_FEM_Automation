@@ -9,7 +9,7 @@ namespace Longeron {
 // The original journal and its intermediate CAD files remain immutable.
 // A FEM run reads the published idealized parts directly.
 internal class RailPart {
- public int Id,Parent,First,Nodes,Quads;
+ public int Id,Parent,First,Nodes,Quads,MergedSteps,OriginalFaces;
  public Model Orientation;
  public string ReferenceSummary="";
  public List<Tuple<int,double,double,string>> KeptSteps=new List<Tuple<int,double,double,string>>();
@@ -240,7 +240,7 @@ partial class Job {
   if(cleanVolume.HasValue)G.Require(Math.Abs(source.Sum(o=>o.Vol)-cleanVolume.Value)<=Math.Max(.001,cleanVolume.Value*.0001),"3.7 정리 후 체적과 추출 체적 불일치");
   else job.Audit.Warn("3.7 체적 정보 없음 • 솔리드 경계와 재구성 체적만 비교");
   Model m=null;string rejected="";
-  try{m=Model.Detect(source,job.Log);}catch(InvalidDataException ex){rejected=ex.Message;}
+  try{m=Model.Detect(source,job.Log,job.Cfg.Flatten&&job.Cfg.Replace&&!Cfg.RectifiedOnly);}catch(InvalidDataException ex){rejected=ex.Message;}
   if(m!=null){
    double width=m.W.Max(w=>w.Widths.Max(t=>Math.Max(t.T,t.U)));
    bool longSection=m.L>=2*width;
@@ -255,7 +255,7 @@ partial class Job {
    p.Reason=selected?"직접 선택":"이름 보완 · rail / longeron";
    if(Cfg.RectifiedOnly){Mark(p,"형상 검토","두께 전이부 인식 실패 • "+rejected,true);return;}
    if(!job.Prismatic(source,()=>PublishSplit(job,p))){
-    if(Cfg.Split&&selected){
+    if(Cfg.Split&&(selected||p.Named)){
      job.Audit.Warn("단면 미인식 · 단차 변경 없이 기존 평면으로 분할 • "+rejected);
      job.Export(0,source);
      job.SplitSolids(source,new CutPlane[0],()=>PublishSplit(job,p));
@@ -290,7 +290,7 @@ partial class Job {
    job.Cfg.Stage=5;
    try{
     job.Shell=Shell.Read(map);
-    GenerateFem(job,p,job.Final==null?source.Sum(x=>x.Vol):job.Final.Vol);
+    GenerateFem(job,p,job.Final==null?source.Sum(x=>x.Vol)+job.Audit.AddedVolume:job.Final.Vol);
    }catch{
     // Quarantine only an altered PRT that this batch just created. Never move a user input.
     if(File.Exists(cad)&&HashFile(cad)!=p.Fingerprint){
@@ -370,11 +370,11 @@ partial class Job {
   return "=+-@".Contains(text.TrimStart().FirstOrDefault())?"'"+text:text;
  }
  void WriteAssembly(){
-  var csv=new List<string>{"번호,원본 PRT,3.7 처리,선정 이유,판정,결과 PRT,결과 FEM,노드,QUAD,상세,직각화 PRT,분할 PRT,분할 바디 수"};
+  var csv=new List<string>{"번호,원본 PRT,3.7 처리,선정 이유,판정,결과 PRT,결과 FEM,노드,QUAD,상세,직각화 PRT,분할 PRT,분할 바디 수,단차 통합 수,원본 면 수"};
   using(var w=new StreamWriter(PathOf("report.html"),false,G.Utf)){
-   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.6 · 부품별 결과</title>
+   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.7 · 부품별 결과</title>
 <style>body{font:15px/1.65 'Malgun Gothic',sans-serif;background:#eff3f6;color:#153249}main{max-width:1200px;margin:2em auto;background:white;padding:32px}a,b{color:#006d66}header{border-bottom:2px solid #087975}th,td{text-align:left;vertical-align:top;padding:12px;border-bottom:1px solid #dae6eb;overflow-wrap:anywhere}th{background:#e7f2f4}table{width:100%;border-collapse:collapse}small{color:#46687b}strong{color:#af3e28}</style><main>");
-   w.WriteLine("<header><b>LONGERON 2.6</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
+   w.WriteLine("<header><b>LONGERON 2.7</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
    w.WriteLine("<p><a href='../'>결과 폴더</a> &nbsp; <a href='assembly.csv'>부품별 CSV</a> &nbsp; "+LocalLink(PathOf("idealizer.html"),"원본 처리 기록")+" &nbsp; <a href='run.log'>실행 로그</a></p>");
    w.WriteLine(Cfg.CleanupMode==Settings.FemOnly?"<p>이상화 PRT에서 분할 면을 읽어 QUAD 메시와 접합을 검사합니다.</p>":
                Cfg.Targets!=null?"<p>선택한 부품 "+Cfg.Targets.Length+"개의 형상과 체적을 확인하고 이상화합니다.</p>":
@@ -383,10 +383,10 @@ partial class Job {
     w.WriteLine("<p>단차 제거 "+Cfg.MergeText+" · 셸 기준면 "+new[]{"Inner Surface","Mid Surface","Auto"}[Cfg.Reference]+"</p>");
    w.WriteLine("<table><tr><th>번호</th><th>설계 부품</th><th>선정 근거</th><th>판정과 상세</th><th>결과</th></tr>");
    foreach(var p in Parts){
-    csv.Add(G.Csv(p.Id,Safe(p.Master),Safe(p.OriginalStatus),Safe(p.Reason),Safe(p.Outcome),Safe(p.Prt),Safe(p.Fem),p.Nodes,p.Quads,Safe(p.Note),Safe(p.Rectified),Safe(p.SplitPrt),p.SplitBodies==null?0:p.SplitBodies.Count));
+    csv.Add(G.Csv(p.Id,Safe(p.Master),Safe(p.OriginalStatus),Safe(p.Reason),Safe(p.Outcome),Safe(p.Prt),Safe(p.Fem),p.Nodes,p.Quads,Safe(p.Note),Safe(p.Rectified),Safe(p.SplitPrt),p.SplitBodies==null?0:p.SplitBodies.Count,p.MergedSteps,p.OriginalFaces));
     string tag=p.Error?"strong":"b";
     string details=p.Work==null?"":LocalLink(Path.Combine(p.Work,"report.html"),"형상 검사")+LocalLink(Path.Combine(p.Work,"fem.html"),"메시 검사")+LocalLink(Path.Combine(p.Work,"NX.log"),"NX 기록");
-    if(p.Work!=null)details+=LocalLink(Path.Combine(p.Work,"split_planes.csv"),"바디 절단 평면")+LocalLink(Path.Combine(p.Work,"reopened_split.csv"),"분할 재개방 검사")+LocalLink(Path.Combine(p.Work,"reopened_solid.csv"),"솔리드 재개방 검사")+LocalLink(Path.Combine(p.Work,"kept_steps.csv"),"보존 위치")+LocalLink(Path.Combine(p.Work,"shell_planes.csv"),"분할 평면")+LocalLink(Path.Combine(p.Work,"thickness.csv"),"국부 두께");
+    if(p.Work!=null)details+=LocalLink(Path.Combine(p.Work,"original_faces.csv"),"원본 면별 절단 결과")+LocalLink(Path.Combine(p.Work,"split_planes.csv"),"바디 절단 평면")+LocalLink(Path.Combine(p.Work,"reopened_split.csv"),"분할 재개방 검사")+LocalLink(Path.Combine(p.Work,"reopened_solid.csv"),"솔리드 재개방 검사")+LocalLink(Path.Combine(p.Work,"kept_steps.csv"),"보존 위치")+LocalLink(Path.Combine(p.Work,"shell_planes.csv"),"분할 평면")+LocalLink(Path.Combine(p.Work,"thickness.csv"),"국부 두께");
     string kept=p.KeptSteps.Count==0?"":"<details open><summary>보존한 영역 "+p.KeptSteps.Count+"곳</summary>"+
       string.Join("<br>",p.KeptSteps.Take(10).Select(t=>"F"+(t.Item1+1)+"  "+G.F(t.Item2)+" ~ "+G.F(t.Item3)+" mm · "+H(t.Item4)))+"</details>";
     w.WriteLine("<tr><td>"+p.Id+"</td><td title='"+H(p.Master)+"'>"+H(Path.GetFileName(p.Master))+"<br><small>"+H(p.OriginalStatus)+"</small></td><td>"+H(p.Reason)+"</td><td><"+tag+">"+H(p.Outcome)+"</"+tag+"><br>"+H(p.Note)+kept+"</td><td>"+LocalLink(p.SplitPrt,"분할 바디 PRT")+LocalLink(p.Rectified,"직각화 중간 PRT")+LocalLink(p.Prt,"이상화 PRT")+LocalLink(p.Fem,"FEM")+details+LocalLink(p.Detail,"정리 CSV")+"</td></tr>");

@@ -87,7 +87,7 @@ partial class MainWindow:Form {
  void Section(Control p,string title,int y){TextAt(p,title,16,y,320,27,true,10).ForeColor=teal;}
  TabPage Tab(string s){var t=new TabPage(s){BackColor=Color.White,AutoScroll=true};tabs.TabPages.Add(t);return t;}
  public MainWindow(){
-  Text="Longeron 2.6";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
+  Text="Longeron 2.7";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
   MinimumSize=new Size(1000,685);ClientSize=new Size(1250,820);MaximizeBox=true;
   try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
   top=Add(this,new Panel{BackColor=ink},0,0,Width,66);
@@ -95,7 +95,7 @@ partial class MainWindow:Form {
    for(int i=0;i<3;i++)g.DrawLines(p,new[]{new Point(22+i*6,18+i*3),new Point(22+i*6,38+i*3),new Point(41+i*6,28+i*3)});
   }};
   TextAt(top,"LONGERON",70,6,200,33,true,16).ForeColor=Color.White;
-  TextAt(top,"2.6    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
+  TextAt(top,"2.7    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
   status=TextAt(top,"",600,0,510,64,true,10);status.AutoEllipsis=true;status.ForeColor=Color.FromArgb(139,226,208);status.TextAlign=ContentAlignment.MiddleRight;
   left=Add(this,new Panel{BackColor=Color.White},16,82,389,700);
   tabs=Add(left,new TabControl{SizeMode=TabSizeMode.Fixed,ItemSize=new Size(176,32)},11,10,367,580);
@@ -154,7 +154,7 @@ partial class MainWindow:Form {
   int h=ClientSize.Height-98;left.Height=h;right.Size=new Size(ClientSize.Width-437,h);
   tabs.Height=h-84;run.Top=fem.Top=h-60;int w=right.Width;
   ArrangeList();scene.Width=w-291;scene.Left=155;loadReview.Left=w-118;fit.Left=w-18-fit.Width;PlaceViews();
-  stats.SetBounds(18,h-255,w-36,26);gestures.SetBounds(18,h-231,w-36,21);
+  gestures.SetBounds(18,h-231,w-36,21);
   stop.Top=h-209;open.SetBounds(w-266,h-209,110,34);report.SetBounds(w-144,h-209,126,34);
   foreach(Control l in right.Controls)if(l.Text=="실행 기록")l.Top=h-207;
   log.SetBounds(18,h-161,w-36,144);

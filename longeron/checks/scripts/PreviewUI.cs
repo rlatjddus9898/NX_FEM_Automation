@@ -21,6 +21,7 @@ class PreviewUI {
   var view=(Control)field("view");var after=(Control)field("after");
   var modes=(Button[])field("modes");var scene=(ComboBox)field("scene");
   var split=(Control)field("splitBodies");var quads=(Control)field("quads");
+  var splitFile=(LinkLabel)field("splitFile");var stats=(Label)field("stats");
   var bodies=modes.Single(b=>b.Text=="분할 바디");var quad=modes.Single(b=>b.Text=="QUAD");
   var run=button("run");var pre=button("preview");var fem=button("fem");
   var target=(ComboBox)field("target");var tabs=(TabControl)field("tabs");
@@ -44,21 +45,30 @@ class PreviewUI {
   Func<int,bool> chosen=i=>(bool)grid.Rows[i].Cells[0].Value;
   Func<string> label=()=>(string)view.GetType().GetField("Label").GetValue(view);
   Func<string> resultLabel=()=>(string)after.GetType().GetField("Label").GetValue(after);
-  Func<string,bool> pair=name=>view.Visible&&after.Visible&&!quads.Visible&&!split.Visible&&modes[0].Enabled&&
-   label().Contains(name+".prt")&&resultLabel().Contains(name+"_i.prt");
   string input=Path.GetFullPath("입력 자료");
   Func<string,int> count=pattern=>Directory.GetFiles(input,pattern,SearchOption.TopDirectoryOnly).Length;
-  Action<string> inspect=name=>{
-   string filename=name+"_split.prt";
+  Func<string,bool> splitResult=name=>{
+   string filename=name+"_split.prt",path=Path.Combine(input,filename);
+   if(!split.Visible||!splitFile.Visible||!File.Exists(path)||!String.Equals(splitFile.Tag as string,path))return false;
    // The simulated NX writer stores the reopened polygon records in the test PRT.
-   int n=File.ReadAllText(Path.Combine(input,filename)).Split(new[]{"B|"},StringSplitOptions.None).Length-1;
-   bodies.PerformClick();
-   Check(n>3&&split.Visible&&!view.Visible&&!after.Visible&&!quads.Visible&&
-    split.GetType().GetField("Label").GetValue(split).ToString().Contains(filename)&&
-    ((Label)field("stats")).Text.Contains("솔리드 바디 "+n+"개"),filename+" shows its own verified body count");
+   int n=File.ReadAllText(path).Split(new[]{"B|"},StringSplitOptions.None).Length-1;
+   return n>3&&split.GetType().GetField("Label").GetValue(split).ToString().Contains(filename)&&
+    stats.Text.Contains("단차 채움 4곳")&&stats.Text.Contains("원본 면 88개")&&stats.Text.Contains("분할 바디 "+n+"개");
+  };
+  Func<string,bool> pair=name=>view.Visible&&after.Visible&&!quads.Visible&&modes[0].Enabled&&
+   label().Contains(name+".prt")&&resultLabel().Contains(name+"_i.prt")&&splitResult(name)&&
+   view.Right<=after.Left&&after.Bottom<=split.Top&&split.Bottom<=stats.Top&&stats.Right<=splitFile.Left;
+  Action checkDepth=()=>{
    using(var image=new Bitmap(split.Width,split.Height))split.DrawToBitmap(image,split.ClientRectangle);
    var ids=(int[])split.GetType().GetField("owners",flags).GetValue(split);
-   Check(ids!=null&&ids.Where(id=>id>0).Distinct().Count()>3,"multiple independent bodies visible in depth buffer");
+   Check(ids!=null&&ids.Length==split.Width*split.Height&&ids.Where(id=>id>0).Distinct().Count()>3,
+         "multiple independent bodies visible in depth buffer");
+  };
+  Action<string> inspect=name=>{
+   bodies.PerformClick();
+   Check(splitResult(name)&&!view.Visible&&!after.Visible&&!quads.Visible,
+         name+"_split.prt shows its own file path and actual fill, face and body counts");
+   checkDepth();
   };
   var timer=new Timer{Interval=140};int k=0;bool live=false,draft=false,complete=false;int settle=0;
   Func<int> dots=()=> (int)view.GetType().GetProperty("PinCount").GetValue(view,null);
@@ -87,7 +97,7 @@ class PreviewUI {
     switch(k++){
      case 0:
       Check(tabs.TabPages.Count==2&&tabs.TabPages[0].Text=="작업"&&tabs.TabPages[1].Text=="이상화 · FEM 설정","only work and settings tabs");
-      Check(!pre.Enabled&&!run.Enabled&&!fem.Enabled&&!bodies.Enabled,"empty input disables execution and split preview");
+      Check(!pre.Enabled&&!run.Enabled&&!fem.Enabled&&!bodies.Enabled&&!splitFile.Visible,"empty input disables execution and split preview");
       shot("finalhome");box("file").Text=Path.Combine(input,"Frame_assy.prt");settle=6;break;
      case 1:
       Check(box("folder").Text==input&&pre.Enabled&&!run.Enabled&&!fem.Enabled,"input folder and no implicit batch");
@@ -136,7 +146,9 @@ class PreviewUI {
       Check(grid.Columns[2].Visible&&grid.GetCellDisplayRectangle(2,0,false).Right<=grid.ClientSize.Width&&
        grid.Rows[0].Cells[2].ToolTipText.Contains("180 ~ 205 mm")&&grid.Rows[0].Cells[2].ToolTipText.Contains("방열"),
        "protected thermal interface is shown with its range and reason");
-      Check(scene.Items.Count==2&&view.Visible&&after.Visible&&dots()==7&&bodies.Enabled&&!quad.Enabled,"source and final split result before meshing");
+      Check(scene.Items.Count==2&&pair("top_rail_b")&&dots()==7&&bodies.Enabled&&!quad.Enabled,
+            "original, saved shell and split solids all shown before meshing without a mode click");
+      checkDepth();
       Check(count("*_i.prt")==2&&count("*_split.prt")==2&&count("*.fem")==0,"idealize saves split solids and sheets without FEM");
       Check(File.Exists(Path.Combine(input,"top_rail_b_i.prt"))&&File.Exists(Path.Combine(input,"st_longeron_i.prt"))&&
        !File.Exists(Path.Combine(input,"baseframe_i.prt")),"only checked PRTs published");
@@ -144,20 +156,22 @@ class PreviewUI {
       Check(ReferenceEquals(view.GetType().GetField("Eye").GetValue(view),after.GetType().GetField("Eye").GetValue(after)),"shared camera");
       Check(view.Width==after.Width&&view.Height==after.Height,"equal viewports");
       var eye=view.GetType().GetField("Eye").GetValue(view);
+      Check(ReferenceEquals(eye,split.GetType().GetField("Eye").GetValue(split)),"split camera linked to both comparison panes");
       shot("finalpreview");
       var wheel=view.GetType().GetMethod("OnMouseWheel",BindingFlags.NonPublic|BindingFlags.Instance);
       wheel.Invoke(view,new object[]{new MouseEventArgs(MouseButtons.None,0,50,100,120)});
       Check((double)eye.GetType().GetField("zoom",flags).GetValue(eye)>1,"linked mouse wheel zoom");
       button("fit").PerformClick();
       Check((double)eye.GetType().GetField("zoom",flags).GetValue(eye)==1,"fit restores scale");modes[1].PerformClick();break;
-     case 5:Check(view.Visible&&!after.Visible,"input alone");modes[2].PerformClick();break;
-     case 6:Check(!view.Visible&&after.Visible,"output alone");shot("split");
+     case 5:Check(view.Visible&&!after.Visible&&!split.Visible&&!splitFile.Visible,"input alone");modes[2].PerformClick();break;
+     case 6:Check(!view.Visible&&after.Visible&&!split.Visible&&!splitFile.Visible,"output alone");shot("split");
       inspect("top_rail_b");shot("splitbodies");
       cell(0,1);Check(pair("top_rail_b"),"row click restores the PRT pair from split body view");
       scene.SelectedIndex=1;break;
      case 7:Check(modes[1].Enabled&&dots()==0&&modes[2].Enabled&&label().Contains("st_longeron.prt"),"second comparison uses its own source without stale marks");
       cell(1,1);
-      Check(view.Visible&&label().Contains("baseframe.prt")&&!after.Visible&&!modes[2].Enabled&&!bodies.Enabled&&!chosen(1),"unprocessed row remains previewable without a stale result");
+      Check(view.Visible&&label().Contains("baseframe.prt")&&!after.Visible&&!modes[2].Enabled&&!bodies.Enabled&&!chosen(1)&&
+            !split.Visible&&!splitFile.Visible&&splitFile.Tag==null,"unprocessed row clears the previous split and link");
       cell(0,1);Check(pair("top_rail_b")&&dots()==7,"one row click restores both the original PRT and the matching _i.prt");
       modes[1].PerformClick();cell(0,1);
       Check(pair("top_rail_b"),"reselecting the same row restores both sides from input-only mode");
@@ -168,13 +182,14 @@ class PreviewUI {
       cell(3,1);Check(!after.Visible&&!modes[0].Enabled&&!modes[2].Enabled&&!bodies.Enabled,"unresolved row clears the previous result");
       cell(0,1);((CheckBox)field("pins")).Checked=false;
       form.Size=form.MinimumSize;break;
-     case 8:Check(view.Visible&&after.Visible&&!((CheckBox)field("pins")).Checked,"comparison at minimum size");shot("small");
+     case 8:Check(pair("top_rail_b")&&!((CheckBox)field("pins")).Checked,"all three previews fit at minimum size");
+      checkDepth();shot("small");
       Check(quad.Right<=((Control)field("pins")).Left&&((Control)field("pins")).Right<=button("fit").Left,"viewer controls fit at minimum window size");
       inspect("top_rail_b");
       form.ClientSize=new Size(1250,820);target.SelectedIndex=1;fem.PerformClick();break;
      case 9:
       Check(scene.Items.Count==1&&count("*.fem")==1&&count("*_i.prt")==2,"only selected idealized part was meshed");
-      Check(quad.Enabled&&quads.Visible,"QUAD shown after FEM generation");shot("mesh");
+      Check(quad.Enabled&&quads.Visible&&!split.Visible&&!splitFile.Visible,"QUAD shown after FEM generation");shot("mesh");
       inspect("top_rail_b");
       cell(0,1);Check(pair("top_rail_b")&&quad.Enabled,"left row restores the comparison after FEM");
       cell(2,1);Check(pair("st_longeron")&&!quad.Enabled&&bodies.Enabled,"other successful comparison survives a one-part FEM run");

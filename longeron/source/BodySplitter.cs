@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 namespace Longeron {
 sealed class CutPlane {
@@ -13,11 +14,18 @@ sealed class CutPlane {
 }
 static class BodySplitter {
  // Plane coincidence must hold across the entire part, not just at one vertex.
- static CutPlane Register(List<CutPlane> planes,CutPlane p,V center,double radius){
-  G.Require(!double.IsNaN(p.Distance(center))&&!double.IsInfinity(p.Distance(center)),"잘못된 분할 평면");
+ static CutPlane Register(List<CutPlane> planes,CutPlane p,V center,double radius,V[] vertices){
+  double atCenter=p.Distance(center);
+  G.Require(!double.IsNaN(atCenter)&&!double.IsInfinity(atCenter),"잘못된 분할 평면");
   foreach(var q in planes){
    double sign=q.Normal.Dot(p.Normal)<0?-1:1;
-   if((q.Normal-p.Normal*sign).Len*radius+Math.Abs(q.Distance(center)-sign*p.Distance(center))>=G.E)continue;
+   double offset=Math.Abs(q.Distance(center)-sign*atCenter);
+   if(offset>=G.E)continue;
+   // The bounding sphere overestimates angular drift on slender rails.
+   // The difference of signed distances is affine: checking the actual
+   // vertices certifies coincidence over every point of every source body.
+   if((q.Normal-p.Normal*sign).Len*radius+offset>=G.E&&
+      vertices.Any(v=>Math.Abs(q.Distance(v)-sign*p.Distance(v))>=G.E))continue;
    q.Reason+="+"+p.Reason;
    return q;
   }
@@ -32,21 +40,26 @@ static class BodySplitter {
    s.Check();sources.Add(s);
   }
   used=new List<CutPlane>();
-  V center=V.Avg(sources.SelectMany(s=>s.Points));
-  double radius=sources.Max(s=>s.Points.Max(p=>(p-center).Len));
+  V[] vertices=sources.SelectMany(s=>s.Points).Distinct().ToArray();
+  V center=V.Avg(vertices);
+  double radius=vertices.Max(p=>(p-center).Len);
   var own=new List<HashSet<CutPlane>>();
   foreach(var s in sources){
    var here=new HashSet<CutPlane>();own.Add(here);
    int index=0;
    foreach(var f in s.Faces){
     var p=new CutPlane(f.P[0],f.N,"face:"+own.Count+"/"+(++index));
-    here.Add(Register(used,p,center,radius));
+    here.Add(Register(used,p,center,radius,vertices));
    }
   }
-  if(extra!=null)foreach(var p in extra)Register(used,new CutPlane(p.Point,p.Normal,p.Reason),center,radius);
+  if(extra!=null)foreach(var p in extra)Register(used,new CutPlane(p.Point,p.Normal,p.Reason),center,radius,vertices);
   var result=new List<Solid>();
   var snap=new Snap();
   for(int i=0;i<sources.Count;i++)result.AddRange(Partition(sources[i],own[i],used,snap));
+  // A single plane can coincide with another within one flange and diverge
+  // in the next. Count across all solids before rejecting a missed cut.
+  foreach(var p in used)if(p.Cuts==0&&sources.Any(s=>Half(s,p)==0))
+   throw new InvalidDataException("재료를 관통하지만 공차 내에서 분할되지 않은 평면 "+p.Reason);
   G.Require(result.Count==solids.Count+used.Sum(p=>p.Cuts),"분할된 솔리드 개수 오류");
   return result;
  }
@@ -67,7 +80,23 @@ static class BodySplitter {
  sealed class Cell {
   public Solid Body;
   public Branch Parent;
-  public Cell(Solid body,Branch parent){Body=body;Parent=parent;}
+  readonly V center,extent;
+  public Cell(Solid body,Branch parent){
+   Body=body;Parent=parent;
+   V lo=body.Faces[0].P[0],hi=lo;
+   foreach(var f in body.Faces)foreach(V q in f.P){
+    lo.X=Math.Min(lo.X,q.X);lo.Y=Math.Min(lo.Y,q.Y);lo.Z=Math.Min(lo.Z,q.Z);
+    hi.X=Math.Max(hi.X,q.X);hi.Y=Math.Max(hi.Y,q.Y);hi.Z=Math.Max(hi.Z,q.Z);
+   }
+   extent=(hi-lo)*.5;center=lo+extent;
+  }
+  public bool Crosses(CutPlane p){
+   // Most source and station planes miss a small final piece. A projected
+   // bounding box can only exclude cuts. Test the exact vertices on overlap.
+   V n=p.Normal;
+   double radius=Math.Abs(n.X)*extent.X+Math.Abs(n.Y)*extent.Y+Math.Abs(n.Z)*extent.Z;
+   return Math.Abs(p.Distance(center))<=radius+G.E&&Half(Body,p)==0;
+  }
  }
  static int Side(double d){return d>G.E?1:d< -G.E?-1:0;}
  // Zero means the plane crosses the interior, +/-1 identifies a retained halfspace.
@@ -78,7 +107,7 @@ static class BodySplitter {
    if(h*side<0)return 0;
    side=h;
   }
-  G.Require(side!=0,s.Name+" • 공차보다 얇은 분할 영역 "+p.Reason);
+  if(side==0)throw new InvalidDataException(s.Name+" • 공차보다 얇은 분할 영역 "+p.Reason);
   return side;
  }
 
@@ -99,20 +128,20 @@ static class BodySplitter {
   // the shell. This works for concave outlines, ribs and multiple disjoint
   // cut loops without inventing edges between unrelated cap polygons.
   var cells=new List<Cell>{new Cell(seed,null)};
-  Divide(cells,local,snap);
+  Divide(cells,local,snap,true);
   cells.RemoveAll(c=>!Inside(source,V.Avg(c.Body.Points)));
   G.Require(cells.Count>0,source.Name+" • 분할 결과에 솔리드가 없습니다.");
   foreach(var c in cells)if(c.Parent!=null)c.Parent.Count();
-  foreach(var c in cells)c.Parent=null;
-  Divide(cells,other,snap);
+  // Once the exterior has been removed, every successful bisection is
+  // material on both sides. Historical relief planes must be real cuts.
+  Divide(cells,other,snap,false);
   var result=new List<Solid>();
   foreach(var cell in cells){
-   if(cell.Parent!=null)cell.Parent.Count();
    Solid body=cell.Body;
    body.Name=source.Name+"_SPLIT_"+(result.Count+1);
    G.Require(!body.Faces.Any(f=>f.Name==Padding),body.Name+" • 외부 영역이 남았습니다.");
    body.Check();
-   foreach(var p in planes)G.Require(Half(body,p)!=0,body.Name+" • 미분할 평면 "+p.Reason);
+   foreach(var p in planes)if(cell.Crosses(p))throw new InvalidDataException(body.Name+" • 미분할 평면 "+p.Reason);
    result.Add(body);
   }
   double v=source.Vol;
@@ -120,14 +149,15 @@ static class BodySplitter {
   return result;
  }
 
- static void Divide(List<Cell> cells,List<CutPlane> planes,Snap snap){
+ static void Divide(List<Cell> cells,List<CutPlane> planes,Snap snap,bool classify){
   foreach(var p in planes){
    int count=cells.Count;
    for(int i=0;i<count;i++){
     var c=cells[i];
-    if(Half(c.Body,p)!=0)continue;
+    if(!c.Crosses(p))continue;
     Solid minus,plus;Bisect(c.Body,p,snap,out minus,out plus);
-    var b=new Branch{Parent=c.Parent,Plane=p};
+    var b=classify?new Branch{Parent=c.Parent,Plane=p}:null;
+    if(!classify)p.Cuts++;
     cells[i]=new Cell(minus,b);cells.Add(new Cell(plus,b));
    }
   }
@@ -162,7 +192,7 @@ static class BodySplitter {
 
  // Generalized winding number via oriented triangle solid angles. A signed
  // fan also represents concave source faces, with overlapping wedges cancelling.
- static bool Inside(Solid s,V q){
+ internal static bool Inside(Solid s,V q){
   double angle=0;
   foreach(var f in s.Faces){
    V a=f.P[0]-q,b=f.P[1]-q;
