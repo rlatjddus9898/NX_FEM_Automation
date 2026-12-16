@@ -90,14 +90,64 @@ class TestIdealized(unittest.TestCase):
             self.uf.FemAskCadPart = lambda tag: reply
             self.assertEqual(nx._fem_cad_tags(self.uf, self.fem, self.report), [14])
 
-    def test_unsaved(self):
+    def test_unnamed_part_is_named_in_memory_without_saving_the_assembly(self):
         self.ip.FullPath = ''
-        def save(path):
+        def rename(tag, path):
+            self.assertEqual(tag, self.ip.Tag)
             self.ip.FullPath = path
-            Path(path).write_bytes(b'new')
-        self.ip.SaveAs = save
+        self.report.uf = NS(Part=NS(Rename=rename))
+        self.ip.SaveAs = lambda path: self.fail('SaveAs can save the Master')
         self.run_case()
         self.assertEqual(self.ip.FullPath, self.draft)
+        self.assertFalse(Path(self.draft).exists())
+
+    def test_no_saveas_if_rename_not_available(self):
+        self.ip.FullPath = ''
+        self.ip.SaveAs = lambda path: self.fail('SaveAs is not permitted')
+        with self.assertRaisesRegex(RuntimeError, 'NX 경로'):
+            self.run_case()
+
+    def test_request_final_ip_name_even_if_only_parts_can_see_it(self):
+        self.ip.FullPath = self.draft = str(self.root / 'assy_i.prt')
+        self.fem.IdealizedPart = None
+        self.fem.AssociatedCadPart = self.master
+        self.run_case()
+
+    def test_master_component_with_wrong_path_is_not_the_original(self):
+        other = NS(Tag=self.master.Tag, FullPath=str(self.root / 'other.prt'))
+        self.ip.ComponentAssembly.RootComponent.GetChildren = lambda: [NS(Prototype=other)]
+        with self.assertRaisesRegex(RuntimeError, 'Master 컴포넌트'):
+            self.run_case()
+
+    def test_fem_can_report_both_master_and_ip_in_either_order(self):
+        for a, b in ((self.ip, self.master), (self.master, self.ip), (None, self.ip)):
+            self.fem.IdealizedPart, self.fem.AssociatedCadPart = a, b
+            self.fem.FullPathForAssociatedCadPart = Path(b.FullPath).name
+            nx._check_dummy_link(self.uf, self.fem, self.ip, self.master, self.report)
+
+    def test_fem_only_linked_to_master_is_refused(self):
+        self.fem.IdealizedPart = None
+        self.fem.AssociatedCadPart = self.master
+        self.uf.FemAskCadPart = lambda tag: (True, self.master.Tag)
+        with self.assertRaisesRegex(RuntimeError, 'CAD 연결'):
+            nx._check_dummy_link(self.uf, self.fem, self.ip, self.master, self.report)
+        self.uf.FemAskCadPart = lambda tag: (True, self.ip.Tag)
+        nx._check_dummy_link(self.uf, self.fem, self.ip, self.master, self.report)
+
+    def test_contradictory_association_is_rejected(self):
+        self.fem.AssociatedCadPart = NS(Tag=39, FullPath=str(self.root / 'other.prt'))
+        with self.assertRaisesRegex(RuntimeError, 'CAD 연결'):
+            nx._check_dummy_link(self.uf, self.fem, self.ip, self.master, self.report)
+
+    def test_equal_volume_shifted_foot_is_not_the_approved_dummy(self):
+        floor = ('SHELL', (0, 0, 0), (10, 10, 1))
+        def example(y):
+            return nx.grid_from_blocks(nx.IDENTITY, [floor, ('FOOT', (-2,y,0), (0,y+2,1))])
+        a, b = example(2), example(5)
+        self.assertEqual(a.volume(), b.volume())
+        nx._same_dummy(a, example(2))
+        with self.assertRaisesRegex(RuntimeError, '위치'):
+            nx._same_dummy(a,b)
 
     def test_wrong_master(self):
         self.uf.IdealizedPartAskMasterPart = lambda tag: 77

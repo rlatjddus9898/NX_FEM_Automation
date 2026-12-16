@@ -1,4 +1,4 @@
-"""Set NX Module 3.9.8 window captions and Windows file details, preserving layout."""
+"""Set NX Module 3.9.9 window captions and Windows file details, preserving layout."""
 import hashlib
 import struct
 
@@ -6,7 +6,7 @@ import struct
 # original unsigned e3659ab launcher, including the version-resource layout.
 BASE = 'e34a5f6bd1faac6722863b264421ff2aaa1196db176d44db2ad9f81e5809f709'
 START, SIZE = 2553920, 207861
-VERSION = '3.9.8'
+VERSION = '3.9.9'
 FILENAME = 'NX_Module_' + VERSION + '.exe'
 TITLE = 'NX Module ' + VERSION + ' | 2D QUAD4 FEM'
 
@@ -55,7 +55,7 @@ def versioned(data):
         (0x15fcb6, '포켓 깊이', '바닥 두께'),
         (0x1687a0, '0인 항목은 제거하지 않습니다.', '벽·바닥 두께 0은 자동 추정'),
         (0x160abf, '이상화 시작', '외곽 만들기'),
-        (0x160acf, '이상화 결과', '외곽 솔리드'),
+        (0x160acf, '이상화 결과', 'DUMMY 형상'),
         (0x16c0d4, 'PRT만 저장했습니다. 같은 원본을 다시 열면 FEM 단계부터 이어집니다.',
          '새 PRT만 저장했습니다. 다음 실행 시 다시 계산합니다.'),
         (0x16c260, '오른쪽은 이상화 PRT의 솔리드입니다. 두 화면에서 외곽과 내부 공간을 확인하세요.',

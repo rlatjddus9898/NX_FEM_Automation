@@ -23,26 +23,37 @@ class Workflow(unittest.TestCase):
         nx = self.nx = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nx)
         no = NS(FalseValue=False)
-        nx.NXOpen = NS(BasePart=NS(Units=NS(Millimeters=1), SaveComponents=no,
-                                 CloseAfterSave=no, CloseWholeTree=no,
-                                 CloseModified=NS(CloseModified=0)),
-                       CAE=NS(FemPart=NS(UseBodiesOption=NS(SelectedBodies='selected'))))
+        units = NS(Millimeters=1, Inches=2)
+        nx.NXOpen = NS(Part=NS(Units=units),
+                       BasePart=NS(Units=units, SaveComponents=no, CloseAfterSave=no,
+                                   CloseWholeTree=no, CloseModified=NS(CloseModified=0)),
+                       CAE=NS(FemPart=NS(UseBodiesOption=NS(SelectedBodies='selected')),
+                              FemCreationOptions=NS(UseBodiesOption=NS(SelectedBodies='new selected')),
+                              BaseFemPart=NS(AxisymAbstractionType=NS(NoneValue='none'))))
 
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.source = Path(folder.name) / 'BOX.prt'
+        self.source = Path(folder.name) / 'A' / 'A_ASSY.prt'
+        self.source.parent.mkdir()
         self.source.write_bytes(b'master')
         _, ip, fem = nx.filenames(str(self.source))
         self.ipath, self.final = Path(ip), Path(fem)
         self.parts = Parts()
         self.session = NS(Parts=self.parts)
-        self.parts.OpenBaseDisplay = self.reopen
+        self.parts.NewDisplay = Mock(side_effect=AssertionError('cannot use an unlinked PRT'))
+        self.parts.OpenDisplay = Mock(side_effect=self.reopen_dummy)
+        self.parts.NewBaseDisplay = Mock(side_effect=self.create_fem)
+        self.parts.OpenBaseDisplay = Mock(side_effect=self.reopen)
+        self.save_as = Mock(side_effect=self.linked_save)
+        self.on_dummy_save = lambda: None
         self.master = self.document(1, str(self.source))
         self.original = NS(Tag=10, IsSolidBody=True, Name='BOX')
         self.master.Bodies = [self.original]
         self.parts.SetDisplay(self.master)
-        self.uf = NS(Sf=NS(CreateFem=self.create, IsIdealizedPart=lambda tag: tag == 2,
-                           IsFem=lambda tag: tag == 3, IdealizedPartAskMasterPart=lambda tag: 1))
+        self.uf = NS(Sf=NS(CreateFem=Mock(side_effect=self.create_idealized),
+                           IsIdealizedPart=Mock(side_effect=lambda tag: tag in (2, 4)),
+                           IdealizedPartAskMasterPart=Mock(return_value=self.master.Tag),
+                           IsFem=lambda tag: tag in (3, 5)))
 
         # One open box and an integral foot. Exercise the actual shared-node planner.
         axes = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
@@ -53,7 +64,7 @@ class Workflow(unittest.TestCase):
             ('SHELL', (2, 0, 2), (6, 2, 6)),
             ('SHELL', (2, 6, 2), (6, 8, 6)),
             ('FOOT', (-2, 2, 0), (0, 6, 2))])
-        self.blocks = [NS(Tag=100+i, IsSolidBody=True,
+        self.blocks = [NS(Tag=100+i, IsSolidBody=True, IsOccurrence=False,
                           Name='MODULE_%s_%04d' % ('SHELL' if i < 5 else 'FOOT', i+1))
                        for i in range(len(self.grid.blocks))]
         self.viewer = Mock(meta={})
@@ -76,73 +87,136 @@ class Workflow(unittest.TestCase):
         nx.write_mesh = Mock()
         nx.verify_mesh = Mock()
         self.revert_on_reopen = self.revert_on_save = False
-        self.prior_fem = None
+
+    def linked_save(self, *args):
+        # Simulate a master rewrite when SaveAs or SaveComponents=True is used.
+        self.source.write_bytes(b'ASSY rewritten by linked save')
 
     def document(self, tag, path):
         part = NS(Tag=tag, FullPath=path, PartUnits=1, IsFullyLoaded=True,
                   ComponentAssembly=NS(RootComponent=None), Bodies=[])
 
-        def save_as(name):
-            if self.revert_on_save and Path(name) == self.final:
+        def save(components, close_after):
+            if components:
+                self.linked_save()
+            self.assertEqual((components, close_after), (False, False))
+            self.assertIn(tag, (2, 3))
+            if tag == 2:
+                self.on_dummy_save()
+            elif self.revert_on_save:
                 part.selected = [self.original]
-            part.FullPath = name
-            Path(name).write_bytes(b'cad' if tag == 2 else b'fem')
+            Path(part.FullPath).write_bytes(b'cad' if tag == 2 else b'fem')
 
         def close(*args):
             self.parts.remove(part)
             if self.parts.Work is part:
                 self.parts.SetDisplay(self.master)
 
-        part.SaveAs, part.Save, part.Close = save_as, lambda *args: save_as(part.FullPath), close
+        part.SaveAs, part.Save, part.Close = self.save_as, Mock(side_effect=save), Mock(side_effect=close)
         return part
 
     def open_design(self, session, path, report):
-        doc = self.master if path == str(self.source) else self.ip
-        self.parts.SetDisplay(doc)
-        return doc
+        self.assertEqual(Path(path), self.source)
+        self.parts.SetDisplay(self.master)
+        return self.master
 
-    def create(self, path, tag, draft, auto, count, tags, *args):
-        if draft:
-            self.assertEqual((tag, tags), (1, [10]))
-            self.ip = self.document(2, draft)
-            ref = NS(Prototype=self.master, Blank=Mock())
-            self.ip.ComponentAssembly.RootComponent = NS(GetChildren=lambda: [ref])
-            self.parts.append(self.ip)
-        else:
-            self.assertEqual((tag, tags), (2, [b.Tag for b in self.blocks]))
+    def attach_master(self, ip):
+        ref = NS(Tag=ip.Tag + 1000, Prototype=self.master, IsSuppressed=False,
+                 FullPath=self.master.FullPath, Blank=Mock(), GetChildren=lambda: [])
+        ip.ComponentAssembly.RootComponent = NS(GetChildren=lambda: [ref])
+        return ref
+
+    def create_idealized(self, path, tag, target, auto, count, tags, *args):
+        self.assertEqual((tag, Path(target), auto, count, list(tags)),
+                         (self.master.Tag, self.ipath, False, 1, [10]))
+        self.assertEqual(Path(path).parent, self.source.parent)
+        self.assertEqual(Path(path).suffix, '.fem')
+        self.assertNotEqual(Path(path), self.final)
+        self.assertFalse(self.ipath.exists())
+        self.ip = self.draft = self.document(2, target)
+        self.reference = self.attach_master(self.ip)
+        self.parts.append(self.ip)
+        self.seed = self.document(5, path)
+        self.seed.IdealizedPart = self.ip
+        self.seed.AssociatedCadPart = self.master
+        self.parts.SetDisplay(self.seed)
+        return self.seed.Tag
+
+    def reopen_dummy(self, path):
+        self.assertEqual(Path(path), self.ipath)
+        self.assertEqual(self.ipath.read_bytes(), b'cad')
+        self.assertNotIn(self.draft, self.parts)
+        # Reopening can assign new tags. Only these solids may reach the FEM.
+        self.ip = self.document(4, path)
+        self.attach_master(self.ip)
+        self.blocks = [NS(Tag=200+i, Name=body.Name, IsOccurrence=False,
+                          IsSolidBody=True, OwningPart=self.ip)
+                       for i, body in enumerate(self.draft.Bodies)]
+        self.ip.Bodies = self.blocks
+        self.parts.SetDisplay(self.ip)
+        return self.ip, None
+
+    def create_fem(self, path, units):
+        self.viewer.approve.assert_called()
+        self.assertEqual((Path(path), units), (self.final, 1))
+        self.assertFalse(self.final.exists())
+        self.assertIn(self.ip, self.parts)
+        self.assertEqual(self.ip.Tag, 4)
         fem = self.fem = self.document(3, path)
-        fem.IdealizedPart = self.ip
+        opts = Mock()
+        fem.NewFemCreationOptions = lambda: opts
         fem.NewFemSynchronizeOptions = lambda: NS(Dispose=Mock())
+
+        def finalize(options):
+            self.assertIs(options, opts)
+            opts.SetAutoGenIdeal.assert_called_once_with(False)
+            opts.SetCadData.assert_called_once_with(self.ip, '')
+            opts.SetSolverOptions.assert_called_once_with('NX NASTRAN', 'Structural', 'none')
+            selection = opts.SetGeometryOptions.call_args.args
+            self.assertEqual(selection[0], 'new selected')
+            self.assertEqual(list(selection[1]), self.blocks)
+            fem.selected = list(selection[1])
+            fem.AssociatedCadPart = self.ip
+            fem.FullPathForAssociatedCadPart = self.ip.FullPath
+            fem.IdealizedPart = None
+
+        fem.FinalizeCreation = Mock(side_effect=finalize)
         fem.SetGeometryData = Mock(side_effect=self.sync)
         fem.GetGeometryData = Mock(side_effect=lambda: ('selected', fem.selected, None))
         fem.BaseFEModel = NS(UpdateFemodel=Mock())
         self.parts.SetDisplay(fem)
-        return fem.Tag
+        return fem
 
     def rebuild(self, session, part, old, grid, model, report):
         self.assertIs(part, self.ip)
         self.assertIs(grid, self.grid)
-        # A visible master occurrence must never become part of the FEM selection.
-        part.Bodies = self.blocks + [NS(Tag=10, IsOccurrence=True, IsSolidBody=True)]
+        self.assertEqual((list(old), part.Bodies), ([], []))
+        self.assertIs(part.ComponentAssembly.RootComponent.GetChildren()[0].Prototype, self.master)
+        self.assertNotIn(self.seed, self.parts)
+        self.seed.Save.assert_not_called()
+        # Real NX creates fresh local solids, never copies of the occurrences.
+        self.blocks = [NS(Tag=100+i, Name=body.Name, IsOccurrence=False,
+                          IsSolidBody=True, OwningPart=part)
+                       for i, body in enumerate(self.blocks)]
+        part.Bodies = self.blocks
         return self.blocks
 
     def sync(self, mode, bodies, options):
         self.viewer.approve.assert_called()
         self.assertTrue(self.ipath.is_file())
-        self.assertEqual(self.final.read_bytes() if self.final.exists() else None, self.prior_fem)
-        self.assertEqual((mode, bodies), ('selected', self.blocks))
+        self.assertEqual((mode, list(bodies)), ('selected', self.blocks))
         self.fem.selected = list(bodies)
 
     def reopen(self, path):
-        self.assertEqual(Path(path).read_bytes(), b'fem')
-        self.assertEqual(self.final.read_bytes() if self.final.exists() else None, self.prior_fem)
+        self.assertEqual(Path(path), self.final)
+        self.assertEqual(self.final.read_bytes(), b'fem')
+        self.assertNotIn(self.fem, self.parts)
         if self.revert_on_reopen:
             self.fem.selected = [self.original]
         self.parts.SetDisplay(self.fem)
         return self.fem, None
 
     def execute(self):
-        self.prior_fem = self.final.read_bytes() if self.final.exists() else None
         return self.nx.run_module(self.session, self.uf, NS(), str(self.source), self.report)['state']
 
     def test_only_rebuilt_solids_are_approved_and_meshed(self):
@@ -150,6 +224,24 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.nx.Runner.call_args.args[3], [self.original])
         self.assertEqual(self.viewer.after.call_args.args[2], self.blocks)
         self.fem.SetGeometryData.assert_called_once()
+        self.fem.FinalizeCreation.assert_called_once()
+        self.reference.Blank.assert_called_once()
+        self.assertIs(self.ip.ComponentAssembly.RootComponent.GetChildren()[0].Prototype, self.master)
+        for method in (self.uf.Sf.IsIdealizedPart, self.uf.Sf.IdealizedPartAskMasterPart):
+            calls = {call.args[0] for call in method.call_args_list}
+            self.assertTrue({self.draft.Tag, self.ip.Tag} <= calls)
+        self.assertIs(self.fem.AssociatedCadPart, self.ip)
+        self.assertIs(self.viewer.after.call_args.args[0], self.ip)
+        self.draft.Save.assert_called_once_with(False, False)
+        self.fem.Save.assert_called_once_with(False, False)
+        self.parts.OpenDisplay.assert_called_once_with(str(self.ipath))
+        self.parts.OpenBaseDisplay.assert_called_once_with(str(self.final))
+        self.master.Save.assert_not_called()
+        self.save_as.assert_not_called()
+        self.uf.Sf.CreateFem.assert_called_once()
+        self.seed.Close.assert_called_once()
+        self.seed.Save.assert_not_called()
+        self.parts.NewDisplay.assert_not_called()
         self.nx.write_mesh.assert_called_once()
         plan = self.nx.write_mesh.call_args.args[1]
         self.assertEqual(plan['volume'], self.grid.volume())
@@ -190,6 +282,7 @@ class Workflow(unittest.TestCase):
         result=self.nx._run_inputs(self.session,self.uf,NS(),str(self.source),self.report)
         self.assertEqual(result['state'],'cancel')
         self.viewer.clear.assert_called_once()
+        self.parts.NewBaseDisplay.assert_not_called()
         self.nx.Runner.assert_not_called()
         self.nx.write_mesh.assert_not_called()
         self.assertEqual(self.source.read_bytes(),b'master')
@@ -203,6 +296,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(result['state'],'cancel')
         self.assertNotIn('ip',result)
         self.viewer.clear.assert_called_once()
+        self.parts.NewBaseDisplay.assert_not_called()
         self.nx.write_mesh.assert_not_called()
         self.assertEqual(self.source.read_bytes(),b'master')
         self.assertEqual(self.ipath.read_bytes(),b'cad')
@@ -213,7 +307,11 @@ class Workflow(unittest.TestCase):
         self.viewer.approve.return_value = False
         self.assertEqual(self.execute(), 'cad')
         self.nx.write_mesh.assert_not_called()
-        self.fem.SetGeometryData.assert_not_called()
+        self.parts.NewBaseDisplay.assert_not_called()
+        self.uf.Sf.CreateFem.assert_called_once()
+        self.seed.Close.assert_called_once()
+        self.seed.Save.assert_not_called()
+        self.parts.NewDisplay.assert_not_called()
         self.assertFalse(self.final.exists())
         self.assertEqual(self.ipath.read_bytes(), b'cad')
         self.viewer.approve.reset_mock()
@@ -266,6 +364,7 @@ class Workflow(unittest.TestCase):
         self.seed_pair()
         self.viewer.approve.return_value = False
         self.assertEqual(self.execute(), 'cad')
+        self.parts.NewBaseDisplay.assert_not_called()
         self.assertEqual(self.ipath.read_bytes(), b'cad')
         self.assertEqual(self.final.read_bytes(), b'previous FEM')
         self.assertEqual([p.read_bytes() for p in self.source.parent.glob('*.bak')], [b'previous CAD'])
@@ -300,13 +399,12 @@ class Workflow(unittest.TestCase):
             self.execute()
         self.assert_pair_restored()
 
-    def test_another_writer_claims_path_before_saveas(self):
+    def test_another_writer_claims_path_before_native_creation(self):
         self.seed_pair()
-        original_save = self.nx.save_as
-        def collision(session, part, path):
+        def collision(path, tag, target, *args):
             self.ipath.write_bytes(b'changed by other process')
-            original_save(session, part, path)
-        self.nx.save_as = collision
+            raise FileExistsError(target)
+        self.uf.Sf.CreateFem.side_effect = collision
         with self.assertRaises(FileExistsError):
             self.execute()
         self.assertEqual(self.ipath.read_bytes(), b'changed by other process')
@@ -314,17 +412,35 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.final.read_bytes(), b'previous FEM')
         self.assertTrue(any('.bak' in w for w in self.report.warnings))
 
-    def test_failed_saveas_restores_prior_pair_after_partial_write(self):
+    def test_failed_native_save_restores_prior_pair_after_partial_write(self):
         self.seed_pair()
-        save_as = self.nx.save_as
-        def partial(session, part, path):
-            save_as(session, part, path)
-            if Path(path) == self.ipath:
-                raise RuntimeError('partial IP')
-        self.nx.save_as = partial
+        def partial():
+            self.ipath.write_bytes(b'partial')
+            raise RuntimeError('partial IP')
+        self.on_dummy_save = partial
         with self.assertRaisesRegex(RuntimeError, 'partial IP'):
             self.execute()
         self.assert_pair_restored()
+
+    def test_source_mtime_only_during_save_still_succeeds(self):
+        when = self.source.stat().st_mtime_ns + 2_000_000_000
+        self.on_dummy_save = lambda: os.utime(self.source, ns=(when, when))
+        self.assertEqual(self.execute(), 'ok')
+        self.assertEqual(self.source.read_bytes(), b'master')
+        self.assertEqual(self.ipath.read_bytes(), b'cad')
+        self.assertEqual(self.final.read_bytes(), b'fem')
+
+    def test_true_source_content_change_during_save_still_stops(self):
+        self.seed_pair()
+        self.on_dummy_save = lambda: self.source.write_bytes(b'edited')
+        with self.assertRaises(RuntimeError) as error:
+            self.execute()
+        self.assertIn(self.source.name, str(error.exception))
+        self.assertEqual(self.source.read_bytes(), b'edited')
+        self.assertEqual(self.ipath.read_bytes(), b'previous CAD')
+        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.viewer.approve.assert_not_called()
+        self.parts.NewBaseDisplay.assert_not_called()
 
     def test_failed_final_fem_verification_restores_prior_pair(self):
         self.seed_pair()
@@ -333,25 +449,68 @@ class Workflow(unittest.TestCase):
             self.execute()
         self.assert_pair_restored()
 
-    def test_failed_temp_fem_verification_restores_prior_pair(self):
+    def test_failed_reopen_verification_restores_prior_pair(self):
         self.seed_pair()
         self.revert_on_reopen = True
         with self.assertRaisesRegex(RuntimeError, '동기화 대상'):
             self.execute()
         self.assert_pair_restored()
 
-    def test_nx_uses_canonical_ip_name_instead_of_draft(self):
+    def test_uf_creates_file_before_native_save(self):
         self.seed_pair()
-        def create(path, tag, draft, *args):
-            self.assertFalse(self.ipath.exists())
-            result = self.create(path, tag, str(self.ipath), *args)
+        def create(*args):
+            tag = self.create_idealized(*args)
             self.ipath.write_bytes(b'NX-generated initial part')
-            self.ip.SaveAs = Mock(side_effect=AssertionError('already on native path'))
-            return result
-        self.uf.Sf.CreateFem = create
+            return tag
+        self.uf.Sf.CreateFem.side_effect = create
         self.assertEqual(self.execute(), 'ok')
         self.assertEqual(self.ipath.read_bytes(), b'cad')
-        self.ip.SaveAs.assert_not_called()
+        self.save_as.assert_not_called()
+
+    def test_finalize_creates_initial_fem_before_mesh_save(self):
+        self.seed_pair()
+        initialize = self.nx.from_approved
+        def materialize(fem, ip, bodies):
+            initialize(fem, ip, bodies)
+            self.final.write_bytes(b'initial FEM')
+        self.nx.from_approved = materialize
+        self.assertEqual(self.execute(), 'ok')
+        self.assertEqual(self.final.read_bytes(), b'fem')
+        self.assertEqual(self.source.read_bytes(), b'master')
+        self.save_as.assert_not_called()
+
+    def test_master_occurrence_ignored_when_reopening_the_ip(self):
+        def reopen(path):
+            ip, status = self.reopen_dummy(path)
+            master_solid = NS(Tag=999, IsOccurrence=True, IsSolidBody=True, OwningPart=self.master)
+            ip.Bodies = list(ip.Bodies) + [master_solid]
+            return ip, status
+        self.parts.OpenDisplay.side_effect = reopen
+        self.assertEqual(self.execute(), 'ok')
+        self.assertNotIn(999, [b.Tag for b in self.fem.selected])
+        self.assertEqual(len(self.fem.selected), 6)
+
+    def test_lost_master_link_on_reopen_blocks_fem_and_restores_pair(self):
+        self.seed_pair()
+        self.uf.Sf.IdealizedPartAskMasterPart.side_effect = lambda tag: 99 if tag == 4 else 1
+        with self.assertRaises(RuntimeError):
+            self.execute()
+        self.parts.NewBaseDisplay.assert_not_called()
+        self.viewer.approve.assert_not_called()
+        self.assert_pair_restored()
+
+    def test_wrong_direct_master_on_reopen_blocks_fem_and_restores_pair(self):
+        self.seed_pair()
+        def reopen(path):
+            ip, status = self.reopen_dummy(path)
+            ip.ComponentAssembly.RootComponent.GetChildren()[0].Prototype = NS(Tag=99, FullPath='wrong')
+            return ip, status
+        self.parts.OpenDisplay.side_effect = reopen
+        with self.assertRaises(RuntimeError):
+            self.execute()
+        self.parts.NewBaseDisplay.assert_not_called()
+        self.viewer.approve.assert_not_called()
+        self.assert_pair_restored()
 
     def test_external_write_before_staging_is_not_overwritten(self):
         self.seed_pair()
@@ -385,15 +544,15 @@ class Workflow(unittest.TestCase):
         self.assertTrue(os.path.samefile(self.source, self.ipath))
         self.assertEqual(self.source.read_bytes(), b'master')
 
-    def test_reopened_fem_pointing_at_original_is_not_published(self):
+    def test_reopened_fem_pointing_at_original_is_flagged(self):
         self.revert_on_reopen = True
         with self.assertRaisesRegex(RuntimeError, '동기화 대상'):
             self.execute()
-        self.assertFalse(self.final.exists())
+        self.assertTrue(Path(self.nx._failed_fem(str(self.final))).is_file())
         self.assertEqual(self.ipath.read_bytes(), b'cad')
         self.assertFalse(list(self.source.parent.glob('nxmod_*')))
 
-    def test_save_as_reverting_to_source_marks_output_as_failed(self):
+    def test_native_save_reverting_to_source_marks_output_as_failed(self):
         self.revert_on_save = True
         with self.assertRaisesRegex(RuntimeError, '동기화 대상'):
             self.execute()

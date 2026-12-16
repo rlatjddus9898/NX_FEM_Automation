@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 3.9.8 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 3.9.9 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,9 +12,10 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.8 호환 파일명
-VERSIONED_EXE = "NX_Module_3.9.8.exe"
-OLD_EXES = {"NX_Module_3.9.7.exe": "NX Module 3.9.7",
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.9 호환 파일명
+VERSIONED_EXE = "NX_Module_3.9.9.exe"
+OLD_EXES = {"NX_Module_3.9.8.exe": "NX Module 3.9.8",
+            "NX_Module_3.9.7.exe": "NX Module 3.9.7",
             "NX_Module_3.9.6.exe": "NX Module 3.9.6",
             "NX_Module_3.9.5.exe": "NX Module 3.9.5",
             "NX_Module_3.9.4.exe": "NX Module 3.9.4",
@@ -26,9 +27,10 @@ OLD_EXES = {"NX_Module_3.9.7.exe": "NX Module 3.9.7",
             "NX_Module_3.8.0.exe": "NX Module 3.8.0",
             "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
 EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
-RELEASE_SHA256 = "453ab72669c33581fbba0e144fab1abd9b6a205311998772e26ba3e3d11d823f"
+RELEASE_SHA256 = "f8ec5d2f79450ecf4fb8f687eaafc56afa76daa1d8319faa708f32f60c8d7d5d"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 3.9.8",
+    RELEASE_SHA256: "NX Module 3.9.9",
+    "453ab72669c33581fbba0e144fab1abd9b6a205311998772e26ba3e3d11d823f": "NX Module 3.9.8",
     "b81365b426339d8f41802982f2d4568032472685a21427b6ebf34b6eb685eb33": "NX Module 3.9.7",
     "91072326c22e48e90ca7dfb0ea2fc7b3b3f6fee89b8c24f9f7e5347da8ec7f93": "NX Module 3.9.6",
     "12d706e1c0500ec7d73ac20195e2ca84ad29094b1e4fda0970d22a88af6e3d38": "NX Module 3.9.5",
@@ -155,7 +157,7 @@ def launch(exe, source, outputs):
 
 
 def inspect_run(exe, source, build):
-    outputs = prepare(source, replace=build == ALLOWED_BUILDS[RELEASE_SHA256])
+    outputs = prepare(source, replace=build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 3.9.8"))
     prior = {path: output_stamp(path) for path in outputs}
     before = digest(source)
     old = staging(source.parent)
@@ -190,13 +192,13 @@ def inspect_run(exe, source, build):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 3.9.8 및 이전 버전 동일 폴더 검사")
+    print("NX Module 3.9.9 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")
     build = check_exe(exe)
     print("하위 부품 참조가 연결된 별도 테스트 사본을 선택하면 NX Module이 실행됩니다.")
-    if build == ALLOWED_BUILDS[RELEASE_SHA256]:
+    if build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 3.9.8"):
         print("기존 _i.prt는 새로 만들며 FEM 생성 승인 시 _i.fem도 갱신합니다.")
     source = choose("테스트 폴더의 원본 조립품 사본 선택 · 선택 즉시 실행", "*.prt")
     checks = inspect_run(exe, source, build)

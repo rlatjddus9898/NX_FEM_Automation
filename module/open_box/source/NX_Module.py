@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 3.9.8 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
-One saved assembly -> one native Idealized Part -> one native 2D CQUAD4 shell FEM.
-Run NX_Module_3.9.8.exe or use Tools > Journal > Play on this file in NX.
+"""NX Module 3.9.9 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
+Run NX_Module_3.9.9.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -473,7 +473,7 @@ def _show_part(session, part, report, loading=None):
         if isinstance(value,(tuple,list)) and len(value)>1 and value[-1] is not None:
             rows = load_rows(value[-1],report)
             if loading is None:
-                verify_rows(rows,'Idealized Part 표시',report)
+                verify_rows(rows,'PRT 표시',report)
             else:
                 # A newly displayed master may still have unloaded children.
                 # Forward every status to the normal occurrence validation.
@@ -545,11 +545,12 @@ def _resolve_ideal(session, sf, fem, master, requested, previous, names, report)
     for tag in _fem_cad_tags(sf, fem, report):
         consider(_native_tag_object(session, tag), 'FemAskCadPart')
     # Some releases expose the new PRT in Parts before resolving FEM properties.
-    # Limit the session fallback to names carrying this run's unique identifier.
+    # The canonical IP name can be unrelated to the temporary FEM name.
     for doc in _open_documents(session):
         path = _read(doc, 'FullPath', '') or ''
         name = os.path.basename(path).lower()
-        if name.startswith(nonce.lower()) and name.endswith('.prt'):
+        if ((name.startswith(nonce.lower()) and name.endswith('.prt')) or
+                (os.path.isabs(path) and _native_path(path)==_native_path(requested))):
             consider(doc, 'Parts')
     if len(found) != 1:
         raise RuntimeError('Master에 연결된 새 Idealized Part %d개 · 요청 %s · NX %s' %
@@ -557,10 +558,23 @@ def _resolve_ideal(session, sf, fem, master, requested, previous, names, report)
     ip = next(iter(found.values()))
     path = _read(ip, 'FullPath', '') or ''
     if not os.path.isabs(path):
-        # For an unnamed NX document, bind a fresh staging path before editing.
-        save_as(session, ip, requested)
+        _name_new_ip(session,ip,requested,report)
     report.row('이상화 실제 경로', ip.FullPath)
     return ip
+
+
+def _name_new_ip(session,ip,requested,report):
+    # Only for a verified, newly created IP. Never SaveAs a Master tree.
+    if _native_path(ip.FullPath or '.')==_native_path(requested):
+        return
+    absent(session,requested)
+    rename=_read(_read(_read(report,'uf'),'Part'),'Rename')
+    if not callable(rename):
+        raise RuntimeError('새 이상화 파트의 NX 경로를 지정할 수 없습니다. '+requested)
+    rename(ip.Tag,requested)
+    if not os.path.isabs(ip.FullPath) or _native_path(ip.FullPath)!=_native_path(requested):
+        raise RuntimeError('새 이상화 파트 이름과 저장 경로가 다릅니다. '+requested)
+    report.row('새 DUMMY 경로 지정',requested)
 
 
 def _idealized_document(session,sf,master,solids,fem_path,ip_path,report):
@@ -627,10 +641,58 @@ def _verify_master(session, sf, ip, master, source, staged, report):
         raise RuntimeError('Idealized Part 안의 Master 컴포넌트가 1개가 아닙니다. 확인 수 %d개' % len(direct))
     ref = direct[0]
     proto = _read(ref,'Prototype')
-    if proto is None or _read(proto,'Tag')!=master.Tag:
+    if (proto is None or _read(proto,'Tag')!=master.Tag or
+            not _read(proto,'FullPath') or _native_path(proto.FullPath)!=_native_path(source)):
         raise RuntimeError('Master 컴포넌트가 로드되지 않았거나 원본과 일치하지 않습니다.')
     report.row('원본 연결 확인','IsIdealizedPart=True · Master='+source)
     return ref
+
+
+def _new_linked_dummy(session,sf,master,solids,cad,report):
+    """Obtain the NX Master link, then discard the seed FEM before any edits."""
+    folder=os.path.dirname(cad.path)
+    temp=os.path.join(folder,'nxmod_'+uuid.uuid4().hex+'.fem')
+    absent(session,temp)
+    cad.prepare(session,report)
+    absent(session,cad.path)
+    previous={p.Tag for p in _open_documents(session)}
+    seed=None
+    try:
+        seed,ip=_idealized_document(session,sf,master,solids,temp,cad.path,report)
+        _name_new_ip(session,ip,cad.path,report)
+        cad.bind(ip,previous)
+        cad.written=_result_version(cad.path)
+        _show_part(session,ip,report)
+    finally:
+        # Only remove the unique seed owned by this call. The native IP,
+        # Master and all input components remain loaded in the same session.
+        if seed is None:
+            seed=_by_path(session,temp)
+        if (seed is not None and seed.Tag not in previous and
+                _native_path(seed.FullPath)==_native_path(temp)):
+            close_copy(seed)
+        if _by_path(session,temp) is None and os.path.isfile(temp) and not os.path.islink(temp):
+            try:
+                os.unlink(temp)
+            except OSError as exc:
+                report.warn('임시 FEM 정리 실패 · '+one_line(exc))
+    _show_part(session,ip,report)
+    cad.written=_result_version(cad.path)
+    report.row('DUMMY 준비','Master 연결 생성 후 임시 FEM 닫기 · '+cad.path)
+    return ip
+
+
+def _same_dummy(expected,actual):
+    # Equal volume alone cannot catch a moved mounting pad or swapped wall.
+    if len(expected.blocks)!=len(actual.blocks) or abs(actual.volume()/expected.volume()-1.)>2.e-5:
+        raise RuntimeError('DUMMY 바디 수 또는 체적이 설계한 외곽과 다릅니다.')
+    def corners(grid,block):
+        _,lo,hi=block
+        return (grid.world(p) for p in itertools.product(*zip(lo,hi)))
+    for i,(a,b) in enumerate(zip(expected.blocks,actual.blocks),1):
+        pairs=zip(corners(expected,a),corners(actual,b))
+        if a[0]!=b[0] or any(max(map(abs,delta(u,v)))>EPS for u,v in pairs):
+            raise RuntimeError('DUMMY 블록 %d의 위치 또는 크기가 달라졌습니다.'%i)
 
 
 def _save_native(ip,path):
@@ -668,7 +730,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 3.9.8  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 3.9.9  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1300,7 +1362,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 3.9.8'
+TITLE = 'NX Module 3.9.9'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1540,7 +1602,7 @@ def settings_dialog(candidates,job):
         add(0x81,no,x,y+13,77,15,'%g'%job.get(key,default),0x10080,0x200)
     label(10,174,370,'0은 자동 추정입니다. 벽체 두께를 지정하면 네 벽에 같은 값을 적용합니다.')
     label(10,189,370,'가장자리의 Ø5 mm 이상 볼트홀로 Foot을 찾고 나머지 최외곽으로 Box를 만듭니다.')
-    label(10,210,371,'최상위 조립품을 Master로 유지합니다. CAD 저장 후 FEM 생성 여부를 확인합니다.')
+    label(10,210,371,'원본과 Master 연결을 유지하고 DUMMY의 바디만 2D FEM에 사용합니다.')
     label(10,224,371,'2D QUAD4 전용  ·  셸 두께 자동 적용  ·  재질은 NX에서 설정하세요.')
     add(0x80,3,10,244,86,18,'입력 초기화',0x10000)
     add(0x80,1,223,244,78,18,'외곽 만들기',0x10001)
@@ -2523,12 +2585,12 @@ class LiveReview(object):
             self.meta['index']=index
             return rows[index]
     def after(self,ip,uf,bodies,info):
-        self.report.stage('저장된 이상화 PRT에서 실제 솔리드 3D 읽기')
-        self.report.mesh_label='이상화 결과'
-        # Only owned IP solids, never the hidden Master reference component.
+        self.report.stage('Master에 연결된 DUMMY의 솔리드 3D 읽기')
+        self.report.mesh_label='DUMMY 결과'
+        # Show the solids that were read back from the saved DUMMY.
         data=[]
         for i,b in enumerate(bodies):
-            pulse(self.report,'이상화 형상 3D',i,len(bodies),'개')
+            pulse(self.report,'DUMMY 형상 3D',i,len(bodies),'개')
             mesh=capture_mesh(ip,uf,self.report,[b])
             data.append(mesh)
             self.meta['solids'].append(dict(name=_read(b,'Name','') or 'Solid %d'%(i+1),count=mesh['triangles']))
@@ -2536,7 +2598,7 @@ class LiveReview(object):
         self.book.add(self.item)
         self.book.finish(dict(status='ok',message=''))
         if self.book.problem or self.book.mesh_problems:
-            raise RuntimeError('이상화 결과 3D 기록 오류 · '+self.book.problem)
+            raise RuntimeError('DUMMY 결과 3D 기록 오류 · '+self.book.problem)
         self.meta.update(info=info,changes={})
         self.event('pair')
     def approve(self,grid,plan):
@@ -2882,7 +2944,7 @@ def _wall_seed(mesh,report,wall_mm,floor_mm):
     spans=[_broad_span(views,lo,hi,a) for a in XYZ]
     up,sign,score=_opening(views,lo,hi,spans)
     if score<.08:
-        report.warn('개구부가 좁거나 불명확합니다. 승인 전 바닥과 개방 방향을 확인하세요.')
+        report.warn('형상 안내 · 개구부가 좁거나 불명확합니다. 승인 전 바닥과 개방 방향을 확인하세요.')
     # Cyclic permutation and a paired reversal keep the frame right-handed.
     order=((up+1)%3,(up+2)%3,up)
     axes=(basis[order[0]],scaled(basis[order[1]],sign),scaled(basis[up],sign))
@@ -3402,7 +3464,7 @@ def _attached_feet(shell,side_pads,bottom_pads,tol,report):
             underside.append((p,at(q,2,shell.z[0])))
     hidden=len(side_pads)+len(bottom_pads)-len(sides)-len(underside)
     if hidden:
-        report.warn('본체 최외곽 안에 포함된 장착부 후보 %d개는 별도로 돌출시키지 않았습니다.'%hidden)
+        report.warn('형상 안내 · 본체 최외곽 안에 포함된 장착부 후보 %d개는 별도로 돌출시키지 않았습니다.'%hidden)
     # Prefer the lateral mounting outline where a single pad is visible
     # from two sides or below the floor. Never stack competing rectangles.
     def area(pair):
@@ -3605,7 +3667,7 @@ def read_box(ip,bodies,model,report):
     x=unit(delta(center(bodies[2]),center(bodies[1])))
     y=unit(delta(center(bodies[4]),center(bodies[3])))
     if abs(dot(x,y))>1.e-6 or min(dot(x,x),dot(y,y))<.99:
-        raise RuntimeError('이상화 PRT의 네 벽 방향이 일치하지 않습니다.')
+        raise RuntimeError('DUMMY PRT의 네 벽 방향이 일치하지 않습니다.')
     z=unit(cross(x,y))
     axes=(x,unit(cross(z,x)),z)
     blocks=[]
@@ -3631,7 +3693,9 @@ def read_box(ip,bodies,model,report):
 
 
 def replace_box(session,part,old,grid,model,report):
-    """Build independent blocks in the new IP. The Master is read-only."""
+    """Build rectangular solids locally. Never delete or edit a Master body."""
+    if any(_read(b,'IsOccurrence',False) or _read(_read(b,'OwningPart'),'Tag')!=part.Tag for b in old):
+        raise RuntimeError('DUMMY 이외의 바디는 편집할 수 없습니다.')
     factor=unit_factor(part)
     paths=grid.blocks
     _housing(grid)
@@ -3918,7 +3982,25 @@ def plan_mesh(grid,target,report):
                 aspect=aspect,jac=min_jac,area=area,volume=grid.volume(),foot_edges=joints)
 
 
-def activate_fem(session,sf,fem,ip,report):
+def _check_dummy_link(sf,fem,ip,master,report):
+    # Some NX releases expose both the IP and its Master as FEM metadata.
+    # The Master alone is never sufficient evidence of the approved IP.
+    cad=_read(fem,'AssociatedCadPart')
+    ideal=_read(fem,'IdealizedPart')
+    tags={_read(doc,'Tag') for doc in (cad,ideal) if _read(doc,'Tag')}
+    raw=[_text(_read(doc,'FullPath')) for doc in (cad,ideal)]
+    raw.append(_text(_read(fem,'FullPathForAssociatedCadPart')))
+    paths={_native_path(os.path.join(os.path.dirname(fem.FullPath),p)) for p in raw if p}
+    target=_native_path(ip.FullPath)
+    if ip.Tag not in tags and target not in paths:
+        tags.update(_fem_cad_tags(sf,fem,report))
+    if ((ip.Tag not in tags and target not in paths) or
+            tags-{ip.Tag,master.Tag} or paths-{target,_native_path(master.FullPath)}):
+        raise RuntimeError('FEM의 CAD 연결이 승인된 DUMMY와 다릅니다. '+ip.FullPath)
+    report.row('FEM 연결 확인',ip.FullPath)
+
+
+def activate_fem(session,sf,fem,ip,master,report):
     if _read(session.Parts.BaseWork,'Tag')!=fem.Tag:
         result=session.Parts.SetDisplay(fem,False,False)
         if isinstance(result,(tuple,list)) and len(result)>1:
@@ -3927,10 +4009,7 @@ def activate_fem(session,sf,fem,ip,report):
         fem.SetFemAsWork()
     if session.Parts.BaseWork.Tag!=fem.Tag or not sf.IsFem(fem.Tag):
         raise RuntimeError('NX 작업 파트가 대상 FEM과 일치하지 않습니다.')
-    related=[_read(fem,'IdealizedPart'),_read(fem,'AssociatedCadPart')]
-    if not any(_read(p,'Tag')==ip.Tag for p in related):
-        if ip.Tag not in _fem_cad_tags(sf, fem, report):
-            raise RuntimeError('FEM과 승인된 이상화 파트의 연결이 일치하지 않습니다.')
+    _check_dummy_link(sf,fem,ip,master,report)
     if abs(unit_factor(fem)-unit_factor(ip))>1.e-9:
         raise RuntimeError('PRT와 FEM 길이 단위가 다릅니다.')
 
@@ -4150,8 +4229,11 @@ def sha(path):
 
 
 def file_unchanged(path,expected):
-    if sha(path)!=expected:
-        raise RuntimeError('처리 중 파일이 변경되었습니다. '+path)
+    actual=sha(path)
+    if actual!=expected:
+        role='DUMMY' if path.lower().endswith('_i.prt') else '원본'
+        raise RuntimeError('%s PRT의 파일 내용이 변경되었습니다. %s · SHA256 %s → %s'%(
+            role,path,expected[:12],actual[:12]))
 
 
 def absent(session,path):
@@ -4176,6 +4258,7 @@ class _ResultSlot(object):
         self.original=_result_version(path)
         self.backup=path+suffix
         self.moved=False
+        self.doc=None
         self.written=None
         self.accepted=False
 
@@ -4202,22 +4285,68 @@ class _ResultSlot(object):
         if _result_version(self.backup)!=self.original:
             raise RuntimeError('교체 직전에 결과 파일이 변경되었습니다. '+self.backup)
 
-    def save(self,session,doc,native=False):
-        # NX can create the file and then return a failing save status.
+    def bind(self,doc,previous):
+        # A failed NX call must never enroll an existing user document in cleanup.
+        if (not _read(doc,'Tag') or doc.Tag in previous or not _read(doc,'FullPath')
+                or _native_path(doc.FullPath)!=_native_path(self.path)):
+            raise RuntimeError('NX가 요청한 결과 경로의 새 문서를 반환하지 않았습니다. '+self.path)
+        self.doc=doc
+        return doc
+
+    def create(self,session,report,creator,units):
+        self.prepare(session,report)
+        previous={p.Tag for p in _open_documents(session)}
+        absent(session,self.path)
+        doc=self.bind(creator(self.path,units),previous)
+        self.written=_result_version(self.path)
+        return doc
+
+    def save(self,session):
+        # Save only this new document, never SaveAs a linked assembly tree.
+        doc=self.doc
+        active=_read(session.Parts,'BaseWork') or _read(session.Parts,'Work')
+        if (doc is None or _read(active,'Tag')!=doc.Tag or
+                _native_path(doc.FullPath)!=_native_path(self.path)):
+            raise RuntimeError('저장 대상과 NX 작업 문서가 다릅니다. '+self.path)
+        if _result_version(self.path)!=self.written:
+            raise RuntimeError('처리 중 결과 파일이 변경되었습니다. '+self.path)
         try:
-            if native:
-                _save_native(doc,self.path)
-            else:
-                save_as(session,doc,self.path)
+            _save_native(doc,self.path)
         finally:
-            # A collision before SaveAs binds the requested path does not
-            # give this job ownership of the other writer's file.
-            actual=_read(doc,'FullPath')
-            if native or (actual and _native_path(actual)==_native_path(self.path)):
-                self.written=_result_version(self.path)
+            self.written=_result_version(self.path)
+
+    def close(self):
+        if self.doc is not None:
+            if _native_path(self.doc.FullPath)!=_native_path(self.path):
+                raise RuntimeError('닫을 문서의 경로가 변경되었습니다. '+self.path)
+            close_copy(self.doc)
+            self.doc=None
+
+    def reopen(self,session,report,opener):
+        self.close()
+        if _by_path(session,self.path) is not None:
+            raise RuntimeError('검증을 위해 결과 문서를 닫을 수 없습니다. '+self.path)
+        previous={p.Tag for p in _open_documents(session)}
+        obj,status=opener(self.path)
+        rows=load_rows(status,report)
+        doc=self.bind(obj,previous)
+        verify_rows(rows,'결과 파일 재열기',report)
+        return doc
 
     def finish(self,session,report,keep):
+        try:
+            self.close()
+        except Exception as exc:
+            report.warn('결과 닫기 실패 · '+one_line(exc))
         if not self.moved:
+            # A failed first build must not leave an unverified PRT for the next run.
+            if (not self.accepted and self.written and self.path.lower().endswith('.prt')
+                    and self.doc is None and _by_path(session,self.path) is None):
+                try:
+                    if _result_version(self.path)==self.written:
+                        os.remove(self.path)
+                except (OSError,RuntimeError) as exc:
+                    report.warn('미완성 DUMMY 정리 실패 · '+one_line(exc))
             return
         try:
             if self.accepted:
@@ -4239,55 +4368,27 @@ class _ResultSlot(object):
 
 
 def _failed_fem(path):
-    # Preserve the user's file, but never present a failed SaveAs as a result.
+    # Keep failed FEM validation visible even when this is a first build.
     return path+'.failed-'+str(os.stat(path).st_mtime_ns)+'.txt'
 
 
-def save_as(session,part,path):
-    absent(session,path)
-    status=part.SaveAs(path)
-    if status is not None:
-        try:
-            if status.NumberUnsavedParts or status.NumberUnsavedObjects:
-                raise RuntimeError('NX Save As 미저장 파트 또는 객체가 있습니다.')
-        finally:
-            status.Dispose()
-    if _native_path(part.FullPath)!=_native_path(path) or not os.path.isfile(path) or os.path.getsize(path)<=0:
-        raise RuntimeError('NX Save As 파일 검증 실패 · '+path)
-
-
-def from_approved(session,sf,ip,bodies,temp,report):
-    # Never create a second idealized part from the approved part.
-    create=_read(sf,'CreateFem')
-    if callable(create):
-        tags=[b.Tag for b in bodies]
-        try:
-            handle=create(temp,ip.Tag,'',False,len(tags),tags,'NX NASTRAN','Structural',0,[])
-        except TypeError:
-            absent(session,temp)
-            handle=create(temp,ip.Tag,'',False,tags,'NX NASTRAN','Structural',[])
-        fem=_native_tag_object(session,handle) if handle else None
-        if fem is None:
-            fem=_by_path(session,temp)
-    else:
-        cae=NXOpen.CAE
-        fem=session.Parts.NewBaseDisplay(temp,ip.PartUnits)
+def from_approved(fem,ip,bodies):
+    """Associate the FEM with the approved DUMMY directly. No second CAD part."""
+    cae=NXOpen.CAE
+    with contextlib.ExitStack() as cleanup:
         opts=fem.NewFemCreationOptions()
+        cleanup.callback(opts.Dispose)
         sync=fem.NewFemSynchronizeOptions()
-        try:
-            opts.SetAutoGenIdeal(False)
-            opts.SetCadData(ip,'')
-            opts.SetGeometryOptions(_enum_group(cae,'FemCreationOptions','UseBodiesOption').SelectedBodies,bodies,sync)
-            ax=_native_enum(_enum_group(cae,'BaseFemPart','AxisymAbstractionType'),('None','NoneValue','None_','_None','NotSet'))
-            opts.SetSolverOptions('NX NASTRAN','Structural',ax)
-            opts.SetDescription([])
-            fem.FinalizeCreation(opts)
-        finally:
-            opts.Dispose()
-            sync.Dispose()
-    if fem is None or _native_path(fem.FullPath)!=_native_path(temp):
-        raise RuntimeError('승인된 PRT의 FEM 생성 경로를 확인할 수 없습니다.')
-    return fem
+        cleanup.callback(sync.Dispose)
+        ax=_native_enum(_enum_group(cae,'BaseFemPart','AxisymAbstractionType'),
+                        ('None','NoneValue','None_','_None','NotSet'))
+        opts.SetSolverOptions('NX NASTRAN','Structural',ax)
+        opts.SetAutoGenIdeal(False)
+        opts.SetCadData(ip,'')
+        opts.SetGeometryOptions(_enum_group(cae,'FemCreationOptions','UseBodiesOption').SelectedBodies,
+                                bodies,sync)
+        opts.SetDescription(['NX Module DUMMY 2D QUAD4'])
+        fem.FinalizeCreation(opts)
 
 
 def confirm_cad(job,report,grid,plan,bodies,info):
@@ -4409,27 +4510,18 @@ def run_module(session,uf,model,src,report):
 
 def _run_design(session,uf,model,source,ipath,final,report):
     job=dict(input=source,reference_dir=report.reference_dir,ip=ipath,fem=final,size=8.)
-    folder=os.path.dirname(source)
-    token='nxmod_'+uuid.uuid4().hex
-    temp=os.path.join(folder,token+'.fem')
-    retry=os.path.join(folder,token+'_cad.fem')
-    draft=os.path.join(folder,token+'_i.prt')
-    staged=draft
     sf=uf.Sf
     viewer=getattr(report,'viewer',None)
-    for path in (temp,draft,retry):
-        absent(session,path)
     initial=sha(source)
-    suffix=time.strftime('.%Y%m%d_%H%M%S_')+token[-8:]+'.bak'
+    suffix=time.strftime('.%Y%m%d_%H%M%S_')+uuid.uuid4().hex[:8]+'.bak'
     cad=_ResultSlot(ipath,suffix)
     mesh=_ResultSlot(final,suffix)
     report.saved_ip=''
     existing={p.Tag for p in _open_documents(session)}
     original_display=_read(session.Parts,'BaseDisplay')
     original_work=_read(session.Parts,'BaseWork')
-    master=ip=fem=None
     try:
-        report.stage('입력 폴더와 하위 폴더에서 조립품 참조 PRT 로드')
+        report.stage('ASSY와 같은 폴더부터 참조 PRT 로드')
         master=open_design(session,source,report)
         report.source_tags={p.Tag for p in _open_documents(session)}-existing
         if sf.IsIdealizedPart(master.Tag):
@@ -4440,7 +4532,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             viewer.before(session,master,uf,rows)
             selected=viewer.choose(rows,job,False)
         else:
-            report.stage('Box 선택 및 이상화 조건 입력 대기')
+            report.stage('Box 선택 및 DUMMY 조건 입력 대기')
             selected=settings_dialog(rows,job)
         file_unchanged(source,initial)
         report.row('선택',selected['label'])
@@ -4452,103 +4544,75 @@ def _run_design(session,uf,model,source,ipath,final,report):
         report.row('외곽 재구성',note)
         report.stage('CAD 생성 전 2D QUAD4 접합선 검사')
         plan_mesh(grid,job['size'],report)
-        report.stage('새 Idealized Part · 원본 Master 연결')
-        # Some NX builds pick <master>_i.prt themselves despite a draft name.
-        cad.prepare(session,report)
-        fem,ip=_idealized_document(session,sf,master,root_solids,temp,draft,report)
-        staged=ip.FullPath
-        at_target=_native_path(staged)==_native_path(ipath)
-        if at_target:
-            cad.written=_result_version(ipath)
-        ip=_show_part(session,ip,report)
-        ref=_verify_master(session,sf,ip,master,source,staged,report)
-        ensure_copy(session,staged)
-        old=solids_of(ip)
-        report.stage('최외곽 직사각형 Box와 사각 Foot 생성')
-        bodies=replace_box(session,ip,old,grid,model,report)
+        report.stage('원본 ASSY와 연결된 DUMMY 준비')
+        file_unchanged(source,initial)
+        ip=_new_linked_dummy(session,sf,master,root_solids,cad,report)
+        ref=_verify_master(session,sf,ip,master,source,ipath,report)
+        report.stage('DUMMY 바닥과 네 벽 및 사각 Foot 생성')
+        bodies=replace_box(session,ip,solids_of(ip),grid,model,report)
         blank_master(ref,report)
-        _verify_master(session,sf,ip,master,source,staged,report)
-        # Verify the NX geometry, not the detailed source volume.
-        verified=read_box(ip,bodies,model,report)
-        if abs(verified.volume()/grid.volume()-1.)>2.e-5:
-            raise RuntimeError('새 Box와 외곽 모델 체적 불일치')
-        file_unchanged(source,initial)
-        report.stage('이상화 파트 저장')
-        if at_target and _result_version(ipath)!=cad.written:
-            raise RuntimeError('이상화 중 결과 파일이 변경되었습니다. '+ipath)
-        cad.save(session,ip,native=at_target)
+        _same_dummy(grid,read_box(ip,bodies,model,report))
         _verify_master(session,sf,ip,master,source,ipath,report)
+        report.stage('DUMMY만 저장 · 원본 및 하위 PRT 저장 안 함')
         file_unchanged(source,initial)
+        cad.save(session)
+        file_unchanged(source,initial)
+        report.stage('DUMMY 다시 열기 및 Master 연결·외곽 치수 확인')
+        ip=cad.reopen(session,report,session.Parts.OpenDisplay)
+        _show_part(session,ip,report)
+        _verify_master(session,sf,ip,master,source,ipath,report)
+        bodies=solids_of(ip)
+        saved=read_box(ip,bodies,model,report)
+        _same_dummy(grid,saved)
+        grid=saved
         old_ip=sha(ipath)
+        file_unchanged(source,initial)
+        report.row('DUMMY 확인','Master 연결 유지 · 자체 솔리드 %d개 · '%len(bodies)+ipath)
         if mesh.original:
             info+='\n기존 FEM은 승인 후 백업하고 새 메시로 교체합니다.'
         if viewer:
-            viewer.after(ip,uf,solids_of(ip),info)
-        report.stage('저장된 Box 솔리드에서 최종 메시 계획 수립')
-        bodies=solids_of(ip)
-        grid=read_box(ip,bodies,model,report)
+            viewer.after(ip,uf,bodies,info)
+        report.stage('저장된 DUMMY에서 최종 2D 메시 계획 수립')
         plan=plan_mesh(grid,job['size'],report)
         cad.accepted=True
         report.saved_ip=ipath
         report.stage('CAD 사용자 승인 대기')
         approved=viewer.approve(grid,plan) if viewer else confirm_cad(job,report,grid,plan,bodies,info)
         if not approved:
-            return dict(state='cad',ip=ipath,message='새 이상화 PRT만 저장했습니다.')
+            return dict(state='cad',ip=ipath,message='Master 연결을 유지한 DUMMY PRT만 저장했습니다.')
         file_unchanged(source,initial)
         file_unchanged(ipath,old_ip)
         # If an approved rebuild of an existing pair fails, restore both.
         if cad.moved and mesh.original:
             cad.accepted=False
-        report.stage('직사각형 Box와 사각 Foot을 연결한 2D FEM 생성')
+        report.stage('승인된 DUMMY에 2D FEM 연결')
+        _verify_master(session,sf,ip,master,source,ipath,report)
+        fem=mesh.create(session,report,session.Parts.NewBaseDisplay,ip.PartUnits)
         try:
-            activate_fem(session,sf,fem,ip,report)
+            from_approved(fem,ip,bodies)
+            activate_fem(session,sf,fem,ip,master,report)
+            # FinalizeCreation may materialize the new FEM before the mesh save.
+            mesh.written=_result_version(final)
             sync_solids(fem,bodies)
-        except StopRequested:
-            raise
-        except Exception as exc:
-            # The temporary FEM can still have references to the original occurrence.
-            # Retry once with the saved, approved idealized part as the CAE input.
-            report.row('초기 FEM 동기화 오류',one_line(exc))
-            report.stage('승인된 PRT에서 FEM 연결 다시 생성')
-            close_copy(fem)
-            fem=None
-            _show_part(session,ip,report)
-            _verify_master(session,sf,ip,master,source,ipath,report)
-            file_unchanged(ipath,old_ip)
-            fem=from_approved(session,sf,ip,bodies,retry,report)
-            activate_fem(session,sf,fem,ip,report)
-            sync_solids(fem,bodies)
-        working_fem=fem.FullPath
-        write_mesh(fem,plan,report)
-        verify_mesh(fem,sf,plan,report,False)
-        report.stage('임시 FEM 저장 후 다시 열기')
-        _save_native(fem,working_fem)
-        close_copy(fem)
-        fem=None
-        fem,status=session.Parts.OpenBaseDisplay(working_fem)
-        verify_rows(load_rows(status,report),'FEM 재열기',report)
-        if _native_path(fem.FullPath)!=_native_path(working_fem):
-            raise RuntimeError('다시 연 FEM 경로가 다릅니다.')
-        activate_fem(session,sf,fem,ip,report)
-        check_solids(fem,bodies)
-        report.stage('저장된 2D FEM 접합선·절점·두께 검사')
-        verify_mesh(fem,sf,plan,report,True)
-        file_unchanged(ipath,old_ip)
-        file_unchanged(source,initial)
-        report.stage('최종 FEM 저장')
-        mesh.prepare(session,report)
-        try:
-            mesh.save(session,fem)
-            activate_fem(session,sf,fem,ip,report)
-            check_solids(fem,bodies)
+            report.stage('바닥·벽·Foot 공유 절점 2D QUAD4 생성')
+            write_mesh(fem,plan,report)
             verify_mesh(fem,sf,plan,report,False)
             file_unchanged(source,initial)
             file_unchanged(ipath,old_ip)
+            report.stage('2D FEM 저장 · DUMMY 및 원본 저장 안 함')
+            mesh.save(session)
+            report.stage('2D FEM 다시 열기 및 CAD 연결·절점·두께 검사')
+            fem=mesh.reopen(session,report,session.Parts.OpenBaseDisplay)
+            activate_fem(session,sf,fem,ip,master,report)
+            check_solids(fem,bodies)
+            verify_mesh(fem,sf,plan,report,True)
+            file_unchanged(source,initial)
+            file_unchanged(ipath,old_ip)
         except Exception as exc:
-            if not mesh.moved and os.path.isfile(final) and _native_path(_read(fem,'FullPath') or working_fem)==_native_path(final):
+            if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 3.9.8 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 3.9.9 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
@@ -4557,29 +4621,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             message='2D QUAD4 %s개  ·  절점 %s개  ·  Foot 공유 모서리 %d개\n셸 두께 적용 완료 · 재질과 해석 조건은 NX에서 지정하세요.'%(
                 format(len(plan['elements']),','),format(len(plan['points']),','),len(plan['foot_edges'])))
     finally:
-        # Never close unsaved documents belonging to the user's interactive session.
-        visited=set()
-        for doc in (fem,_by_path(session,temp),_by_path(session,retry),ip,_by_path(session,draft)):
-            if doc is None or id(doc) in visited:
-                continue
-            visited.add(id(doc))
-            tag=_read(doc,'Tag')
-            if not tag or tag in existing or tag not in {p.Tag for p in _open_documents(session)}:
-                continue
-            try:
-                close_copy(doc)
-            except Exception as exc:
-                report.warn('문서 닫기 실패 · '+one_line(exc))
-        cleanup = [draft,temp,retry]
-        if (staged != draft and os.path.basename(staged).lower().startswith(token.lower())
-                and _native_path(os.path.dirname(staged)) == _native_path(folder)):
-            cleanup.append(staged)
-        for p in cleanup:
-            if not os.path.islink(p) and os.path.isfile(p) and _by_path(session,p) is None:
-                try:
-                    os.unlink(p)
-                except OSError as exc:
-                    report.warn('임시 문서 정리 실패 · '+one_line(exc))
+        # Only exact new output paths are owned. Inputs stay in their session.
         mesh.finish(session,report,True)
         cad.finish(session,report,mesh.original is not None)
         if not cad.accepted:

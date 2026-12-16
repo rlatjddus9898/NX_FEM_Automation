@@ -54,7 +54,8 @@ class TestFolderLifetime(unittest.TestCase):
         fixture.parts.OpenDisplay = self.open_display
         fixture.parts.EnsurePartsLoadedFully = lambda *args: self.record('fully loaded')
         fixture.parts.OpenBaseDisplay = self.watched('reopen FEM', fixture.reopen)
-        fixture.uf.Sf.CreateFem = self.create_fem
+        fixture.uf.Sf.CreateFem.side_effect = self.create_idealized
+        fixture.parts.NewBaseDisplay = self.create_fem
         fixture.viewer.before.side_effect = lambda *args: self.record('preview')
         fixture.viewer.choose.side_effect = self.watched('choose', fixture.viewer.choose.side_effect)
         fixture.viewer.approve.side_effect = self.watched('approve', lambda *args: self.approve)
@@ -72,23 +73,29 @@ class TestFolderLifetime(unittest.TestCase):
         return call
 
     def open_display(self, path):
-        self.record('open ASSY' if Path(path) == self.job.source else 'open IP')
-        return self.job.open_design(self.job.session, path, self.job.report), None
+        if Path(path) == self.job.source:
+            self.record('open ASSY')
+            return self.job.open_design(self.job.session, path, self.job.report), None
+        self.record('reopen IP')
+        ip, status = self.job.reopen_dummy(path)
+        ip.Close = self.watched('close IP', ip.Close)
+        return ip, status
+
+    def create_idealized(self, *args):
+        self.record('new IP')
+        tag = self.job.create_idealized(*args)
+        ip = self.job.ip
+        ip.Save = self.watched('save IP', ip.Save)
+        ip.Close = self.watched('close IP', ip.Close)
+        self.job.seed.Close = self.watched('close seed', self.job.seed.Close)
+        return tag
 
     def create_fem(self, *args):
-        self.record('CreateFem')
-        tag = self.job.create(*args)
-        if args[2]:
-            ip = self.job.ip
-            ref, = ip.ComponentAssembly.RootComponent.GetChildren()
-            ref.GetChildren = lambda: []
-            ip.SaveAs = self.watched('save IP', ip.SaveAs)
-            ip.Close = self.watched('close IP', ip.Close)
-        fem = self.job.fem
-        fem.Save = self.watched('save draft', fem.Save)
-        fem.SaveAs = self.watched('save FEM', fem.SaveAs)
+        self.record('new FEM')
+        fem = self.job.create_fem(*args)
+        fem.Save = self.watched('save FEM', fem.Save)
         fem.Close = self.watched('close FEM', fem.Close)
-        return tag
+        return fem
 
     def execute(self):
         self.events.clear()
@@ -113,27 +120,46 @@ class TestFolderLifetime(unittest.TestCase):
 
     def test_folder_retained_through_approval_save_reopen_and_cleanup(self):
         self.assertEqual(self.execute(), 'ok')
-        self.assert_scope(('open ASSY', 'fully loaded', 'preview', 'choose', 'CreateFem',
-                           'save IP', 'approve', 'save draft', 'reopen FEM', 'save FEM',
-                           'close FEM', 'close IP'))
+        self.assert_scope(('open ASSY', 'fully loaded', 'preview', 'choose', 'new IP',
+                           'save IP', 'reopen IP', 'approve', 'new FEM', 'save FEM',
+                           'close FEM', 'reopen FEM', 'close IP'))
+        events = [event for event, _ in self.events]
+        order = ('new IP', 'close seed', 'save IP', 'close IP', 'reopen IP', 'approve',
+                 'new FEM', 'save FEM', 'close FEM', 'reopen FEM')
+        self.assertEqual([event for event in events if event in order][:len(order)], list(order))
 
     def test_rebuild_reinstalls_input_folder_even_with_no_prior_search_list(self):
         self.opts.SetSearchDirectories([], [])
         self.approve = False
         self.assertEqual(self.execute(), 'cad')
-        self.assert_scope(('choose', 'CreateFem', 'save IP', 'approve', 'close IP'))
+        self.assert_scope(('choose', 'new IP', 'save IP', 'approve', 'close IP'))
+        self.assertNotIn('new FEM', [event for event, _ in self.events])
         first_ip = self.job.ip
         self.approve = True
         self.assertEqual(self.execute(), 'ok')
-        self.assert_scope(('choose', 'CreateFem', 'save IP', 'approve', 'reopen FEM', 'close IP'))
-        self.assertNotIn('open IP', [event for event, _ in self.events])
+        self.assert_scope(('choose', 'new IP', 'save IP', 'approve', 'reopen FEM', 'close IP'))
+        self.assertEqual([event for event, _ in self.events].count('reopen IP'), 1)
         self.assertIsNot(first_ip, self.job.ip)
         self.assertEqual(self.job.nx.Runner.call_count, 2)
 
     def test_open_display_marks_assy_and_selected_child_modified_during_load(self):
+        self.run_dirty_assembly(self.job.source.parent / '하위' / 'Housing.prt')
+
+    def test_dirty_assy_and_dirty_child_in_same_folder_with_old_ip(self):
         job = self.job
-        child_path = job.source.parent / '하위' / 'Housing.prt'
-        child_path.parent.mkdir()
+        self.assertEqual(job.ipath.name, 'A_ASSY_i.prt')
+        # The two advisory messages from the reported run should not stop saving.
+        def outline():
+            job.report.warn('개구부가 좁거나 불명확합니다. 승인 전 바닥과 개방 방향을 확인하세요.')
+            job.report.warn('본체 최외곽 안에 포함된 장착부 후보 3개는 별도로 돌출시키지 않았습니다.')
+            return job.grid, 'Box + Foot'
+        job.nx.Runner.return_value.rebuild.side_effect = outline
+        self.run_dirty_assembly(job.source.parent / 'Housing.prt')
+        self.assertEqual(job.final.name, 'A_ASSY_i.fem')
+
+    def run_dirty_assembly(self, child_path):
+        job = self.job
+        child_path.parent.mkdir(exist_ok=True)
         child_path.write_bytes(b'original child')
         child = job.document(42, str(child_path))
         job.original.Tag = 11
@@ -149,17 +175,24 @@ class TestFolderLifetime(unittest.TestCase):
                 setattr(doc, method, self.watched('changed input', getattr(doc, method)))
 
         def open_modified(path):
-            self.assertEqual(Path(path), job.source)
-            master, status = self.open_display(path)
-            job.parts.append(child)
-            master.IsModified = child.IsModified = True
-            return master, status
+            part, status = self.open_display(path)
+            if Path(path) == job.source:
+                job.parts.append(child)
+                part.IsModified = child.IsModified = True
+            return part, status
 
         job.parts.OpenDisplay = open_modified
         self.assertEqual(self.execute(), 'ok')
-        self.assert_scope(('open ASSY', 'fully loaded', 'choose', 'save IP', 'save FEM'))
-        self.assertFalse({'open IP', 'changed input'} & {event for event, _ in self.events})
+        self.assert_scope(('open ASSY', 'fully loaded', 'choose', 'save IP', 'reopen IP', 'save FEM'))
+        self.assertNotIn('changed input', [event for event, _ in self.events])
         self.assertIs(job.nx.Runner.call_args.args[3][0], occurrence)
+        self.assertIs(job.fem.AssociatedCadPart, job.ip)
+        self.assertIs(job.ip.ComponentAssembly.RootComponent.GetChildren()[0].Prototype, job.master)
+        job.uf.Sf.IdealizedPartAskMasterPart.assert_any_call(job.ip.Tag)
+        job.save_as.assert_not_called()
+        job.uf.Sf.CreateFem.assert_called_once()
+        job.seed.Save.assert_not_called()
+        job.parts.NewDisplay.assert_not_called()
         for doc in (job.master, child):
             self.assertTrue(doc.IsModified)
             self.assertIn(doc, job.parts)
@@ -175,8 +208,8 @@ class TestFolderLifetime(unittest.TestCase):
         self.job.parts.OpenBaseDisplay = fail
         with self.assertRaisesRegex(RuntimeError, 'NX reopen error'):
             self.execute()
-        self.assert_scope(('open ASSY', 'choose', 'CreateFem', 'failed reopen', 'close IP'))
-        self.assertFalse(self.job.final.exists())
+        self.assert_scope(('open ASSY', 'choose', 'new FEM', 'failed reopen', 'close IP'))
+        self.assertTrue(Path(self.job.nx._failed_fem(str(self.job.final))).is_file())
 
     def test_outside_part_is_not_substituted_for_missing_local_member(self):
         master=self.job.master
