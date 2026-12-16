@@ -29,7 +29,7 @@ if mode=='idealizer':
     assert 'longeron' not in req and req['workers']==1
     selection=req.get('selection')
     assert req['reference_dir']==str(reference)
-    assert entry.name=='Selection.py' and entry.with_name('BlendRecovery.py').is_file()
+    assert entry.name=='Selection.py' and entry.with_name('BlendRecovery.py').is_file() and entry.with_name('StepPolicy.py').is_file()
     if selection:
         assert req['exclude_text']==''
         assert P(req['assembly']).parent==reference
@@ -156,8 +156,8 @@ if mode=='idealizer':
         if case=='ui' and name=='st_longeron.prt':
             wait_for_view('comparison')
         key=key_for(source)
-        if case=='split_level_strip':
-            assert key=='strip' and job['step_mm']==5
+        if case in ('split_level_strip','split_retained_curve'):
+            assert key=='strip' and job['step_mm']==10
             # 3.7 already filled the local recess, so its floor is no longer
             # an exterior face of this 3 mm thick strip in scan.txt.
             runner=j.Runner.__new__(j.Runner)
@@ -195,16 +195,19 @@ if mode=='idealizer':
     spec=importlib.util.spec_from_file_location('selection',entry)
     adapter=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(adapter)
+    raw_detector=j.step_candidates
     raw_runner=j.Runner
     raw_main=j.main
     def check_main():
         # Even a single or unscoped assembly must run through the retry adapter.
         if not req['preview'] and req['blend_mm']:
             assert j.Runner is not raw_runner
+        installed=req['step_mm']>0 and req['step_policy']!='strict'
+        assert (j.step_candidates is not raw_detector)==installed
         return raw_main()
     j.main=check_main
     adapter.main(j)
-    assert j.Runner is raw_runner
+    assert j.Runner is raw_runner and j.step_candidates is raw_detector
 elif mode=='cleanup':
     assert P(sys.argv[1]).name=='legacy.vb' and P(sys.argv[-1]).name=='input_copy.prt'
 elif mode in ('extract','steps','fem'):
@@ -227,6 +230,9 @@ elif mode=='scan':
         content=P(cad).read_text(encoding='utf-8-sig')
         if content.startswith('mock:'):
             key=content.split(':')[1]
+            if case=='split_retained_curve':
+                (dest/'extract.error').write_text('Non-planar face 445. Run cleanup first.')
+                continue
             if case in ('scan_error','partial_scan_error') and key=='120':
                 (dest/'extract.error').write_text('simulated load failure')
                 continue

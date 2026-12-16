@@ -1,0 +1,9 @@
+Longeron 2.9 | CadQuery 2.7.0 | Open CASCADE STEP import, defeaturing and export
+NXOpen and UF interfaces simulated. No licensed NX run. No artificial Delete Face failures.
+GetBlendData intentionally supplied no labels, as for an unlabelled STEP import.
+PASS 100 x 40 x 12 mm stock, three R2 fillets plus shared spherical junction.
+PASS STEP input: 1 valid solid, 10 faces, 47870.86131763 mm3.
+PASS 3.7 control: 8 cylinder-only operations, 10 faces retained, no change.
+PASS 2.9: 3 unchanged edits undone and geometry rescanned, then 3 cylinders + 1 sphere removed.
+PASS STEP reopened: 1 valid solid, 6 planes, 48000.00000000 mm3.
+PASS Independent stock difference: 0.00000000 mm3 missing, 0.00000000 mm3 excess.

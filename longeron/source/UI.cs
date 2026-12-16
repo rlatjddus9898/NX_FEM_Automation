@@ -12,6 +12,9 @@ partial class MainWindow:Form {
  Color ink=Color.FromArgb(19,43,63),muted=Color.FromArgb(75,99,118),teal=Color.FromArgb(0,115,108),paper=Color.FromArgb(234,240,244);
  string fontName=Environment.OSVersion.Platform==PlatformID.Win32NT?"Malgun Gothic":"Noto Sans CJK KR";
  Settings defaults=new Settings();TabControl tabs;ComboBox target,scene,reference;
+ ComboBox stepPolicy;
+ CheckBox curvedOuter;
+ Label stepSummary;
  TextBox file,folder,material,log;
  Button run,fem,open,report,stop,loadReview;
  Label status,stats;Panel left,right,top;SceneView view;
@@ -85,9 +88,21 @@ partial class MainWindow:Form {
   c.Value=Convert.ToDecimal(typeof(Settings).GetField(prop).GetValue(defaults));nums.Add(prop,c);
  }
  void Section(Control p,string title,int y){TextAt(p,title,16,y,320,27,true,10).ForeColor=teal;}
+ void UpdateStepSummary(){
+  int policy=stepPolicy.SelectedIndex;
+  curvedOuter.Enabled=policy!=0;
+  if(policy==0)curvedOuter.Checked=false;
+  double manual=(double)nums["StepLimit"].Value;
+  double automatic=new Settings{StepPolicy=policy}.AutoStepHeight;
+  string heights=manual>0?"NX와 후속 채움 모두 최대 "+G.F(manual)+" mm":
+   automatic>0?"NX 최대 "+G.F(automatic)+" mm · 후속 채움 높이 제한 없음":"NX와 후속 채움 모두 높이 제한 없음";
+  string walls=policy==0?"단차 높이 전체를 잇는 벽면만 감지합니다.":
+   policy==1?"이어진 라이저 면을 한 벽으로 감지합니다.":"이어진 라이저 면을 개수 제한 없이 병합합니다.";
+  stepSummary.Text=heights+"\n"+walls;
+ }
  TabPage Tab(string s){var t=new TabPage(s){BackColor=Color.White,AutoScroll=true};tabs.TabPages.Add(t);return t;}
  public MainWindow(){
-  Text="Longeron 2.8";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
+  Text="Longeron 2.9";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
   MinimumSize=new Size(1000,685);ClientSize=new Size(1250,820);MaximizeBox=true;
   try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
   top=Add(this,new Panel{BackColor=ink},0,0,Width,66);
@@ -95,28 +110,37 @@ partial class MainWindow:Form {
    for(int i=0;i<3;i++)g.DrawLines(p,new[]{new Point(22+i*6,18+i*3),new Point(22+i*6,38+i*3),new Point(41+i*6,28+i*3)});
   }};
   TextAt(top,"LONGERON",70,6,200,33,true,16).ForeColor=Color.White;
-  TextAt(top,"2.8    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
+  TextAt(top,"2.9    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
   status=TextAt(top,"",600,0,510,64,true,10);status.AutoEllipsis=true;status.ForeColor=Color.FromArgb(139,226,208);status.TextAlign=ContentAlignment.MiddleRight;
   left=Add(this,new Panel{BackColor=Color.White},16,82,389,700);
   tabs=Add(left,new TabControl{SizeMode=TabSizeMode.Fixed,ItemSize=new Size(176,32)},11,10,367,580);
   var a=Tab("작업");var b=Tab("이상화 · FEM 설정");
   SelectionControls(a);
   Section(b,"단차 제거 켜짐   ·   경량화 포함",8);
-  Numeric(b,"StepLimit","상한 (mm) · 0은 자동",40,0,100000);
-  TextAt(b,"셸 기준면",16,74,98,28);
-  reference=Choice(b,new[]{"Inner Surface","Mid Surface","Auto"},123,74,218,0);
+  TextAt(b,"단차 감지",16,40,98,28);
+  stepPolicy=Choice(b,new[]{"기존","완화","제한 해제"},123,40,218,defaults.StepPolicy);
+  stepPolicy.AccessibleName="단차 감지";
+  Numeric(b,"StepLimit","높이 상한 (mm) · 0은 자동",74,0,100000);
+  nums["StepLimit"].AccessibleName="단차 높이 상한 (mm)";
+  curvedOuter=Flag(b,"바깥면 곡면 허용",106,defaults.CurvedOuter);
+  stepSummary=TextAt(b,"",16,135,326,45,false,8.5f);
+  stepPolicy.SelectedIndexChanged+=(s,e)=>UpdateStepSummary();
+  nums["StepLimit"].ValueChanged+=(s,e)=>UpdateStepSummary();
+  UpdateStepSummary();
+  Section(b,"셸과 메시",188);
+  TextAt(b,"셸 기준면",16,220,98,28);
+  reference=Choice(b,new[]{"Inner Surface","Mid Surface","Auto"},123,220,218,0);
   reference.AccessibleName="셸 기준면";
-  TextAt(b,"단차 자동값은 NX 5 mm, 후속 채움은 제한 없음.\n셸 Auto는 플랜지별 기준면을 선택합니다.",16,107,326,43,false,8.5f);
-  Numeric(b,"Size","목표 요소 크기 (mm)",155,.01M,50000);
-  Section(b,"등방성 재료   ·   기본값은 예시",180);
-  material=Add(b,new TextBox{Text=defaults.Material},16,210,325,28);
-  Numeric(b,"Density","밀도 (kg/m³)",246,.01M,100000);Numeric(b,"K","열전도율 (W/m·K)",277,.0001M,1000000,4);
-  Numeric(b,"Cp","비열 (J/kg·K)",308,.01M,10000000);Numeric(b,"Young","탄성계수 (MPa)",339,.01M,2000000);
-  Numeric(b,"Poisson","푸아송비",370,-.999M,.499M,3);
-  Section(b,"메시 품질 허용값",409);
-  Numeric(b,"Aspect","최대 Aspect ratio",441,1,10000);Numeric(b,"Skew","최대 Skew (°)",472,0,89.99M);
-  Numeric(b,"Jac","최소 scaled Jacobian",503,0,1,3);Numeric(b,"Warp","최대 Warpage (°)",534,0,180);
-  Numeric(b,"MinEdge","최소 모서리 (mm)",565,.001M,1000,3);
+  Numeric(b,"Size","목표 요소 크기 (mm)",254,.01M,50000);
+  Section(b,"등방성 재료   ·   기본값은 예시",293);
+  material=Add(b,new TextBox{Text=defaults.Material},16,325,325,28);
+  Numeric(b,"Density","밀도 (kg/m³)",361,.01M,100000);Numeric(b,"K","열전도율 (W/m·K)",392,.0001M,1000000,4);
+  Numeric(b,"Cp","비열 (J/kg·K)",423,.01M,10000000);Numeric(b,"Young","탄성계수 (MPa)",454,.01M,2000000);
+  Numeric(b,"Poisson","푸아송비",485,-.999M,.499M,3);
+  Section(b,"메시 품질 허용값",524);
+  Numeric(b,"Aspect","최대 Aspect ratio",556,1,10000);Numeric(b,"Skew","최대 Skew (°)",587,0,89.99M);
+  Numeric(b,"Jac","최소 scaled Jacobian",618,0,1,3);Numeric(b,"Warp","최대 Warpage (°)",649,0,180);
+  Numeric(b,"MinEdge","최소 모서리 (mm)",680,.001M,1000,3);
   run=Btn(left,"일괄 이상화 실행",14,612,175,46,()=>BeginJob(Settings.Chain),true);
   fem=Btn(left,"FEM 생성",199,612,176,46,()=>BeginJob(Settings.FemOnly),true);
   right=Add(this,new Panel{BackColor=Color.White},421,82,750,700);
@@ -197,7 +221,8 @@ partial class MainWindow:Form {
   bool inputOnly=mode==Settings.Preview,makeFem=mode==Settings.FemOnly,direct=DirectFem();
   if(!(makeFem?fem.Enabled:inputOnly?preview.Enabled:run.Enabled))return;
   readInput.Stop();
-  var s=new Settings{CleanupMode=mode,Stage=makeFem?5:4,Reference=reference.SelectedIndex};
+  var s=new Settings{CleanupMode=mode,Stage=makeFem?5:4,Reference=reference.SelectedIndex,
+   StepPolicy=stepPolicy.SelectedIndex,CurvedOuter=stepPolicy.SelectedIndex!=0&&curvedOuter.Checked};
   string[] paths=null;ComponentChoice original=null;
   try{
    if(makeFem){

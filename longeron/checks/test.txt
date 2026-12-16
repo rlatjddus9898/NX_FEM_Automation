@@ -226,39 +226,42 @@ ok 225 missing NX logged, verified outputs retained
 ok 226 3.7 PRT promote defaults
 ok 227 relative PRT uses its own parent
 ok 228 NX LEVEL enabled; downstream unlimited by default
-ok 229 positive user cap reaches NX
-ok 230 disabled, preserve, rectify and read-only modes never prefill
-ok 231 standalone planar step cleanup is allowed
-ok 232 new PRT refreshes search folder
-ok 233 pair keeps input and nested component folders
-ok 234 STEP uses input folder
-ok 235 demo and standalone poly have no CAD references
-ok 236 STEP/STP dispatch
-ok 237 NX independent demo/POLY
-ok 238 bypass for precleaned PRT
-ok 239 3.7 standalone modes
-ok 240 reject invalid 3.7 mode or limits
-ok 241 reject invalid 3.7 mode or limits
-ok 242 reject invalid 3.7 mode or limits
+ok 229 legacy level threshold retained
+ok 230 no native count or automatic height limit
+ok 231 manual height overrides automatic unlimited
+ok 232 positive user cap reaches NX
+ok 233 disabled, preserve, rectify and read-only modes never prefill
+ok 234 standalone planar step cleanup is allowed
+ok 235 new PRT refreshes search folder
+ok 236 pair keeps input and nested component folders
+ok 237 STEP uses input folder
+ok 238 demo and standalone poly have no CAD references
+ok 239 STEP/STP dispatch
+ok 240 NX independent demo/POLY
+ok 241 bypass for precleaned PRT
+ok 242 3.7 standalone modes
 ok 243 reject invalid 3.7 mode or limits
 ok 244 reject invalid 3.7 mode or limits
-ok 245 no implicit selection, duplicate or parent
-ok 246 preview matches exact path, not basename
-ok 247 missing mesh does not shift following previews
-ok 248 missing and already idealized references unavailable
-ok 249 empty checklist blocked before NX
-ok 250 checklist filters only eligible full paths
-ok 251 modified part requires refresh
-ok 252 standalone part selected directly
-ok 253 review reads only final before+after assets
-ok 254 invalid review header
-ok 255 ignore uncommitted live row
-ok 256 draft uses .d and no result
-ok 257 idle read and draft exclusion
-ok 258 replace draft with final pair
-ok 259 preview never exposes a result
-ok 260 explicit same geometry flag
-ok 261 failed output never shown
-ok 262 do not match same basename
-ok 263 Windows path comparison
-PASS: 263 checks
+ok 245 reject invalid 3.7 mode or limits
+ok 246 reject invalid 3.7 mode or limits
+ok 247 reject invalid 3.7 mode or limits
+ok 248 no implicit selection, duplicate or parent
+ok 249 preview matches exact path, not basename
+ok 250 missing mesh does not shift following previews
+ok 251 missing and already idealized references unavailable
+ok 252 empty checklist blocked before NX
+ok 253 checklist filters only eligible full paths
+ok 254 modified part requires refresh
+ok 255 standalone part selected directly
+ok 256 review reads only final before+after assets
+ok 257 invalid review header
+ok 258 ignore uncommitted live row
+ok 259 draft uses .d and no result
+ok 260 idle read and draft exclusion
+ok 261 replace draft with final pair
+ok 262 preview never exposes a result
+ok 263 explicit same geometry flag
+ok 264 failed output never shown
+ok 265 do not match same basename
+ok 266 Windows path comparison
+PASS: 266 checks

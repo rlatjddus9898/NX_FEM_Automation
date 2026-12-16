@@ -1,0 +1,13 @@
+Longeron 2.9 | CadQuery 2.7.0 | Open CASCADE STEP import, defeaturing and export
+Simulated NXOpen and UF. Each case was unchanged in strict mode at 5 mm.
+PASS fragmented | relaxed | 4 riser faces + floor | 4 mm | 75200.00000000 -> 80000.00000000 mm3 | gap 0.00000000, excess 0.00000000
+PASS rotated | relaxed | 4 riser faces + floor | 4 mm | 75199.99999996 -> 79999.99999999 mm3 | gap 0.00000000, excess 0.00000000
+PASS two_terraces | relaxed | 4 riser faces + floor | 4 mm | 74240.00000000 -> 80000.00000000 mm3 | gap 0.00000000, excess 0.00000000
+PASS many_faces | relaxed | 41 riser faces + floor | 4 mm | 75200.00000000 -> 80000.00000000 mm3 | gap 0.00000000, excess 0.00000000
+PASS over_128 | unlimited | 129 riser faces + floor | 4 mm | 75200.00000000 -> 80000.00000000 mm3 | gap 0.00000000, excess 0.00000000
+PASS larger_floor | relaxed | 1 riser faces + floor | 4 mm | 70400.00000000 -> 80000.00000000 mm3 | gap 0.00000000, excess 0.00000000
+PASS equal_area | relaxed | 1 riser faces + floor | 4 mm | 72000.00000000 -> 80000.00000000 mm3 | gap 0.00000000, excess 0.00000000
+PASS depth_8 | relaxed | 1 riser faces + floor | 8 mm | 70400.00000000 -> 80000.00000000 mm3 | gap 0.00000000, excess 0.00000000
+PASS depth_14 | unlimited | 1 riser faces + floor | 14 mm | 63200.00000000 -> 80000.00000000 mm3 | gap 0.00000000, excess 0.00000000
+PASS cylinder | relaxed | 1 riser faces + floor | 4 mm | 149152.89842818 -> 157079.63267949 mm3 | gap 0.00000000, excess 0.00000000
+PASS cylinder_fragmented | relaxed | 4 riser faces + floor | 4 mm | 149152.89842818 -> 157079.63267949 mm3 | gap 0.00000000, excess 0.00000000

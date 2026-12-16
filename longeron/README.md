@@ -1,6 +1,6 @@
-# Longeron 2.8
+# Longeron 2.9
 
-[Longeron_2.8.exe](dist/Longeron_2.8.exe) · [Longeron_2.8_Windows.zip](dist/Longeron_2.8_Windows.zip) · [실행 파일·소스·예제·검사 기록](dist/Longeron_TestKit.zip)
+[Longeron_2.9.exe](dist/Longeron_2.9.exe) · [Longeron_2.9_Windows.zip](dist/Longeron_2.9_Windows.zip) · [실행 파일·소스·예제·검사 기록](dist/Longeron_TestKit.zip)
 
 1. **Frame_assy.prt**를 열면 왼쪽에 조립품의 하위 부품 목록이 나타납니다. 참조 폴더와 기본 저장 위치는 입력 파일이 있는 폴더입니다.
 2. **파일명을 한 번 클릭**하면 오른쪽에 해당 PRT의 입력 형상이 나옵니다. 미리보기를 바꿔도 체크 상태는 유지됩니다.
@@ -8,16 +8,32 @@
 4. 이상화가 끝나면 왼쪽에서 부품명을 다시 클릭합니다. 위에는 원본 PRT와 그 부품의 `_i.prt`, 아래에는 색상으로 구분한 분할 바디가 나옵니다. 미처리 부품을 선택하면 이전 결과를 지웁니다.
 5. 필요한 부품을 골라 **FEM 생성**을 누릅니다. 기존 `*_i.prt`를 열어 바로 FEM을 만들 수도 있습니다.
 
-[이상화 후 부품명 클릭 화면](checks/rowpair_2.8.png) · [설정 화면](checks/settings_2.8.png)
+[이상화 후 부품명 클릭 화면](checks/rowpair_2.8.png) · [설정 화면](checks/settings_2.9.png)
 화면은 모의 조립품과 합성 형상으로 촬영했습니다.
 
-## 2.8에서 바뀐 점
+## 2.9 단차 감지
 
-- `Longeron.vb`에서 `HashSet`을 제거했습니다. [컴파일 검사](checks/bridge_2.8.txt)에서 이전 오류를 재현한 후 같은 참조로 VB 10과 11을 확인했습니다.
-- NX 전처리에서 단차 제거를 기본으로 켰습니다. 설정의 **0은 자동**입니다. 이때 NX에는 `step_mm=5`를 전달하고, 후속 솔리드 복원은 높이를 제한하지 않습니다. 사용자가 양수를 입력하면 두 단계에 같은 상한을 적용합니다. NX에서 채운 단차의 원래 평면도 분할에 사용합니다.
-- **일부 처리**된 부품도 이번 작업에서 유효한 PRT가 저장됐으면 `scan.txt`에 넣습니다. 부품별 실패는 `assembly.csv`와 `run.log`에서 확인할 수 있습니다. [모의 조립품 시험](checks/assembly_2.8.txt)
-- 블렌드가 남으면 연결된 이웃 블렌드와 모서리 구면을 함께 선택해 제거를 재시도합니다. 보호면과 홀은 묶음에서 제외합니다. 미지원 곡면이 끝까지 남으면 사유를 표시하고 다음 부품을 처리합니다. [블렌드 시험](checks/blend_cad_2.8.txt)
-- 기본 설정에서는 꺾임 안쪽이나 접힘선까지 이어진 경량화 홈도 양끝 단면을 이용해 복원합니다. 양끝이 일치하고 원본 재료를 깎지 않고 채울 수 있는 직선 레일이 대상입니다. [꺾임부 시험 3종](checks/corner_2.8.csv)
+**이상화 · FEM 설정 → 단차 감지**에서 선택합니다. 처음에는 **완화**로 실행됩니다. 바깥면이 둥글게 이어진 홈은 **바깥면 곡면 허용**을 켜고 다시 이상화하세요.
+
+| 감지 설정 | 높이 상한 0일 때 NX 전처리 | 라이저 판정 |
+|---|---|---|
+| 기존 | 5 mm | 2.8의 한 면 기준. 각 벽면이 두 높이에 모두 닿아야 함 |
+| 완화 | 10 mm | 공유 모서리로 이어진 벽을 병합. 벽면과 바닥 인접면 각각 128개까지 |
+| 제한 해제 | 높이 제한 없음 | 연결된 벽을 병합. 위 두 면 수 제한도 해제 |
+
+높이 입력값 **0은 자동**입니다. 후속 솔리드 복원은 세 설정 모두 자동일 때 높이 제한이 없습니다. **양수를 입력하면 두 단계 모두 입력값을 상한으로 사용**합니다. 제한 해제에서도 보호 지정, 같은 바디 여부, 연결 상태와 체적 검사는 유지합니다.
+
+- 완화와 제한 해제에서는 면적이 같은 두 평면, 기준면보다 넓은 바닥, 양쪽에 같은 높이의 기준면이 있는 홈을 검사합니다. 바닥과 라이저를 함께 선택해 채웁니다.
+- **바깥면 곡면 허용**은 기본으로 꺼져 있습니다. 켜면 바닥 아래까지 이어진 외벽이 곡면인 경우에도 단차를 검사합니다. 외벽은 삭제 목록에서 제외합니다. 최종적으로 곡면이나 곡선이 남으면 평면 전용 바디 분할이 중단될 수 있습니다. 이때 검증 보고서에서 **1차 정리 PRT**를 열고 단차 채움 수를 확인할 수 있습니다.
+- [실제 STEP 시험 11종](checks/level_cad_2.9.txt) · [연결·보호·되돌리기 검사](checks/policy_2.9.txt) · [WinForms 화면 검사](checks/ui_2.9.txt)
+
+## NX 전처리와 부품 선택
+
+- `Longeron.vb`에서 `HashSet`을 제거했습니다. [컴파일 검사](checks/bridge_2.9.txt)에서 이전 오류를 재현한 후 같은 참조로 VB 10과 11을 확인했습니다.
+- NX 전처리에서 단차 제거를 기본으로 켰습니다. 설정의 **0은 자동**입니다. 기본 완화 모드에서 NX에 `step_mm=10`을 전달합니다. NX에서 채운 단차의 원래 평면도 분할에 사용합니다.
+- **일부 처리**된 부품도 이번 작업에서 유효한 PRT가 저장됐으면 `scan.txt`에 넣습니다. 부품별 실패는 `assembly.csv`와 `run.log`에서 확인할 수 있습니다. [모의 조립품 시험](checks/assembly_2.9.txt)
+- 블렌드가 남으면 연결된 이웃 블렌드와 모서리 구면을 함께 선택해 제거를 재시도합니다. 보호면과 홀은 묶음에서 제외합니다. 미지원 곡면이 끝까지 남으면 사유를 표시하고 다음 부품을 처리합니다. [블렌드 시험](checks/blend_cad_2.9.txt)
+- 기본 설정에서는 꺾임 안쪽이나 접힘선까지 이어진 경량화 홈도 양끝 단면을 이용해 복원합니다. 양끝이 일치하고 원본 재료를 깎지 않고 채울 수 있는 직선 레일이 대상입니다. [꺾임부 시험 3종](checks/corner_2.9.csv)
 
 **꺾임 안쪽 홈 예제** · [원본 STEP](checks/solid_2.8/00_source.step) · [채운 STEP](checks/solid_2.8/03_replaced.step) · [30개 바디 분할 STEP](checks/solid_2.8/04_split.step)
 
@@ -40,20 +56,20 @@
 
 ### 120° 시험편
 
-[원본 STEP](checks/solid_2.7/00_source.step) · [직각화 STEP](checks/solid_2.7/02_rectified.step) · [단차 제거 STEP](checks/solid_2.7/03_replaced.step) · [분할 STEP](checks/solid_2.7/04_split.step) · [6종 실측 기록](checks/split_2.8.csv)
+[원본 STEP](checks/solid_2.7/00_source.step) · [직각화 STEP](checks/solid_2.7/02_rectified.step) · [단차 제거 STEP](checks/solid_2.7/03_replaced.step) · [분할 STEP](checks/solid_2.7/04_split.step) · [6종 실측 기록](checks/split_2.9.csv)
 
 길이 200 mm 시험편의 8 → 4 → 8 mm 구간은 8 mm로 통합됐습니다. 채움으로 체적이 24,000 mm³ 늘었고, 분할된 76개 솔리드의 체적 합은 반올림해 166,400 mm³입니다. Open CASCADE에서 형상을 직접 다시 읽은 결과입니다.
 
 ## 적용 범위
 
-단차 제거는 두 평면 플랜지와 직사각형·삼각형 수직 보강재를 대상으로 합니다. 폭 전체에 걸친 평면 전이를 지원합니다. 두 외측면이 직접 교차하는 일체형 코너는 한쪽 플랜지의 두께가 일정해야 합니다. 기본 설정에서는 양단 단면이 일치하는 직선 레일의 폭 일부 단차와 평면 포켓도 검사합니다. 양단에서 복원한 단면이 원본 재료를 전부 포함하는지 확인한 후 채웁니다. [국부 홈 시험 3종](checks/pocket_2.8.csv)을 참고하세요.
+단차 제거는 두 평면 플랜지와 직사각형·삼각형 수직 보강재를 대상으로 합니다. 폭 전체에 걸친 평면 전이를 지원합니다. 두 외측면이 직접 교차하는 일체형 코너는 한쪽 플랜지의 두께가 일정해야 합니다. 기본 설정에서는 양단 단면이 일치하는 직선 레일의 폭 일부 단차와 평면 포켓도 검사합니다. 양단에서 복원한 단면이 원본 재료를 전부 포함하는지 확인한 후 채웁니다. [국부 홈 시험 3종](checks/pocket_2.9.csv)을 참고하세요.
 
 바디 분할은 평면과 직선 모서리로 이루어진 닫힌 솔리드를 지원합니다. `original_faces.csv`에서 원본 면마다 대응하는 절단 평면과 실제 절단 수를 확인할 수 있습니다. 모든 평면을 연장하므로 작은 바디가 많이 생길 수 있습니다. 표시 없는 면의 용도는 형상으로 추정합니다. 중요 면은 [보호 지정 방법](docs/guide.txt)을 확인하세요. 형상은 계산한 경계로 재구성하고 접합은 공통 절점으로 구현합니다. NX 트리에 Replace Face, Split 또는 Mesh Mating 조건을 따로 남기지 않습니다.
 
 Windows, .NET Framework 4.8, NX의 CAD·CAE 및 Python·VB 저널 실행 환경이 필요합니다. 물성 기본값은 예시입니다. 실제 해석 전 단위와 물성, 두께·오프셋, 변경 체적, 접합과 경계조건을 확인하세요.
 
-[사용 안내](docs/guide.txt) · [검증 범위와 한계](docs/verification_2.8.txt) · [소스](source) · [빌드 도구](tools/build.py) · [SHA256SUMS](dist/SHA256SUMS) · [빌드 정보](dist/build.json)
+[사용 안내](docs/guide.txt) · [검증 범위와 한계](docs/verification_2.9.txt) · [소스](source) · [빌드 도구](tools/build.py) · [SHA256SUMS](dist/SHA256SUMS) · [빌드 정보](dist/build.json)
 
 독립 형상·메시 검사 및 모의 NX 실행을 수행했습니다. 실사용 조립품과 Windows NX에서의 저장·재개방 및 해석은 미검증입니다.
 
-[Longeron.exe](dist/Longeron.exe)는 같은 2.8 버전입니다. 이전 버전 [2.7](dist/Longeron_2.7_Windows.zip) · [2.6](dist/Longeron_2.6_Windows.zip) · [2.5](dist/Longeron_2.5_Windows.zip) · [2.4.1](dist/Longeron_2.4.1_Windows.zip) · [2.4](dist/Longeron_2.4_Windows.zip) · [2.3](dist/Longeron_2.3_Windows.zip) · [2.2](dist/Longeron_2.2_Windows.zip) · [2.1](dist/Longeron_2.1_Windows.zip)
+[Longeron.exe](dist/Longeron.exe)는 같은 2.9 버전입니다. 이전 버전 [2.8](dist/Longeron_2.8_Windows.zip) · [2.7](dist/Longeron_2.7_Windows.zip) · [2.6](dist/Longeron_2.6_Windows.zip) · [2.5](dist/Longeron_2.5_Windows.zip) · [2.4.1](dist/Longeron_2.4.1_Windows.zip) · [2.4](dist/Longeron_2.4_Windows.zip) · [2.3](dist/Longeron_2.3_Windows.zip) · [2.2](dist/Longeron_2.2_Windows.zip) · [2.1](dist/Longeron_2.1_Windows.zip)

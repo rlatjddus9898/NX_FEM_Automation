@@ -7,7 +7,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Longeron")]
 [assembly:AssemblyProduct("Longeron CAD & QUAD")]
 [assembly:AssemblyDescription("Planar shell meshing and NX Open journal launcher")]
-[assembly:AssemblyVersion("2.8.0.0")]
+[assembly:AssemblyVersion("2.9.0.0")]
 namespace Longeron {
 static class Program {
  [STAThread] public static int Main(string[] args){
@@ -24,6 +24,8 @@ static class Program {
     case "--demo":settings.Input="demo"+args[++i];break;
     case "--out":settings.Output=Path.GetFullPath(args[++i]);break;
     case "--size":settings.Size=G.D(args[++i]);break;
+    case "--step-policy":settings.StepPolicy=Array.IndexOf(new[]{"strict","relaxed","unlimited"},args[++i].ToLowerInvariant());break;
+    case "--curved-outer":settings.CurvedOuter=true;break;
     case "--limit":settings.StepLimit=G.D(args[++i]);break;
     case "--stage":settings.Stage=int.Parse(args[++i]);break;
     case "--inner":settings.Reference=0;break;

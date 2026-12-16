@@ -209,16 +209,19 @@ partial class Job {
   string err=Path.Combine(p.Work,"extract.error");
   bool femOnly=Cfg.CleanupMode==Settings.FemOnly,selected=Cfg.Targets!=null||(!femOnly&&Parts.Count==1&&p.Parent==0);
   string map=Path.Combine(p.Work,"shell.map");
+  var job=new Job{Dir=p.Work,Cfg=Cfg.ForPart(poly,p.Work,p.ComponentDir),Update=Update};
+  job.Audit.Log=job.Log;
+  if(!femOnly){job.ReadNxLevels(p.Detail);p.MergedSteps=job.NxLevels;}
   if(!File.Exists(Path.Combine(p.Work,"extract.ok"))||(!HasData(poly)&&!(femOnly&&File.Exists(map)))){
    string text=File.Exists(err)?File.ReadAllText(err):"NX 형상 추출 실패 • nx_runner.log 확인";
    if(selected)p.Reason="직접 선택";
    else if(p.Named&&!femOnly)p.Reason="이름 보완";
-   if(!femOnly&&!selected&&!p.Named&&(text.StartsWith("Non-planar")||text.StartsWith("Nonlinear")))Mark(p,"형상 검토",text);
+   bool curved=!femOnly&&(text.Contains("Non-planar")||text.Contains("Nonlinear"));
+   if(curved)text="NX 단차 채움 "+p.MergedSteps+"곳 · 잔여 곡면 또는 곡선으로 평면 분할 불가 · 보고서의 1차 정리 PRT 확인 · "+text;
+   if(curved&&!selected&&!p.Named)Mark(p,"형상 검토",text);
    else Mark(p,"추출 실패",text,true);
    return;
   }
-  var job=new Job{Dir=p.Work,Cfg=Cfg.ForPart(poly,p.Work,p.ComponentDir),Update=Update};
-  job.Audit.Log=job.Log;
   p.KeptSteps=job.Audit.KeptSteps;
   if(p.Partial)job.Audit.Warn("NX 1차 일부 처리 · 저장된 부품을 검증 후 계속합니다. "+p.Info);
   if(HasData(job.PathOf("role.warning")))job.Audit.Warn(File.ReadAllText(job.PathOf("role.warning"),Encoding.UTF8));
@@ -246,7 +249,6 @@ partial class Job {
   }
   List<Solid> source;
   try{source=Solid.Read(poly);}catch(InvalidDataException ex){Mark(p,"경계 검토",ex.Message,selected||p.Named);return;}
-  job.ReadNxLevels(p.Detail);p.MergedSteps=job.NxLevels;
   double? cleanVolume=Volume37(p.Detail);
   if(cleanVolume.HasValue)G.Require(Math.Abs(source.Sum(o=>o.Vol)-cleanVolume.Value)<=Math.Max(.001,cleanVolume.Value*.0001),"3.7 정리 후 체적과 추출 체적 불일치");
   else job.Audit.Warn("3.7 체적 정보 없음 • 솔리드 경계와 재구성 체적만 비교");
@@ -383,9 +385,9 @@ partial class Job {
  void WriteAssembly(){
   var csv=new List<string>{"번호,원본 PRT,3.7 처리,선정 이유,판정,결과 PRT,결과 FEM,노드,QUAD,상세,직각화 PRT,분할 PRT,분할 바디 수,단차 통합 수,원본 면 수"};
   using(var w=new StreamWriter(PathOf("report.html"),false,G.Utf)){
-   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.8 · 부품별 결과</title>
+   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.9 · 부품별 결과</title>
 <style>body{font:15px/1.65 'Malgun Gothic',sans-serif;background:#eff3f6;color:#153249}main{max-width:1200px;margin:2em auto;background:white;padding:32px}a,b{color:#006d66}header{border-bottom:2px solid #087975}th,td{text-align:left;vertical-align:top;padding:12px;border-bottom:1px solid #dae6eb;overflow-wrap:anywhere}th{background:#e7f2f4}table{width:100%;border-collapse:collapse}small{color:#46687b}strong{color:#af3e28}</style><main>");
-   w.WriteLine("<header><b>LONGERON 2.8</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
+   w.WriteLine("<header><b>LONGERON 2.9</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
    w.WriteLine("<p><a href='../'>결과 폴더</a> &nbsp; <a href='assembly.csv'>부품별 CSV</a> &nbsp; "+LocalLink(PathOf("idealizer.html"),"원본 처리 기록")+" &nbsp; <a href='run.log'>실행 로그</a></p>");
    w.WriteLine(Cfg.CleanupMode==Settings.FemOnly?"<p>이상화 PRT에서 분할 면을 읽어 QUAD 메시와 접합을 검사합니다.</p>":
                Cfg.Targets!=null?"<p>선택한 부품 "+Cfg.Targets.Length+"개의 형상과 체적을 확인하고 이상화합니다.</p>":
@@ -397,6 +399,7 @@ partial class Job {
     csv.Add(G.Csv(p.Id,Safe(p.Master),Safe(p.OriginalStatus),Safe(p.Reason),Safe(p.Outcome),Safe(p.Prt),Safe(p.Fem),p.Nodes,p.Quads,Safe(p.Note),Safe(p.Rectified),Safe(p.SplitPrt),p.SplitBodies==null?0:p.SplitBodies.Count,p.MergedSteps,p.OriginalFaces));
     string tag=p.Error?"strong":"b";
     string details=p.Work==null?"":LocalLink(Path.Combine(p.Work,"report.html"),"형상 검사")+LocalLink(Path.Combine(p.Work,"fem.html"),"메시 검사")+LocalLink(Path.Combine(p.Work,"NX.log"),"NX 기록");
+    if(p.Work!=null&&!p.Ready&&Cfg.CleanupMode!=Settings.FemOnly&&InOutput(p.Source))details+=LocalLink(p.Source,"1차 정리 PRT");
     if(p.Work!=null)details+=LocalLink(Path.Combine(p.Work,"nx.levels"),"1차 단차 기준면")+LocalLink(Path.Combine(p.Work,"original_faces.csv"),"원본 면별 절단 결과")+LocalLink(Path.Combine(p.Work,"split_planes.csv"),"바디 절단 평면")+LocalLink(Path.Combine(p.Work,"reopened_split.csv"),"분할 재개방 검사")+LocalLink(Path.Combine(p.Work,"reopened_solid.csv"),"솔리드 재개방 검사")+LocalLink(Path.Combine(p.Work,"kept_steps.csv"),"보존 위치")+LocalLink(Path.Combine(p.Work,"shell_planes.csv"),"분할 평면")+LocalLink(Path.Combine(p.Work,"thickness.csv"),"국부 두께");
     string kept=p.KeptSteps.Count==0?"":"<details open><summary>보존한 영역 "+p.KeptSteps.Count+"곳</summary>"+
       string.Join("<br>",p.KeptSteps.Take(10).Select(t=>"F"+(t.Item1+1)+"  "+G.F(t.Item2)+" ~ "+G.F(t.Item3)+" mm · "+H(t.Item4)))+"</details>";

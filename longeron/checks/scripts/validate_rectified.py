@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 import cadquery as cq
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT = (ROOT / 'dist' if (ROOT / 'dist').is_dir() else ROOT) / 'Longeron_2.8.exe'
+DEFAULT = (ROOT / 'dist' if (ROOT / 'dist').is_dir() else ROOT) / 'Longeron_2.9.exe'
 TOL = 1e-5  # mm or degrees
 VOL = 1e-3  # mm³
 SHEAR = 1 / math.sqrt(3)

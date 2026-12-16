@@ -1,15 +1,15 @@
 {
-  "version": "2.8",
-  "source_sha256": "481a1f1e3bf78cf4d813993aac4bb15229478db9fa8d8ee64ae665b46d023b5c",
+  "version": "2.9",
+  "source_sha256": "bc7856adaaf4da6724a75e9acdd7a9cfaa7e0901573782c805934169e46cbf4c",
   "artifacts": {
-    "Longeron_2.8.exe": "9f9534d2b28e601f6917e79e50d9a38b5349acbb5f55508a4d98002bd38fa665",
-    "Longeron.exe": "9f9534d2b28e601f6917e79e50d9a38b5349acbb5f55508a4d98002bd38fa665",
-    "Longeron_2.8_Windows.zip": "0539738f914d9e396a7f12776d2b0036a3f145cb5bb846412229638c961eefed",
-    "Longeron_TestKit.zip": "c97aec39634bf0c24ac9276cad316dcb66c9db12d161dbe8b7c807771a0dec93"
+    "Longeron_2.9.exe": "930584c2011688d8c96fc1929353d42c6bfdcfaa16ce719f8e96a1ebaa3bb94f",
+    "Longeron.exe": "930584c2011688d8c96fc1929353d42c6bfdcfaa16ce719f8e96a1ebaa3bb94f",
+    "Longeron_2.9_Windows.zip": "9592a4cd7ec64f29896ea9dda6dc61c82d189761ff11a25d023a6bb03fbbda97",
+    "Longeron_TestKit.zip": "a803626960552036a48cbb5fde72959309fa9f5650fdc4b89012890e35dc5985"
   },
   "compiler": "Mono mcs (explicit .NET Framework reference assemblies)",
   "journal_sha256": "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03",
-  "independent_tests": 263,
+  "independent_tests": 266,
   "journal_tests": 11,
   "demo_degrees": [
     90,

@@ -1,0 +1,31 @@
+﻿Longeron 2.9 검증 기록  |  2026-12-16
+
+1. 범위
+Windows .NET Framework 4.8용 실행 파일을 Mono에서 실행했습니다. NXOpen 및 UF 호출은 모의 환경을 사용했습니다.
+STEP 불러오기, 면 삭제와 형상 복구, 체적 검사 및 재개방에는 Open CASCADE를 사용했습니다.
+실제 NX 2007 세션, 사용자 원본 PRT, Windows NX의 저장과 재개방 및 FEM 해석은 검증하지 않았습니다.
+
+2. 단차 인식과 CAD 검사
+checks/scripts/validate_level_cad.py는 실제 Selection.main, StepPolicy, 내장 3.7 저널의 설정 읽기와 후보 판정,
+Report, Runner를 호출합니다. NX API 대신 CadQuery 2.7.0 / Open CASCADE에서 기하와 면 연결 관계를 구하고
+선택된 면을 제거합니다. 처리한 STEP을 다시 열고 원래 소재와 양방향 차집합 체적을 비교합니다.
+checks/level_cad_2.9.txt의 시험편 11종은 기존 자동 기준에서 처리되지 않았습니다. 아래 조건으로 모두 복원했습니다.
+  완화     높이·폭 방향으로 나뉜 벽, 회전한 부품, 양쪽 기준면, 라이저 41면, 바닥이 더 넓거나 면적이 같은 경우, 깊이 8 mm
+  제한 해제     라이저 129면과 깊이 14 mm. 수동으로 높이를 10 mm로 제한하면 14 mm 홈이 유지됩니다.
+  완화 + 바깥면 곡면 허용     외측 원통면에 접한 홈 2종. 외측 원통면을 보존했습니다.
+NX 후속 분할은 닫힌 평면 솔리드 및 직선 모서리만 지원합니다. 잔여 곡면을 분할 성공으로 기록하지 않습니다.
+
+3. 설정과 예외 처리
+기본값은 완화, 높이 0, 바깥면 곡면 허용 끄기입니다. 0일 때 NX 기준은 기존 5 mm, 완화 10 mm, 제한 해제 무제한입니다.
+내장 3.7 저널은 step_mm=0을 비활성으로 처리합니다. 제한 해제의 자동 높이는 job.json에서 step_unlimited=true와
+함께 저널이 읽을 수 있는 유한한 양수 1e300으로 전달합니다. 실제 높이를 따로 지정하면 지정값을 전달합니다.
+영구 적용 전 체적, 원래 면 소실과 기준면 확장 여부를 검사합니다. 보호면이나 다른 바디의 조각을 포함하지 않습니다.
+checks/policy_2.9.txt에 벽의 단절, 반대 법선, 보호 속성, 미리보기, 강제 실패 시 되돌리기 등을 기록했습니다.
+checks/assembly_2.9.txt의 모의 조립품 검사 105건에는 곡면이 남은 부품의 채움 건수와 중간 PRT 링크, 설정 전달, 부분 처리 부품 등을 포함합니다.
+checks/ui_2.9.txt에는 화면 검사 81건, checks/test.txt에는 C# 검사 266건이 있습니다.
+
+4. 회귀 검사
+checks/bridge_2.9.txt의 VB 10, 11 컴파일은 실행 파일의 Bridge.vb를 추출한 뒤 System.Core 참조를 생략하고 검사했습니다.
+checks/blend_cad_2.9.txt에서 블렌드 3면과 모서리 구면을 같이 제거했습니다. checks/split_2.9.csv, pocket_2.9.csv,
+corner_2.9.csv에서 기존 축방향·국부 홈·꺾임부 시험편 12종의 분할 STEP 솔리드 1,343개를 재개방해 검사했습니다.
+python tools/build.py build 및 python tools/build.py verify로 실행 파일, 내장 저널, 배포 ZIP과 해시를 검사합니다.

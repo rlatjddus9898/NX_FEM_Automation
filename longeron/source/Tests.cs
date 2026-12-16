@@ -255,7 +255,12 @@ static class Tests {
   var p37=new Settings{Input="part.PRT"};
   Is(p37.Python&&p37.Promote&&p37.Hole==25&&p37.Blend==25&&p37.Engraving==.6,"3.7 PRT promote defaults");
   Is(p37.ReferenceDir==Environment.CurrentDirectory,"relative PRT uses its own parent");
-  Is(p37.NxStepMm==5&&p37.StepLimit==0,"NX LEVEL enabled; downstream unlimited by default");
+  Is(p37.NxStepMm==10&&p37.StepLimit==0,"NX LEVEL enabled; downstream unlimited by default");
+  Is(new Settings{Input="x.prt",StepPolicy=0}.NxStepMm==5,"legacy level threshold retained");
+  var unlimited=new Settings{Input="x.prt",StepPolicy=2,CurvedOuter=true};
+  Is(unlimited.NxUnbounded&&unlimited.NxStepMm>0&&unlimited.NxStepText.Contains("높이 제한 없음"),"no native count or automatic height limit");
+  unlimited.StepLimit=7;
+  Is(!unlimited.NxUnbounded&&unlimited.NxStepMm==7,"manual height overrides automatic unlimited");
   Is(new Settings{Input="x.prt",StepLimit=3.5}.NxStepMm==3.5,"positive user cap reaches NX");
   Is(new Settings{Input="x.prt",Replace=false}.NxStepMm==0&&new Settings{Input="x.prt",Flatten=false}.NxStepMm==0&&
    new Settings{Input="x.prt",RectifiedOnly=true}.NxStepMm==0&&new Settings{Input="x.prt",Catalog=true}.NxStepMm==0,

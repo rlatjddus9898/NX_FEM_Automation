@@ -1,0 +1,81 @@
+PASS only work and settings tabs
+PASS empty input disables execution and split preview
+PASS input folder and no implicit batch
+PASS auto inventory shows three unique components and one unresolved row
+PASS missing reference keeps its name and status
+PASS all checkbox and text cells format without DataError
+PASS unresolved component cannot be checked
+PASS Space also skips an unresolved component
+PASS NX assembly order and filenames
+PASS single click displays top rail without editing
+PASS preview independent of checkboxes
+PASS switch preview without changing checked components
+PASS select all skips unresolved references
+PASS all checkbox and text cells format without DataError
+PASS clear all
+PASS two checked with the top rail on screen
+PASS one read-only pass for all previews
+PASS default automatic height and Inner Surface
+PASS relaxed defaults, optional outer curves
+PASS step options and effective heights fit the tab
+PASS strict mode clears outer curves and restores 5 mm
+PASS unlimited automatic height in both stages
+PASS manual height overrides unlimited height but not wall count
+PASS clearing the manual limit restores automatic height
+PASS third preview from cache
+PASS independent action buttons
+PASS input, draft markers and verified output during the run
+PASS detection policy and outer curve option reach the batch
+PASS NX receives the chosen policy, curved outer option and manual height
+PASS flatten, changed limit and Auto reach the batch
+PASS kept ranges shown only on checked parts
+PASS all checkbox and text cells format without DataError
+PASS protected thermal interface is shown with its range and reason
+PASS original, saved shell and split solids all shown before meshing without a mode click
+PASS multiple independent bodies visible in depth buffer
+PASS idealize saves split solids and sheets without FEM
+PASS only checked PRTs published
+PASS FEM can process all or one idealized part
+PASS shared camera
+PASS equal viewports
+PASS split camera linked to both comparison panes
+PASS linked mouse wheel zoom
+PASS fit restores scale
+PASS input alone
+PASS output alone
+PASS top_rail_b_split.prt shows its own file path and actual fill, face and body counts
+PASS multiple independent bodies visible in depth buffer
+PASS row click restores the PRT pair from split body view
+PASS second comparison uses its own source without stale marks
+PASS unprocessed row clears the previous split and link
+PASS one row click restores both the original PRT and the matching _i.prt
+PASS reselecting the same row restores both sides from input-only mode
+PASS second left row replaces both sides without changing checks or reusing pins
+PASS st_longeron_split.prt shows its own file path and actual fill, face and body counts
+PASS multiple independent bodies visible in depth buffer
+PASS unresolved row clears the previous result
+PASS all three previews fit at minimum size
+PASS multiple independent bodies visible in depth buffer
+PASS viewer controls fit at minimum window size
+PASS top_rail_b_split.prt shows its own file path and actual fill, face and body counts
+PASS multiple independent bodies visible in depth buffer
+PASS step options and effective heights fit the tab
+PASS only selected idealized part was meshed
+PASS QUAD shown after FEM generation
+PASS top_rail_b_split.prt shows its own file path and actual fill, face and body counts
+PASS multiple independent bodies visible in depth buffer
+PASS left row restores the comparison after FEM
+PASS other successful comparison survives a one-part FEM run
+PASS matching mesh remains available after switching rows
+PASS all parts meshed and earlier FEM preserved
+PASS comparison survives batch FEM
+PASS st_longeron_split.prt shows its own file path and actual fill, face and body counts
+PASS multiple independent bodies visible in depth buffer
+PASS existing PRT enables direct FEM only
+PASS direct FEM preserves PRT files
+PASS assembly reload restores the unresolved status without carrying selections over
+PASS assembly reload discards all old comparison pairs and meshes
+PASS all checkbox and text cells format without DataError
+PASS no grid errors during preview, batch, FEM and input change
+PASS repeated format errors log the cell once
+PASS UI checked parts only

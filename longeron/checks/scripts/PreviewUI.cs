@@ -25,6 +25,15 @@ class PreviewUI {
   var bodies=modes.Single(b=>b.Text=="분할 바디");var quad=modes.Single(b=>b.Text=="QUAD");
   var run=button("run");var pre=button("preview");var fem=button("fem");
   var target=(ComboBox)field("target");var tabs=(TabControl)field("tabs");
+  var policy=(ComboBox)field("stepPolicy");var curved=(CheckBox)field("curvedOuter");var summary=(Label)field("stepSummary");
+  var limit=((System.Collections.Generic.Dictionary<string,NumericUpDown>)field("nums"))["StepLimit"];
+  var reference=(ComboBox)field("reference");
+  Action checkPolicyLayout=()=>{
+   var page=tabs.TabPages[1];
+   Check(policy.Bottom<=limit.Top&&limit.Bottom<=curved.Top&&curved.Bottom<=summary.Top&&summary.Bottom<=reference.Top&&
+    policy.Right<=page.ClientSize.Width&&limit.Right<=page.ClientSize.Width&&summary.Right<=page.ClientSize.Width&&
+    summary.Bottom<=page.ClientSize.Height&&summary.PreferredHeight<=summary.Height,"step options and effective heights fit the tab");
+  };
   var grid=(DataGridView)field("components");
   int dataErrors=0;
   grid.DataError+=(sender,args0)=>{dataErrors++;Console.Error.WriteLine("Grid error "+args0.RowIndex+","+args0.ColumnIndex+" "+args0.Exception);};
@@ -126,10 +135,21 @@ class PreviewUI {
       Check(count("*.fem")==0&&count("*_i.prt")==0&&Directory.GetDirectories(input,"Longeron_*").Length==1,"one read-only pass for all previews");
       shot("input");tabs.SelectedIndex=1;break;
      case 2:
-      var limit=((System.Collections.Generic.Dictionary<string,NumericUpDown>)field("nums"))["StepLimit"];
-      var reference=(ComboBox)field("reference");
-      Check(limit.Value==0&&reference.SelectedIndex==0&&reference.Items.Count==3,"default unlimited height and Inner Surface");
+      Check(limit.Value==0&&reference.SelectedIndex==0&&reference.Items.Count==3,"default automatic height and Inner Surface");
+      Check(policy.SelectedIndex==1&&policy.Text=="완화"&&curved.Enabled&&!curved.Checked&&
+       summary.Text.Contains("NX 최대 10 mm")&&summary.Text.Contains("후속 채움 높이 제한 없음"),"relaxed defaults, optional outer curves");
+      checkPolicyLayout();
       shot("settings");
+      curved.Checked=true;policy.SelectedIndex=0;
+      Check(policy.Text=="기존"&&!curved.Enabled&&!curved.Checked&&summary.Text.Contains("NX 최대 5 mm"),
+       "strict mode clears outer curves and restores 5 mm");
+      policy.SelectedIndex=2;
+      Check(policy.Text=="제한 해제"&&curved.Enabled&&!curved.Checked&&summary.Text.Contains("모두 높이 제한 없음"),
+       "unlimited automatic height in both stages");
+      curved.Checked=true;limit.Value=4.5m;
+      Check(summary.Text.Contains("모두 최대 4.5 mm")&&summary.Text.Contains("개수 제한 없이"),"manual height overrides unlimited height but not wall count");
+      limit.Value=0;
+      Check(summary.Text.Contains("모두 높이 제한 없음"),"clearing the manual limit restores automatic height");
       limit.Value=4.5m;reference.SelectedIndex=2;tabs.SelectedIndex=0;
       cell(2,1);Check(label().Contains("st_longeron.prt")&&modes[1].Enabled&&chosen(0)&&chosen(2),"third preview from cache");
       cell(0,1);break;
@@ -138,6 +158,11 @@ class PreviewUI {
      case 4:Check(live&&draft&&complete,"input, draft markers and verified output during the run");
       var active=field("active");
       var settings=active.GetType().GetField("Cfg").GetValue(active);
+      Check((int)settings.GetType().GetField("StepPolicy").GetValue(settings)==2&&
+       (bool)settings.GetType().GetField("CurvedOuter").GetValue(settings),"detection policy and outer curve option reach the batch");
+      string request=File.ReadAllText(Path.Combine((string)active.GetType().GetField("Dir").GetValue(active),"job.json"));
+      Check(request.Contains("\"step_policy\":\"unlimited\"")&&request.Contains("\"curved_outer\":true")&&
+       request.Contains("\"step_unlimited\":false")&&request.Contains("\"step_mm\":4.5"),"NX receives the chosen policy, curved outer option and manual height");
       Check((double)settings.GetType().GetField("StepLimit").GetValue(settings)==4.5&&
        (bool)settings.GetType().GetField("Flatten").GetValue(settings)&&
        (int)settings.GetType().GetField("Reference").GetValue(settings)==2,"flatten, changed limit and Auto reach the batch");
@@ -186,6 +211,7 @@ class PreviewUI {
       checkDepth();shot("small");
       Check(quad.Right<=((Control)field("pins")).Left&&((Control)field("pins")).Right<=button("fit").Left,"viewer controls fit at minimum window size");
       inspect("top_rail_b");
+      tabs.SelectedIndex=1;checkPolicyLayout();shot("settings-small");tabs.SelectedIndex=0;
       form.ClientSize=new Size(1250,820);target.SelectedIndex=1;fem.PerformClick();break;
      case 9:
       Check(scene.Items.Count==1&&count("*.fem")==1&&count("*_i.prt")==2,"only selected idealized part was meshed");

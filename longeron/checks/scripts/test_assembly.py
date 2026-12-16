@@ -7,6 +7,9 @@ Independent CLI cases run up to three at once. Set LONGERON_TEST_WORKERS=1 for s
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path as P
 import csv
+from html import unescape
+import re
+from urllib.parse import unquote
 import json
 import math
 import os
@@ -18,7 +21,7 @@ import tempfile
 if os.name != 'posix' or not __debug__:
     sys.exit("Run in Linux with Python assertions enabled and Mono installed.")
 root = P(__file__).resolve().parents[2]
-default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.8.exe'
+default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.9.exe'
 exe = P(os.getenv('LONGERON_TEST_EXE',default)).resolve()
 temp = tempfile.TemporaryDirectory(prefix='longeron-assembly-')
 base = P(temp.name)
@@ -102,14 +105,18 @@ def invoke(case, source, options=(), rc=0, out=None):
         assert P(settings['Output']).resolve()==folder
         assert not (dest/'pairs').exists()
         if 'idealizer' in modes:
-            for script in ('NX_Assy_37.py','Selection.py','BlendRecovery.py'):
+            for script in ('NX_Assy_37.py','Selection.py','BlendRecovery.py','StepPolicy.py'):
                 assert (dest/script).read_bytes()==(root/'source'/script).read_bytes(),script
             job=json.loads(read(dest/'job.json'))
             assert job['reference_dir']==str(source.parent)
             # 0 means "no limit" in C# but "disabled" in the NX controller.
             disabled={'--catalog','--no-merge','--rectified-only','--preserve-lightening'}
             limit=float(options[options.index('--limit')+1]) if '--limit' in options else 0
-            assert job['step_mm']==(0 if disabled.intersection(options) else limit or 5),job
+            policy=options[options.index('--step-policy')+1] if '--step-policy' in options else 'relaxed'
+            assert job['step_policy']==policy,job
+            assert job['curved_outer']==('--curved-outer' in options)
+            expected=0 if disabled.intersection(options) else limit or {'strict':5,'relaxed':10,'unlimited':1.e300}[policy]
+            assert job['step_mm']==expected and job['step_unlimited']==(expected==1.e300),job
         else:
             assert not (dest/'job.json').exists() and not (dest/'idealizer').exists()
         for call in calls:
@@ -446,13 +453,20 @@ split_faults = [case.replace('solid_','split_') for case in solid_faults]+['spli
 split_invalid = {'split_conflict':'--no-split','split_batch':'--batch','split_both':'--rectified-only'}
 split_profiles = {
     'split_only':([], [6,6,6]),
+    'split_strict':(['--step-policy','strict'], [6,6,6]),
+    'split_unlimited':(['--step-policy','unlimited','--curved-outer'], [6,6,6]),
+    'split_unlimited_limit':(['--step-policy','unlimited','--limit','2.5'], [3,6,3]),
+    'split_unlimited_disabled':(['--step-policy','unlimited','--no-merge'], [3,4,3]),
     'split_zero_limit':(['--limit','0'], [6,6,6]),
     'split_level_only':(['--hole','0','--blend','0','--engraving','0'], [6,6,6]),
     'split_preserve':(['--preserve-lightening'], [3,6,3]),
     'split_no_merge':(['--no-merge'], [3,4,3]),
     'split_limit':(['--limit','2.5'], [3,6,3]),
 }
-split_cases = ['split_collision','split_strip','split_level_strip','split_disabled','split_reordered','split_boxes']+split_faults+list(split_invalid)+list(split_profiles)
+policy_invalid = {'split_bad_mode':['--step-policy','none'],
+                  'split_bad_curve':['--step-policy','strict','--curved-outer'],
+                  'split_bad_height':['--preview','--limit','-1']}
+split_cases = list(policy_invalid)+['split_retained_curve','split_collision','split_strip','split_level_strip','split_disabled','split_reordered','split_boxes']+split_faults+list(split_invalid)+list(split_profiles)
 partial_cases = ['partial_single','partial_checked','partial_mixed','partial_missing',
                  'partial_outside','partial_scan_error','partial_compile']
 
@@ -579,6 +593,20 @@ def check_thickness(poly,expected):
 
 
 def split_run(case,d):
+    if case in policy_invalid:
+        invoke(case,d/top,policy_invalid[case],1)
+        return
+    if case=='split_retained_curve':
+        dest,modes=invoke(case,d/'strip.prt',['--curved-outer'],2)
+        assert modes==['idealizer','scan']
+        row,=rows(dest)
+        assert int(row['단차 통합 수'])==1 and '평면 분할 불가' in row['상세']
+        assert not row['분할 PRT'] and not row['결과 PRT'] and not row['결과 FEM']
+        report=unescape(read(dest/'report.html'))
+        links=re.findall("<a href='([^']+)'>1차 정리 PRT</a>",report)
+        assert len(links)==1 and (dest/unquote(links[0])).read_bytes()==b'mock:strip',report[-1300:]
+        assert not list(d.glob('*_split.prt'))
+        return
     if case in split_invalid:
         invoke(case,d/top,['--solid-only',split_invalid[case]],1)
         return

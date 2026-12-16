@@ -144,13 +144,13 @@ def validate(temp):
     excess = result.cut(stock.val()).Volume()
     require(max(abs(missing), abs(excess)) < 1.e-5 and math.isclose(result.Volume(), 48000.,
             rel_tol=1.e-9), 'healed result does not match stock')
-    print('Longeron 2.8 | CadQuery %s | Open CASCADE STEP import, defeaturing and export' % cq.__version__)
+    print('Longeron 2.9 | CadQuery %s | Open CASCADE STEP import, defeaturing and export' % cq.__version__)
     print('NXOpen and UF interfaces simulated. No licensed NX run. No artificial Delete Face failures.')
     print('GetBlendData intentionally supplied no labels, as for an unlabelled STEP import.')
     print('PASS 100 x 40 x 12 mm stock, three R2 fillets plus shared spherical junction.')
     print('PASS STEP input: 1 valid solid, 10 faces, %.8f mm3.' % source.Volume())
     print('PASS 3.7 control: %d cylinder-only operations, 10 faces retained, no change.' % len(control.calls))
-    print('PASS 2.8: %d unchanged edits undone and geometry rescanned, then 3 cylinders + 1 sphere removed.' %
+    print('PASS 2.9: %d unchanged edits undone and geometry rescanned, then 3 cylinders + 1 sphere removed.' %
           adapter.undo)
     print('PASS STEP reopened: 1 valid solid, 6 planes, %.8f mm3.' % result.Volume())
     print('PASS Independent stock difference: %.8f mm3 missing, %.8f mm3 excess.' % (missing, excess))

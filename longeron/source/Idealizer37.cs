@@ -96,6 +96,7 @@ partial class Job {
   var req=new Dictionary<string,object>{
    {"input",s.Input},{"output_dir",dest},{"reference_dir",s.ReferenceDir},{"workers",1},
    {"hole_mm",s.Hole},{"blend_mm",s.Blend},{"engraving_mm",s.Engraving},{"engraving_mode","recessed"},
+   {"step_policy",s.StepMode},{"step_unlimited",s.NxUnbounded},{"curved_outer",s.CurvedOuter},
    {"step_mm",s.NxStepMm},{"promote",promote},{"preview",preview},{"exclude_text",s.Exclude}
   };
   if(s.Catalog||s.Targets!=null){

@@ -6,6 +6,11 @@ namespace Longeron {
 class Settings {
  public bool Square=true,Replace=true,Split=true,Mating=true,Prt=false,Fem=false;
  public int Position=0,Reference=0,Stage=5;
+ // 0 = pinned NX 3.7, 1 = connected walls, 2 = remove face-count and automatic height limits.
+ public int StepPolicy=1;
+ public bool CurvedOuter=false;
+ internal double AutoStepHeight{get{return StepPolicy==0?5:StepPolicy==1?10:0;}}
+ internal string StepMode{get{return new[]{"strict","relaxed","unlimited"}[StepPolicy];}}
  public double StepLimit=0,Size=10,Aspect=5,Skew=45,Jac=.5,Warp=10,VolTol=2,AreaTol=5,SectionTol=50,MinEdge=.1,ThickTol=5,ShellTol=10;
  public double Density=2700,K=167,Cp=896,Young=69000,Poisson=.33;
  public string Material="Aluminum_example",Runner="",Cleaner="",Input="demo90",Output="";
@@ -28,9 +33,17 @@ class Settings {
  // instead uses zero as unlimited; keep those two conventions separate.
  internal double NxStepMm{get{
   if(!Python||Catalog||RectifiedOnly||!Replace||!Flatten)return 0;
-  return StepLimit>0?StepLimit:5;
+  // NX 3.7 requires a finite positive number. The adapter distinguishes
+  // unbounded detection from an explicit cap using the job policy flag.
+  return StepLimit>0?StepLimit:AutoStepHeight>0?AutoStepHeight:1e300;
  }}
- internal string NxStepText{get{return NxStepMm>0?"켜짐 · "+G.F(NxStepMm)+" mm 이하":"꺼짐";}}
+ internal bool NxUnbounded{get{return StepPolicy==2&&StepLimit==0&&NxStepMm>0;}}
+ internal string NxStepText{get{
+  if(NxStepMm==0)return "꺼짐";
+  return "켜짐 · "+new[]{"기존","완화","제한 해제"}[StepPolicy]+" · "+
+   (NxUnbounded?"높이 제한 없음":G.F(NxStepMm)+" mm 이하")+
+   (StepPolicy==0?"":" · 라이저 병합"+(CurvedOuter?" · 바깥면 곡면 허용":""));
+ }}
  internal string MergeText{
   get{
    if(!Replace||RectifiedOnly||!Flatten&&StepLimit==0)return "사용 안 함";
@@ -52,6 +65,9 @@ class Settings {
   return s;
  }
  public void Validate(){
+  G.Require(StepPolicy>=0&&StepPolicy<=2,"단차 감지는 strict, relaxed, unlimited 중 하나를 지정하세요.");
+  G.Require(StepPolicy!=0||!CurvedOuter,"바깥면 곡면 허용은 완화 또는 제한 해제에서 사용할 수 있습니다.");
+  G.Require(StepLimit>=0&&!double.IsInfinity(StepLimit),"단차 상한은 0 이상의 유한한 값이어야 합니다.");
   G.Require(CleanupMode>=Chain&&CleanupMode<=Batch,"실행 모드 오류");
   G.Require(!SolidOnly||(Cad&&CleanupMode==Chain&&Square&&!Prt&&!Fem&&(RectifiedOnly||Split)),"솔리드 전용은 원본 PRT 또는 STEP에서 실행하며 분할을 켜야 합니다.");
   G.Require(!Catalog||CleanupMode==Preview,"부품 목록은 미리보기 단계에서만 읽을 수 있습니다.");

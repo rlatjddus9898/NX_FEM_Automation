@@ -50,9 +50,10 @@ partial class Job {
    using(var target=new FileStream(journal,FileMode.CreateNew,FileAccess.Write))input.CopyTo(target);
   if(py)G.Require(HashFile(journal)==JournalHash,"NX ASSY 3.7 원본 해시 불일치");
   if(py){
-   using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream("BlendRecovery.py")){
-    G.Require(input!=null,"블렌드 복구 저널이 없습니다.");
-    using(var target=new FileStream(PathOf("BlendRecovery.py"),FileMode.CreateNew,FileAccess.Write))input.CopyTo(target);
+   foreach(string extension in new[]{"StepPolicy.py","BlendRecovery.py"})
+   using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream(extension)){
+    G.Require(input!=null,"NX 전처리 저널이 없습니다. "+extension);
+    using(var target=new FileStream(PathOf(extension),FileMode.CreateNew,FileAccess.Write))input.CopyTo(target);
    }
    journal=PathOf("Selection.py");
    using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream("Selection.py")){

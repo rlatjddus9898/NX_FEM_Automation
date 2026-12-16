@@ -40,7 +40,7 @@ def rail_runner(journal, recovery):
                 # Only add material. Let the rail solver use the higher plane instead.
                 if c.profile != 'STEPDOWN' or c.volume_delta <= 0:
                     c.eligible, c.reason = False, '돌출부 유지 · 후속 플랜지 높이 판정'
-                elif any(recovery.locked(journal, snap.refs[t]) for t in (*c.tags, c.base)):
+                elif any(recovery.locked(journal, snap.refs[t]) for t in (*c.tags, *getattr(c, 'rail_support', (c.base,)))):
                     c.eligible, c.reason = False, '단차 또는 기준면에 보호 지정'
                 else:
                     # Copy numbers before NX invalidates the original faces.
@@ -116,7 +116,13 @@ def main(journal=None):
             # NX can read references needed for a selected subassembly, but
             # only the explicit source list may schedule actual CAD edits.
             journal.queue_children = lambda job, report, state, children: None
-        journal.main()
+        if catalog:
+            journal.main()
+        else:
+            policy = _load(os.path.join(os.path.dirname(path), 'StepPolicy.py'),
+                           'longeron_step_policy')
+            with policy.installed(journal, request):
+                journal.main()
     finally:
         journal.Runner = original_runner
         journal.queue_children = original_queue
