@@ -124,6 +124,72 @@ class FlatAssembly(unittest.TestCase):
             self.assertEqual(self.source.read_bytes(), b'fixture')
             self.assertEqual(self.box.read_bytes(), b'fixture')
 
+    def batch_status(self, names, code=641044):
+        return NS(NumberUnloadedParts=len(names), GetPartName=lambda i: 'Z:/old/'+names[i],
+                  GetStatus=lambda i: code,
+                  GetStatusDescription=lambda i: 'Failed to find file using current search options, part left unloaded',
+                  Dispose=lambda: None)
+
+    def test_twenty_names_rebind_only_after_clean_master_reopen(self):
+        names=['BOX.PRT']+['CHILD%02d.prt'%i for i in range(19)]
+        docs=[self.proto]
+        for i,name in enumerate(names[1:],1):
+            path=self.source.parent/name
+            path.write_bytes(b'fixture')
+            self.add_occurrence(11+i)
+            docs.append(NS(Tag=200+i,FullPath=str(path),IsFullyLoaded=True,Bodies=[],
+                           ComponentAssembly=NS(RootComponent=None)))
+        self.uf.Assem.AskPartNameOfChild=lambda inst: names[inst-1011]
+        def display(path):
+            self.record(path)
+            self.parts.append(self.master)
+            self.parts.Work=self.master
+            if all(doc in self.parts for doc in docs):
+                for i,doc in enumerate(docs):
+                    self.components[11+i].Prototype=doc
+                return self.master,None
+            return self.master,self.batch_status(names)
+        def member(path):
+            self.record(path)
+            obj,=[doc for doc in docs if doc.FullPath==path]
+            self.parts.append(obj)
+            return obj,None
+        self.parts.OpenBase=member
+        self.parts.OpenDisplay=self.parts.OpenBaseDisplay=display
+        self.parts.EnsurePartsLoadedFully=lambda *args: self.batch_status(names) if self.components[11].Prototype is None else None
+        self.assertEqual(len(self.load()),1)
+        self.assertEqual(sum(p==self.source for p,_,_ in self.opens),2)
+        self.assertEqual(len(self.opens),22)
+        self.assertEqual(len(self.report.load_missing),20)
+        self.assertFalse(self.report.unresolved)
+
+    def test_twenty_old_path_messages_require_bound_files(self):
+        names=['BOX.PRT']*20
+        self.parts.EnsurePartsLoadedFully=lambda *args: self.batch_status(names,999)
+        self.assertEqual(len(self.load()),1)
+        self.assertFalse(self.report.unresolved)
+
+    def test_missing_siblings_do_not_hide_verified_box(self):
+        names=['LOST%02d.prt'%i for i in range(20)]
+        self.add_occurrence(12)
+        self.uf.Assem.AskPartNameOfChild=lambda inst: names[0] if inst==1012 else 'BOX.prt'
+        def display(path):
+            self.display(path)
+            self.components[12].Prototype=None
+            return self.master,self.batch_status(names)
+        self.parts.OpenDisplay=self.parts.OpenBaseDisplay=display
+        self.parts.EnsurePartsLoadedFully=lambda *args: self.batch_status(names)
+        self.assertEqual([row['comp'].Tag for row in self.load()],[11])
+        self.assertEqual(len(self.report.unresolved),20)
+        self.assertIn('20종',self.report.warnings[-1])
+
+    def test_no_valid_placement_does_not_bypass_missing_parts(self):
+        self.components[11].FindOccurrence=lambda b: None
+        self.parts.EnsurePartsLoadedFully=lambda *args: self.batch_status(['LOST.prt']*20)
+        with self.assertRaisesRegex(RuntimeError,'(?i)lost.prt'):
+            self.load()
+        self.assertFalse(self.report.unresolved)
+
     def test_full_load_first_with_decoys_and_old_idealized_part(self):
         rows = self.load()
         self.assertEqual(self.opens, [(self.source, 'search', 1)])
