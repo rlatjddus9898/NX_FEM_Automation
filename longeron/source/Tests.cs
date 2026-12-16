@@ -22,15 +22,17 @@ static class Tests {
   Is(log.Ramps==2&&G.Eq(square.Vol,detected.Vol)&&square.W.All(w=>w.Profile.All(s=>s.Flat&&!s.Protected)),
      "compound bevel volume, no inferred LIGHT");
   var flat=square.Merge(cfg,log);
-  var cuts=flat.Stations(cfg,log);
-  Is(flat.W.All(w=>w.Profile.Count==1)&&G.Eq(flat.W[0].Profile[0].T,8)&&log.Merges==2,
-     "untagged multi-level steps removed without height cap, including at rib");
-  var originalX=cuts.Select(x=>(flat.O+flat.A*x-rail.O).Dot(rail.A)).OrderBy(x=>x);
-  Is(cuts.Count==5&&originalX.Zip(new double[]{0,270,294,450,540},G.Eq).All(x=>x)&&flat.Build(cuts).Count==9,
-     "only real width corners, end faces and rib station remain");
+  bool nearCorner=false;
+  try{flat.Stations(cfg,log);}catch(InvalidDataException){nearCorner=true;}
+  Is(nearCorner,"near-coincident thickness break and width corner prevent a sliver");
+  var cuts=flat.Stations(new Settings{MinEdge=.005},log);
+  Is(G.Eq(cfg.StepLimit,5)&&log.Merges==0&&log.Review>0&&G.Eq(flat.Vol,square.Vol),
+     "default 5 mm preserves deep and rib-adjacent steps");
+  var originalX=cuts.Select(x=>(flat.O+flat.A*x-rail.O).Dot(rail.A)).OrderBy(x=>x).ToList();
+  Is(new[]{0,270,294,315,450,540}.All(x=>originalX.Any(v=>G.Eq(v,x)))&&G.Eq(flat.Build(cuts).Sum(s=>s.Vol),flat.Vol),
+     "width corners, end faces, protected steps and rib station remain");
   Is(rail.W[0].Widths.Count==5&&G.Eq(rail.W[0].Profile[3].T,1)&&detected.W[0].Profile.Any(s=>!s.Flat),
      "source profiles and width records intact");
-  Is(!new CheckReport(detected,flat,null,cfg).Ok,"large thickness change still fails physical validation");
   var repeat=new Audit{Log=quiet};
   Is(G.Eq(flat.Merge(cfg,repeat).Vol,flat.Vol)&&repeat.Merges==0,"second merge is idempotent");
 
@@ -39,9 +41,42 @@ static class Tests {
   raised.W[0].Profile=new List<Span>{new Span(0,100,5,5),new Span(100,106,8,8),
     new Span(106,230,5,5),new Span(230,236,5,7),new Span(236,240,7,5),new Span(240,540,5,5)};
   var raisedStart=Model.Detect(raised.Build(),quiet);
-  var trimmed=raisedStart.Rectify(cfg,log).Merge(cfg,log);
-  Is(trimmed.W[0].Profile.Count==1&&G.Eq(trimmed.W[0].Profile[0].T,5)&&trimmed.Vol<raisedStart.Vol,
-     "raised pad and triangular crown trimmed to common flanking plane");
+  var protectedLog=new Audit{Log=quiet};
+  var retained=raisedStart.Rectify(cfg,protectedLog).Merge(cfg,protectedLog);
+  Is(G.Eq(retained.Vol,raisedStart.Vol)&&G.Eq(retained.W[0].At(103).T,8)&&protectedLog.Review>0,
+     "uncertain raised pad and nonparallel crown never trimmed inward");
+  Is(protectedLog.KeptSteps.Any(t=>G.Eq(t.Item2,100)&&G.Eq(t.Item3,106)),"review pin identifies raised pad itself");
+  raised.W[0].Profile=new List<Span>{new Span(0,100,8,8),new Span(100,112,3,3,"ASM_STEP"),
+    new Span(112,125,6,6,"ASSY_STEP"),new Span(125,540,8,8)};
+  var chain=Model.Detect(raised.Build(),quiet);var chainLog=new Audit{Log=quiet};
+  var filled=chain.Merge(cfg,chainLog);
+  Is(chainLog.Merges==2&&filled.W[0].Profile.Count==1&&G.Eq(filled.W[0].At(105).T,8)&&filled.Vol>chain.Vol,
+     "consecutive assembly steps at 5 mm inclusive reach the outermost parallel plane");
+  Is(G.Eq(filled.Build().Sum(s=>s.Vol),filled.Vol)&&filled.W[1].Profile.Count==1&&G.Eq(filled.W[1].At(105).T,6),
+     "closed extended and trimmed sides without changing the other flange");
+  Is(G.Eq(chain.Merge(new Settings{StepLimit=4},log).Vol,chain.Vol)&&G.Eq(chain.Merge(new Settings{StepLimit=0},log).Vol,chain.Vol),
+     "zero and lowered limit preserve the chain, no cumulative replacement");
+  raised.W[0].Profile[1].T=raised.W[0].Profile[1].U=2;
+  Is(G.Eq(raised.Merge(cfg,log).Vol,raised.Vol)&&G.Eq(raised.Merge(new Settings{StepLimit=6},log).Vol,filled.Vol),
+     "custom height permits explicit 6 mm drop only when requested");
+  raised.W[0].Profile=new List<Span>{new Span(0,100,6,6),new Span(100,110,5,5),
+   new Span(110,120,4,4),new Span(120,250,6,6),new Span(250,445,4,4),new Span(445,540,6,6)};
+  var unknown=new Audit{Log=quiet};
+  var geometric=Model.Detect(raised.Build(),quiet).Merge(cfg,unknown);
+  Is(G.Eq(geometric.W[0].At(105).T,6)&&G.Eq(geometric.W[0].At(112).T,6)&&G.Eq(geometric.W[0].At(320).T,4),
+    "local shallow untagged steps merged, broad lightweight reduction preserved");
+  Is(unknown.Review==1&&unknown.KeptSteps.Any(t=>t.Item1==0&&G.Eq(t.Item2,250)&&G.Eq(t.Item3,445))&&unknown.Warnings.Any(),
+    "uncertain area reported with exact flange and retained interval");
+  var nearRib=Model.Fixture(90);
+  nearRib.W[0].Profile=new List<Span>{new Span(0,289,6,6),new Span(289,300,5,5,"ASM_STEP"),new Span(300,540,6,6)};
+  Is(G.Eq(nearRib.Merge(cfg,log).W[0].At(294).T,5),"protect transverse rib attachment despite assembly tag");
+  var marked=nearRib.Build();
+  marked[0].Faces.First(f=>f.Name=="INNER"&&f.P.Any(v=>G.Eq(v.X,289))&&f.P.Any(v=>G.Eq(v.X,300))).Name="THERMAL_CONTACT";
+  var contact=Model.Detect(marked,quiet);contact.Ribs.Clear();
+  Is(contact.W[0].Contact&&contact.W[0].At(294).Locked&&G.Eq(contact.Merge(cfg,log).W[0].At(294).T,5),
+    "inner thermal face protects the outer matching step even without a rib");
+  Is(new[]{"LIGHT_WEIGHTING","WEIGHT_RELIEF","RIB","STIFFENER","VERTICAL_FLANGE","BOLT","FASTENER","INTERFACE","THERMAL","조립용 단차 체결","ASM_STEP LIGHT"}.All(Span.IsProtected),
+     "weight relief, structural and interface metadata take precedence over assembly hints");
   raised.W[0].Profile=new List<Span>{new Span(0,50,6,6),new Span(50,70,2,2,"KEEP"),
     new Span(70,90,6,6),new Span(90,100,4,4,"THERMAL_CONTACT"),new Span(100,540,6,6)};
   var kept=Model.Detect(raised.Build(),quiet).Rectify(cfg,log).Merge(cfg,log);
@@ -60,7 +95,7 @@ static class Tests {
     w.Profile.Clear();w.Widths.Clear();
     for(int j=0;j<n;j++){
      double a=dense.L*j/n,b=dense.L*(j+1)/n,t=j%3==1?5:6;
-     w.Profile.Add(new Span(a,b,t,t));w.Widths.Add(new Span(a,b,60,60));
+     w.Profile.Add(new Span(a,b,t,t,t==5?"ASM_STEP":""));w.Widths.Add(new Span(a,b,60,60));
     }
    }
    var ready=Model.Detect(dense.Build(),quiet).Rectify(cfg,log).Merge(cfg,log);
@@ -146,8 +181,34 @@ static class Tests {
       rail.Name+" joined across all split faces");
   }
  }
+ static void SelectionTests(Job stage){
+  string root=stage.PathOf("Frame_assy.prt"),top=stage.PathOf("top_rail_b.prt"),other=stage.PathOf("sub/top_rail_b.prt");
+  string rail=stage.PathOf("st_longeron.prt"),baseframe=stage.PathOf("baseframe.prt");
+  Directory.CreateDirectory(Path.GetDirectoryName(other));
+  foreach(var path in new[]{root,top,other,rail,baseframe})File.WriteAllText(path,"sample");
+  Func<string,int,string,RailPart> item=(path,parent,state)=>new RailPart{Master=path,Parent=parent,OriginalStatus=state};
+  var entries=new[]{item(root,0,"하위 부품만 처리"),item(top,1,"미리보기"),item(baseframe,1,"미리보기"),
+   item(rail,1,"미리보기"),item(top,1,"중복"),item(other,3,"미리보기"),item("missing.prt",3,"참조 미해결"),
+   item(stage.PathOf("old_i.prt"),1,"미리보기"),item(root,3,"순환 참조")};
+  Func<string,ComparePart> preview=path=>new ComparePart{Preview=true,Source=path,Before=new ReviewScene{MeshFile=path+".a"}};
+  var assets=new[]{preview(other),preview(rail),preview(top)};
+  var list=ComponentChoice.FromReport(root,true,entries,assets);
+  Is(list.Count==6&&!list.Any(c=>c.Chosen)&&list.Count(c=>c.Available)==4,"no implicit selection, duplicate or parent");
+  Is(list[0].Preview==assets[2]&&list[3].Preview==assets[0],"preview matches exact path, not basename");
+  Is(list[1].Preview==null&&list[1].Available&&list[2].Preview==assets[1],"missing mesh does not shift following previews");
+  Is(!list[4].Available&&!list[5].Available,"missing and already idealized references unavailable");
+  bool blocked=false;try{ComponentChoice.Selected(list);}catch(InvalidDataException){blocked=true;}
+  Is(blocked,"empty checklist blocked before NX");
+  list[0].Chosen=list[2].Chosen=list[4].Chosen=true;
+  Is(ComponentChoice.Selected(list).SequenceEqual(new[]{top,rail}),"checklist filters only eligible full paths");
+  File.AppendAllText(rail,"modified");blocked=false;
+  try{ComponentChoice.Selected(list);}catch(InvalidDataException){blocked=true;}
+  Is(blocked,"modified part requires refresh");
+  var single=ComponentChoice.FromReport(top,false,new[]{item(top,0,"미리보기")},assets);
+  Is(ComponentChoice.Selected(single).Single()==top,"standalone part selected directly");
+ }
  static void Main(){
-  ProfileTests();PrismaticTests();
+  ProfileTests();PrismaticTests();SplitTests.Run(Is);ShellTests.Run(Is);
   Action<string> quiet=s=>{};
   var audit=new Audit{Log=quiet};
   var cfg=new Settings();Directory.CreateDirectory("tests");
@@ -208,6 +269,7 @@ static class Tests {
    rejected=false;try{badCfg.Validate();}catch(InvalidDataException){rejected=true;}
    Is(rejected,"reject invalid 3.7 mode or limits");
   }
+  SelectionTests(stage);
   string index=stage.PathOf("review.nxcmp");
   File.WriteAllLines(index,new[]{"NXCM1\t0","1\tworking\t1\t2\t0\t1\twing\tmsg\tsrc","1\tok\t1\t2\t0\t11\twing\tmsg\tsrc","END\tok"});
   File.WriteAllBytes(stage.PathOf("00000001.a"),new byte[36]);File.WriteAllBytes(stage.PathOf("00000001.b"),new byte[36]);

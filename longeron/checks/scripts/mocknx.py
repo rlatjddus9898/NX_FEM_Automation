@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Test double for the licensed NX process. Executes the embedded unaltered 3.7 controller."""
-import os,sys,types,importlib.util,json,hashlib,shutil,time,math
+import os,sys,types,importlib.util,json,hashlib,shutil,time,math,struct
 from collections import Counter, defaultdict
 from pathlib import Path as P
 from types import SimpleNamespace as NS
@@ -21,11 +21,22 @@ with P(env["TEST_LOG"]).open("a",encoding="utf-8") as f:
                             tmp=env.get("LONG_OUTPUT_FEM",""),work=str(P.cwd())))+"\n")
 
 if mode=='idealizer':
-    journal=P(sys.argv[1])
+    entry=P(sys.argv[1])
+    journal=entry.with_name('NX_Assy_37.py')
     assert hashlib.sha256(journal.read_bytes()).hexdigest()=='48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03'
     req=json.loads(P(env['NX_IDEALIZE_JOB']).read_text(encoding='utf-8-sig'))
     assert 'longeron' not in req and req['workers']==1
-    assert req['reference_dir']==str(P(req['input']).parent)==str(reference)
+    selection=req.get('selection')
+    assert req['reference_dir']==str(reference)
+    if selection:
+        assert entry.name=='Selection.py' and req['exclude_text']==''
+        assert P(req['assembly']).parent==reference
+        assert req['input']==req['inputs'][0]
+        assert selection in ('catalog','checked') and req['preview']==(selection=='catalog')
+        if selection=='catalog':assert req['inputs']==[req['assembly']]
+        else:assert req['promote']
+    else:
+        assert entry==journal and P(req['input']).parent==reference
     spec=importlib.util.spec_from_file_location('assy',journal)
     j=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(j)
@@ -35,9 +46,68 @@ if mode=='idealizer':
         setattr(nx,name,sys.modules['NXOpen.'+name])
     nx.Session=NS(GetSession=lambda:None)
     nx.UF.UFSession=NS(GetUFSession=lambda:NS(Modl=None))
+    def frame_children(source):
+        names=[]
+        if source.name=='Frame_assy.prt':
+            names=['top_rail_b.prt','baseframe.prt','st_longeron.prt','top_rail_b.prt']
+            if case=='catalog_missing':names.append('lost.prt')
+            if case=='catalog_excluded':names.append('washer.prt')
+        elif source.name=='baseframe.prt' and case in ('catalog_nested','targets_nested'):
+            names=['other/top_rail_b.prt','st_longeron.prt']
+        return [dict(file=str(reference/name),display=name,instance=name,suppressed=False,error='')
+                for name in names]
+
+    def record(source,phase):
+        # Inspect the actual journal calls, not just the final publication list.
+        with P('mock_nodes.jsonl').open('a',encoding='utf-8') as out:
+            out.write(json.dumps([phase,str(source)])+'\n')
+
+    def key_for(source):
+        return {'품번,A.prt':'90','strip.prt':'strip','Longeron-B.prt':'120','rib.prt':'strip',
+                'baseframe.prt':'strip','st_longeron.prt':'120'}.get(source.name,
+                     '120' if source.parent==reference/'other' else '90')
+
+    def sample(ext):
+        data=(P(env['PREVIEW_SAMPLE'])/('00000001.'+ext)).read_bytes()
+        return dict(data=data,triangles=len(data)//36)
+
+    def capture_mesh(part,uf,report):
+        source=part.source
+        if case=='catalog_no_mesh' and source.name=='baseframe.prt':
+            raise RuntimeError('simulated lost preview')
+        if source==reference/'top_rail_b.prt':
+            return sample('a')
+        # Fan-triangulate synthetic planar fixture faces for the UI only.
+        data=bytearray()
+        polygon=[]
+        for line in (root/(key_for(source)+'.poly')).read_text(encoding='utf-8-sig').splitlines():
+            if not line.startswith('E|'):
+                polygon=[]
+                continue
+            polygon.append(tuple(map(float,line.split('|')[1].split())))
+            if len(polygon)>=3:
+                data.extend(struct.pack('<9f',*(polygon[0]+polygon[-2]+polygon[-1])))
+        assert data
+        return dict(data=data,triangles=len(data)//36)
+
+    # Leave the controller, copy lifecycle, catalog adapter and review writer intact.
+    opened={}
+    def open_copy(session,path,job,report,scan):
+        source=P(job['input'])
+        record(source,'preview')
+        assert job['preview'] and P(path)!=source and P(path).read_bytes()==source.read_bytes()
+        scan['children']=frame_children(source)
+        bodies=[] if source.name=='Frame_assy.prt' else [NS(IsSolidBody=True)]
+        opened[path]=NS(source=source,Bodies=bodies)
+        return opened[path]
+
     def process_node(job,report,state,*args):
         source=P(job['input'])
         name=source.name
+        if selection:
+            record(source,'idealize')
+            children=frame_children(source)
+            if children:j.queue_children(job,report,state,children)
         if name in ('lframe_ASSY.prt','middle.prt'):
             def row(p,display='',inst=''):
                 return dict(file=str(source.parent/p),display=display,instance=inst,suppressed=False,error='')
@@ -52,11 +122,10 @@ if mode=='idealizer':
             return 'container','subassembly','',0,0
         if case=='stopped':raise j.StopRequested('test')
         if case=='error' and name=='품번,A.prt':raise RuntimeError('simulated NX error')
-        if case=='ui' and name=='품번,A.prt':
-            def mesh(ext):
-                data=(P(env['PREVIEW_SAMPLE'])/('00000001.'+ext)).read_bytes()
-                return dict(data=data, triangles=len(data)//36)
-            report.item.update(before=mesh('a'))
+        if case=='targets_partial' and name=='top_rail_b.prt':raise RuntimeError('simulated failed selected part')
+        if selection:report.item['before']=capture_mesh(NS(source=source),None,report)
+        if case=='ui' and name in ('품번,A.prt','top_rail_b.prt'):
+            report.item.update(before=sample('a'))
             changes=[]
             for x in (25,92,180,246,363,445,512):
                 changes.append(dict(kind='HOLE',size=22,center=(x,36,0),bounds=(x-11,25,-6,x+11,47,0),
@@ -66,12 +135,12 @@ if mode=='idealizer':
                 time.sleep(.75)
                 state['book'].draft(report.item,[NS(eligible=True,**v) for v in changes])
                 time.sleep(1.2)
-                report.item.update(after=mesh('b'))
+                report.item.update(after=sample('b'))
             report.item.update(changes=changes)
             if job['preview']:return 'preview','synthetic sample','',7,0
         if job['preview']:return 'preview','test preview','',1,0
         if case=='ui':time.sleep(.22)
-        key={'품번,A.prt':'90','strip.prt':'strip','Longeron-B.prt':'120','rib.prt':'strip'}.get(name,'90')
+        key=key_for(source)
         if key in ('90','120'):
             vol='1.0' if case=='badvol' and key=='90' else '342558.71453' if key=='90' else '334937.24839'
             report.row('최종','솔리드 3개, 솔리드 면 88개, 체적 '+vol+' mm³')
@@ -80,8 +149,19 @@ if mode=='idealizer':
         report.row('PRT',str(out))
         state='partial' if case=='partial' and name=='품번,A.prt' else 'ok'
         return state,'cleaned',str(out),7 if case=='ui' and key=='90' else 1,0
-    j.process_node=process_node
-    j.main()
+    if selection:
+        j.open_input_copy=open_copy
+        j.ensure_copy=lambda session,path:opened[path]
+        j.capture_mesh=capture_mesh
+        j.close_copy=lambda part:None
+        j.process_promoted_node=process_node
+        spec=importlib.util.spec_from_file_location('selection',entry)
+        adapter=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        adapter.main(j)
+    else:
+        j.process_node=process_node
+        j.main()
 elif mode=='cleanup':
     assert P(sys.argv[1]).name=='legacy.vb' and P(sys.argv[-1]).name=='input_copy.prt'
 elif mode in ('extract','steps','fem'):
@@ -92,7 +172,9 @@ elif mode in ('extract','steps','fem'):
     P(mode+'.ok').write_text('OK')
 elif mode=='scan':
     for line in P('scan.txt').read_text(encoding='utf-8-sig').splitlines():
-        seq,cad,component=line.split('|')
+        seq,cad,component,*master=line.split('|')
+        if master:
+            assert len(master)==1 and P(master[0]).is_file() and P(master[0]).parent==P(component) and P(master[0]).suffix.lower()=='.prt'
         assert P(component) in (reference,reference/'other')
         dest=P('work')/('%05d'%int(seq))
         content=P(cad).read_text(encoding='utf-8-sig')

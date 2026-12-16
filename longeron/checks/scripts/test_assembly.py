@@ -15,7 +15,7 @@ import tempfile
 if os.name != 'posix' or not __debug__:
     sys.exit("Run in Linux with Python assertions enabled and Mono installed.")
 root = P(__file__).resolve().parents[2]
-default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.3.exe'
+default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.4.exe'
 exe = P(os.getenv('LONGERON_TEST_EXE',default)).resolve()
 temp = tempfile.TemporaryDirectory(prefix='longeron-assembly-')
 base = P(temp.name)
@@ -43,7 +43,8 @@ with (base/'strip.poly').open('w') as f:
             f.write('E|'+xyz(vertices[a])+'|'+xyz(vertices[b])+'\n')
 
 files = ['lframe_ASSY.prt','중간.prt','품번,A.prt','middle.prt','washer.prt','strip.prt',
-         'rib.prt','Longeron-B.prt','other/Longeron-B.prt','part.step']
+         'rib.prt','Longeron-B.prt','other/Longeron-B.prt','part.step',
+         'Frame_assy.prt','top_rail_b.prt','baseframe.prt','st_longeron.prt','other/top_rail_b.prt']
 selected = {'품번,A_i','Longeron-B_i','strip_i'}
 
 
@@ -57,7 +58,7 @@ def fixture(folder):
 
 def environment(case, reference, trace):
     return dict(os.environ, TEST_CASE=case, TEST_DATA=str(base), TEST_REFERENCE=str(reference),
-                TEST_LOG=str(trace), LONG_REFERENCE_DIR=str(reference/'other'),
+                TEST_LOG=str(trace), PREVIEW_SAMPLE=str(root/'checks/preview'), LONG_REFERENCE_DIR=str(reference/'other'),
                 UGII_BASE_DIR=str(base), NX_IDEALIZE_JOB='stale-value')
 
 
@@ -92,6 +93,8 @@ def invoke(case, source, options=(), rc=0, out=None):
         if 'idealizer' in modes:
             assert (dest/'NX_Assy_37.py').read_bytes()==(root/'source'/'NX_Assy_37.py').read_bytes()
             assert json.loads(read(dest/'job.json'))['reference_dir']==str(source.parent)
+            if '--catalog' in options or '--target' in options:
+                assert (dest/'Selection.py').read_bytes()==(root/'source'/'Selection.py').read_bytes()
         else:
             assert not (dest/'job.json').exists() and not (dest/'idealizer').exists()
         for call in calls:
@@ -175,7 +178,7 @@ def batch_run(case,d):
     for name in prts:check_split(output/(name+'.prt'))
     data=rows(dest)
     if case=='same':
-        assert any(line.endswith('|'+str(d/'other')) for line in read(dest/'scan.txt').splitlines())
+        assert any(line.split('|')[2:]==[str(d/'other'),str(d/'other'/'Longeron-B.prt')] for line in read(dest/'scan.txt').splitlines())
         settings=[json.loads(read(p)) for p in (dest/'work').glob('*/settings.json')]
         assert all(s['ReferenceDir']==str(d) for s in settings)
         assert any(s['ComponentDir']==str(d/'other') for s in settings)
@@ -281,6 +284,110 @@ def stage_run(case,d):
     else:raise ValueError(case)
 
 
+
+frame = 'Frame_assy.prt'
+top,baseframe,st = 'top_rail_b.prt','baseframe.prt','st_longeron.prt'
+catalog_cases = ['catalog_frame','catalog_nested','catalog_missing','catalog_no_mesh','catalog_excluded']
+target_cases = {
+    'targets_pair':[top,st],
+    'targets_duplicate':[top,top],
+    'targets_nested':[baseframe],  # owns a solid as well as two unchecked children
+    'targets_same':[top,'other/'+top],
+    'targets_subfolder':['other/'+top],
+    'targets_partial':[top,st],
+}
+invalid_cases = ['targets_missing','targets_blank','targets_catalog','targets_idealized']
+
+
+def node_trace(dest):
+    return [json.loads(line) for line in read(dest/'mock_nodes.jsonl').splitlines()]
+
+
+def catalog_run(case,d):
+    source=d/frame
+    dest,modes=invoke(case,source,['--catalog'])
+    assert modes==['idealizer'] and not (dest/'scan.txt').exists()
+    assert not list(dest.rglob('*.prt')) and not list(d.rglob('*.fem'))
+    assert not list(d.rglob('nxid_*.prt')) and outputs(d)==(set(),set())
+    parts=[d/top,d/baseframe,d/st]
+    if case=='catalog_nested':parts.append(d/'other'/top)
+    if case=='catalog_excluded':parts.append(d/'washer.prt')
+    assert node_trace(dest)==[['preview',str(p)] for p in [source]+parts]
+    request=json.loads(read(dest/'job.json'))
+    assert request['selection']=='catalog' and request['assembly']==str(source)
+    reply=json.loads(read(dest/'job.json.result.json'))
+    assert reply['status']==('partial' if case=='catalog_missing' else 'preview'),reply
+    with P(reply['report']).open(encoding='utf-8-sig') as f:
+        summary=list(csv.DictReader(f))
+    assert {P(row['원본 경로']) for row in summary if row['상태']=='미리보기'}==set(parts)
+    assert any(row['상태']=='중복' and row['원본 경로']==str(d/top) for row in summary)
+    assert all(not row['출력 PRT'] for row in summary)
+    if case=='catalog_missing':assert any(r['상태']=='참조 미해결' for r in summary)
+    index=P(reply['review'])
+    assert index==P(read(dest/'job.json.live'))
+    lines=read(index).splitlines()
+    assert lines[0]=='NXCM1\t1' and lines[-1]=='END\t'+reply['status']
+    assets={}
+    for line in lines[1:-1]:
+        fields=line.split('\t')
+        if not int(fields[5])&1:continue
+        path=P(fields[8])
+        assert path not in assets and fields[6]==path.name and fields[2:5]==['0']*3
+        assets[path]=(index.parent/(fields[0].zfill(8)+'.a')).read_bytes()
+    expected=set(parts)-({d/baseframe} if case=='catalog_no_mesh' else set())
+    assert set(assets)==expected and all(data and len(data)%36==0 for data in assets.values())
+    assert assets[d/top]==(root/'checks/preview/00000001.a').read_bytes()
+    assert assets[d/top]!=assets[d/st]
+    if case=='catalog_frame':
+        # Reload a standalone PRT in the same directory. The old catalog stays immutable.
+        before=index.read_bytes()
+        fresh,calls=invoke('reopen-single',d/st,['--catalog'])
+        assert calls==['idealizer'] and node_trace(fresh)==[['preview',str(d/st)]]
+        assert index.read_bytes()==before and outputs(d)==(set(),set())
+
+
+def target_run(case,d):
+    source=d/frame
+    if case in invalid_cases:
+        old=d/'old_i.prt'
+        old.write_bytes(b'original idealized PRT')
+        bad={'targets_missing':['--target',str(d/top),'--target',str(d/'lost.prt')],
+             'targets_blank':['--target',''],
+             'targets_catalog':['--catalog','--target',str(d/top)],
+             'targets_idealized':['--target',str(old)]}
+        invoke(case,source,bad[case],1)
+        assert outputs(d)==({'old_i'},set()) and old.read_bytes()==b'original idealized PRT'
+        return
+    paths=[d/name for name in target_cases[case]]
+    options=[item for p in paths for item in ('--target',str(p))]
+    chosen=list(dict.fromkeys(paths))
+    successful=[p for p in chosen if not (case=='targets_partial' and p==d/top)]
+    dest,modes=invoke(case,source,options,2 if case=='targets_partial' else 0)
+    assert modes==['idealizer','scan']+['publish']*len(successful),modes
+    job=json.loads(read(dest/'job.json'))
+    assert job['selection']=='checked' and job['assembly']==str(source)
+    assert job['inputs']==list(map(str,chosen))
+    assert node_trace(dest)==[['idealize',str(p)] for p in chosen]
+    report=rows(dest)
+    assert [P(r['원본 PRT']) for r in report]==chosen
+    assert [P(r['원본 PRT']) for r in report if r['결과 PRT']]==successful
+    published=[P(r['결과 PRT']) for r in report if r['결과 PRT']]
+    assert len(set(published))==len(successful)
+    assert outputs(d)==({p.stem for p in published},set()) and not list(d.rglob('*.fem'))
+    assert not list(dest.rglob('nx_mesh.txt')) and not list(dest.rglob('*.bdf'))
+    for original,cad in zip(successful,published):
+        assert cad.parent==d and cad.stem.startswith(original.stem+'_') and cad.stem.endswith('_i')
+        check_split(cad)
+    if case=='targets_same':
+        assert published[0].read_bytes()!=published[1].read_bytes()
+    if case=='targets_pair':
+        assert outputs(d)==({'top_rail_b_i','st_longeron_i'},set())
+        before=[p.read_bytes() for p in published]
+        _,calls=invoke('fem-after-selection',d/'top_rail_b_i.prt',['--fem-only'])
+        assert calls==['scan','pair'] and before==[p.read_bytes() for p in published]
+        assert outputs(d)==({'top_rail_b_i','st_longeron_i'},{'top_rail_b_i'})
+
+
 stages=['preview','only','cleaned','legacy','publish_error','no_prt','empty_prt','no_ack',
         'bad_input','wrong_stage','batch_on_ip','separate','prior_results','legacy_ip','fem_retry']
 if sys.argv[1:2]==['--ui']:
@@ -289,14 +396,23 @@ if sys.argv[1:2]==['--ui']:
     dest.mkdir(parents=True,exist_ok=True)
     d=fixture(base)
     env=environment('ui',d,base/'ui-calls.log')
-    env['PREVIEW_SAMPLE']=str(root/'checks/preview')
-    subprocess.run(['xvfb-run','-a','-s','-screen 0 1450x960x24','mono',str(target),str(exe),str(dest)],
-                   env=env,cwd=base,check=True,timeout=90)
+    command=([env['LR_MONO_WRAPPER']] if env.get('LR_MONO_WRAPPER') else
+             ['xvfb-run','-a','-s','-screen 0 1450x960x24','mono'])
+    subprocess.run(command+[str(target),str(exe),str(dest)],env=env,cwd=base,check=True,timeout=90)
+    preserved(d)
+    traces=[node_trace(p.parent) for p in d.glob('Longeron_*/mock_nodes.jsonl')]
+    assert any([['preview',str(d/name)] for name in (frame,top,baseframe,st)]==rows for rows in traces)
+    processed=[P(name) for trace in traces for phase,name in trace if phase=='idealize']
+    assert sorted(processed)==sorted([d/top,d/st]),processed
+    print('PASS UI checked parts only')
 else:
-    for case in (sys.argv[1:] or list(batch)+stages):
-        if case not in batch and case not in stages:raise ValueError(case)
+    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases
+    for case in (sys.argv[1:] or cases):
+        if case not in cases:raise ValueError(case)
         d=fixture(base/case)
         if case in batch:batch_run(case,d)
+        elif case in catalog_cases:catalog_run(case,d)
+        elif case in target_cases or case in invalid_cases:target_run(case,d)
         else:stage_run(case,d)
         preserved(d)
         print('PASS',case,flush=True)

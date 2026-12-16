@@ -10,16 +10,16 @@ if not exist "%FX%\csc.exe" (
 if not exist build mkdir build
 if not exist build exit /b 1
 > "build\inputs.rsp" (
- for %%F in (*.cs) do if /i not "%%~nxF"=="Tests.cs" echo "%%~nxF"
+ for %%F in (*.cs) do if /i not "%%~nxF"=="Tests.cs" if /i not "%%~nxF"=="SplitTests.cs" if /i not "%%~nxF"=="ShellTests.cs" echo "%%~nxF"
 )
 if errorlevel 1 exit /b 1
 set "FLAGS=/nologo /codepage:65001 /reference:System.dll,System.Core.dll,System.Xml.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Web.Extensions.dll /optimize+ /platform:anycpu"
-"%FX%\csc.exe" %FLAGS% /target:winexe /win32icon:Longeron.ico /resource:Bridge.vb,Bridge.vb /resource:NX_Assy_37.py,NX_Assy_37.py /out:build\Longeron_2.3.exe @build\inputs.rsp
+"%FX%\csc.exe" %FLAGS% /target:winexe /win32icon:Longeron.ico /resource:Bridge.vb,Bridge.vb /resource:Selection.py,Selection.py /resource:NX_Assy_37.py,NX_Assy_37.py /out:build\Longeron_2.4.exe @build\inputs.rsp
 if errorlevel 1 exit /b 1
-copy /B /Y "build\Longeron_2.3.exe" "build\Longeron.exe" >nul
+copy /B /Y "build\Longeron_2.4.exe" "build\Longeron.exe" >nul
 if errorlevel 1 exit /b 1
 if /i "%~1"=="test" (
- "%FX%\csc.exe" %FLAGS% /target:exe /main:Longeron.Tests /out:build\Tests.exe @build\inputs.rsp Tests.cs
+ "%FX%\csc.exe" %FLAGS% /target:exe /main:Longeron.Tests /out:build\Tests.exe @build\inputs.rsp Tests.cs ShellTests.cs SplitTests.cs
  if errorlevel 1 exit /b 1
  pushd build
  Tests.exe

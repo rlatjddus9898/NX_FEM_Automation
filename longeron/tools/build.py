@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT/'dist'
 ALIAS = 'Longeron.exe'
 KIT = 'Longeron_TestKit.zip'
-VERSION = '2.3'
+VERSION = '2.4'
 SMALL = f'Longeron_{VERSION}_Windows.zip'
 EXE = f'Longeron_{VERSION}.exe'
 JOURNAL = 'NX_Assy_37.py'
@@ -25,7 +25,7 @@ JOURNAL_SHA = '48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03'
 OUTPUTS = (EXE, ALIAS, SMALL, KIT)
 EXAMPLES = ('source.poly','00_source.step','02_rectified.step','03_replaced.step',
             '04_split.step','05_sheets.step','06_longeron.bdf','sections.csv',
-            'interfaces.csv','mating.txt','nx_mesh.txt','shell_regions.csv','stations.csv','changes.csv','quality.csv')
+            'interfaces.csv','mating.txt','nx_mesh.txt','shell_regions.csv','shell_planes.csv','thickness.csv','kept_steps.csv','stations.csv','changes.csv','quality.csv')
 
 
 def sha(data):
@@ -35,7 +35,7 @@ def sha(data):
 def inputs():
     # Package only distribution sources, scripts, curated test records and documentation.
     patterns = ['README.txt','README.md','source/*.cs','source/*.cmd','source/Bridge.vb',
-                'source/Longeron.ico','source/'+JOURNAL,'checks/*.txt','checks/*.csv',
+                'source/Longeron.ico','source/Selection.py','source/'+JOURNAL,'checks/*.txt','checks/*.csv',
                 'checks/*.png','checks/ui.log','checks/scripts/*.py','checks/scripts/*.cs',
                 'checks/preview/00000001.[abc]','checks/preview/review.nxcmp','docs/*.txt','tools/build.py']
     result = {}
@@ -51,6 +51,7 @@ def inputs():
     if sha(result['source/'+JOURNAL]) != JOURNAL_SHA:
         raise ValueError('Original NX 3.7 journal changed. Check line endings.')
     ast.parse(result['source/'+JOURNAL].decode('utf8'),feature_version=(3,8))
+    ast.parse(result['source/Selection.py'].decode('utf8'),feature_version=(3,8))
     return result
 
 
@@ -86,7 +87,7 @@ def compile_app(files, tmp):
         compiler = 'Windows .NET Framework csc'
     else:
         refs='System.dll,System.Core.dll,System.Xml.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Web.Extensions.dll'
-        cs = ['src/'+p.name for p in sorted(src.glob('*.cs')) if p.name!='Tests.cs']
+        cs = ['src/'+p.name for p in sorted(src.glob('*.cs')) if not p.name.endswith('Tests.cs')]
         if os.environ.get('LONGERON_CSC'):
             csc = Path(os.environ['LONGERON_CSC']).resolve()
             api = Path(os.environ['LONGERON_FX']).resolve()
@@ -103,11 +104,11 @@ def compile_app(files, tmp):
             compiler = 'Mono mcs'
         command(tmp,*base,'-target:winexe','-win32icon:src/Longeron.ico','-platform:anycpu',
                 '-optimize+','-out:'+EXE,'-resource:src/Bridge.vb,Bridge.vb',
-                '-resource:src/'+JOURNAL+','+JOURNAL,*cs)
-        command(tmp,*base,'-target:exe','-main:Longeron.Tests','-out:Tests.exe',*cs,'src/Tests.cs')
+                '-resource:src/'+JOURNAL+','+JOURNAL,'-resource:src/Selection.py,Selection.py',*cs)
+        command(tmp,*base,'-target:exe','-main:Longeron.Tests','-out:Tests.exe',*cs,'src/Tests.cs','src/ShellTests.cs','src/SplitTests.cs')
         report = command(tmp,'mono','Tests.exe')
     passed = re.search(r'PASS: (\d+) checks',report)
-    check(passed and int(passed[1])>=135,'Incomplete core test run')
+    check(passed and int(passed[1])>=172,'Incomplete core test run')
     env = dict(os.environ,LONGERON_TEST_EXE=str(exe))
     tests = command(ROOT,sys.executable,'checks/scripts/test_idealize.py',env=env)
     check('Ran 11 tests' in tests and 'OK' in tests,'3.7 checks failed')
@@ -139,7 +140,7 @@ def verify(files, dest):
     version=(major<<16)|minor
     # VS_FIXEDFILEINFO signature, structure version, file version and product version.
     check(struct.pack('<6I',0xFEEF04BD,0x10000,version,0,version,0) in exe,'Windows version mismatch')
-    for resource in (JOURNAL,'Bridge.vb'):
+    for resource in (JOURNAL,'Bridge.vb','Selection.py'):
         check(files['source/'+resource] in exe,resource+' resource mismatch')
     with ZipFile(dest/SMALL) as z:
         check(z.namelist()==[EXE] and z.read(EXE)==exe,'Single EXE package mismatch')

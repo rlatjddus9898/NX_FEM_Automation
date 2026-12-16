@@ -101,12 +101,112 @@ Module LongeronJournal
         End If
         If Not doc.IsFullyLoaded Then Throw New Exception("Incomplete NX load: " & doc.FullPath)
     End Sub
+    ' A face can be marked by name or by the non-array string attribute LONGERON_ROLE.
+    ' A whole-body protection is valid, but assembly-step authorization is face-local.
+    Private Const RoleKey As String="LONGERON_ROLE"
+    Private ReadOnly Protect As New System.Text.RegularExpressions.Regex("(^|[^A-Z])(KEEP|CONTACT|THERM|BOLT|RIB|WEB|FASTENER|INTERFACE|STIFFENER|COOLING|MOUNTING|VERTICAL[ _-]*FLANGE|REINFORCEMENT|LIGHT(ENING|[ _-]*WEIGHT(ING)?)?([^A-Z]|$)|WEIGHT[ _-]*(REDUCTION|RELIEF|DEPENDENT)|POCKET)|방열|열전달|접촉|체결|보강|수직[ ]*플랜지|유지|경량",System.Text.RegularExpressions.RegexOptions.IgnoreCase Or System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+    Private ReadOnly AssemblyStep As New System.Text.RegularExpressions.Regex("(^|[^A-Z])(ASM|ASSY|ASSEMBLY)[ _-]*STEP([^A-Z]|$)|조립(용)?[ ]*단차",System.Text.RegularExpressions.RegexOptions.IgnoreCase Or System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+    Private Sub RoleWarning(ByVal message As String)
+        Trace(message)
+        File.AppendAllText(Local("role.warning"),message & Environment.NewLine,Encoding.UTF8)
+    End Sub
+    Private Function SafeTitle(ByVal value As String) As String
+        Return If(value,String.Empty).Replace("|","_").Replace(Convert.ToChar(10)," "c).Replace(Convert.ToChar(13)," "c).Trim()
+    End Function
+    Private Function Role(ByVal obj As NXObject, ByVal isBody As Boolean) As String
+        If Not obj.HasUserAttribute(RoleKey,NXObject.AttributeType.[String],-1) Then Return ""
+        Dim value As String=SafeTitle(obj.GetStringUserAttribute(RoleKey,-1))
+        If Protect.IsMatch(value) Then Return value
+        If AssemblyStep.IsMatch(value) Then Return If(isBody,"","ASM_STEP")
+        RoleWarning("알 수 없는 LONGERON_ROLE 값으로 해당 영역을 유지합니다. " & value)
+        Return "KEEP"
+    End Function
+    Private Function FaceTitle(ByVal f As Face,ByVal bodyRole As String) As String
+        Return (SafeTitle(f.Name) & " " & Role(f,False) & " " & bodyRole).Trim()
+    End Function
+    ' Use an unordered set of undirected planar line segments. A removed round hole
+    ' does not change the surrounding linear outline. A changed outline cannot match.
+    Private Function BoundaryKey(ByVal edges() As Edge) As String
+        Dim segments As New List(Of String)
+        For Each e As Edge In edges
+            If e.SolidEdgeType<>Edge.EdgeType.Linear Then Continue For
+            Dim a As Point3d,z As Point3d
+            e.GetVertices(a,z)
+            Dim u As String=CoordKey(a),v As String=CoordKey(z)
+            segments.Add(If(String.CompareOrdinal(u,v)<0,u & "/" & v,v & "/" & u))
+        Next
+        If segments.Count<3 Then Return ""
+        Return FaceKey(segments)
+    End Function
+    Private Function MasterRoles(ByVal src As Part,ByVal masterPath As String) As Dictionary(Of Tag,String)
+        Dim matched As New Dictionary(Of Tag,String)
+        If String.IsNullOrEmpty(masterPath) Then Return matched
+        Dim master As Part=Nothing
+        Try
+            Dim tree As Assemblies.Component=Nothing
+            If src.ComponentAssembly IsNot Nothing Then tree=src.ComponentAssembly.RootComponent
+            If tree IsNot Nothing Then
+                For Each child As Assemblies.Component In tree.GetChildren()
+                    Dim prototype As Part=TryCast(child.Prototype,Part)
+                    If prototype IsNot Nothing AndAlso SameFile(prototype.FullPath,masterPath) Then
+                        master=prototype
+                        Exit For
+                    End If
+                Next
+            End If
+            If master IsNot Nothing AndAlso Not master.IsFullyLoaded Then
+                Dim detail As PartLoadStatus=master.LoadThisPartFully()
+                If detail IsNot Nothing Then detail.Dispose()
+                If Not master.IsFullyLoaded Then master=Nothing
+            End If
+        Catch ex As NXException
+            Trace("Master role lookup: " & ex.Message)
+            master=Nothing
+        End Try
+        If master Is Nothing Then
+            RoleWarning("연결된 원본의 면 속성을 확인할 수 없어 현재 PRT의 면 속성과 형상을 사용합니다.")
+            Return matched
+        End If
+        Dim labels As New Dictionary(Of String,String)
+        Dim ambiguous As Boolean=False
+        For Each b As Body In master.Bodies
+            If Not b.IsSolidBody OrElse b.IsOccurrence OrElse (b.OwningPart IsNot Nothing AndAlso b.OwningPart.Tag<>master.Tag) Then Continue For
+            Dim bodyRole As String=Role(b,True)
+            For Each f As Face In b.GetFaces()
+                Dim title As String=FaceTitle(f,bodyRole)
+                If Not Protect.IsMatch(title) AndAlso Not AssemblyStep.IsMatch(title) Then Continue For
+                Dim key As String=If(f.SolidFaceType=Face.FaceType.Planar,BoundaryKey(f.GetEdges()),"")
+                If key="" OrElse labels.ContainsKey(key) Then
+                    ambiguous=True
+                Else
+                    labels.Add(key,title)
+                End If
+            Next
+        Next
+        If labels.Count=0 AndAlso Not ambiguous Then Return matched
+        Dim seen As New HashSet(Of String)
+        For Each b As Body In src.Bodies
+            If Not b.IsSolidBody OrElse b.IsOccurrence OrElse (b.OwningPart IsNot Nothing AndAlso b.OwningPart.Tag<>src.Tag) Then Continue For
+            For Each f As Face In b.GetFaces()
+                Dim key As String=BoundaryKey(f.GetEdges())
+                If Not labels.ContainsKey(key) Then Continue For
+                If Not seen.Add(key) Then ambiguous=True
+                matched.Add(f.Tag,labels(key))
+            Next
+        Next
+        If ambiguous OrElse seen.Count<>labels.Count Then
+            RoleWarning("원본에서 지정한 면과 처리한 면이 일대일로 일치하지 않아 이 부품의 단차를 유지합니다.")
+            Return Nothing
+        End If
+        Trace("Matched master face roles: " & matched.Count.ToString(ci))
+        Return matched
+    End Function
     Private Sub Extract()
         Dim sourceFile As String = Environment.GetEnvironmentVariable("LONG_SOURCE_PRT")
         If String.IsNullOrEmpty(sourceFile) Then sourceFile = Local("input_copy.prt")
         WithReferences(Nothing,sourceFile,Sub() ReadBoundary(sourceFile,False))
     End Sub
-    Private Sub ReadBoundary(ByVal sourceFile As String, ByVal scanning As Boolean)
+    Private Sub ReadBoundary(ByVal sourceFile As String, ByVal scanning As Boolean,Optional ByVal masterPath As String="")
         Dim status As PartLoadStatus = Nothing
         Trace("Extract from " & sourceFile)
         Dim src As Part = sess.Parts.OpenDisplay(sourceFile,status)
@@ -123,6 +223,7 @@ Module LongeronJournal
             Next
             If Not hasSolids Then Return
         End If
+        Dim inherited As Dictionary(Of Tag,String)=MasterRoles(src,masterPath)
         Dim chosen As New List(Of Body)
         Using w As New StreamWriter(Local("source.poly"),False,Encoding.UTF8)
             For Each b As Body In src.Bodies
@@ -131,9 +232,15 @@ Module LongeronJournal
                 CheckBody(b)
                 chosen.Add(b)
                 w.WriteLine("B|B" & chosen.Count.ToString())
+                Dim bodyRole As String=Role(b,True)
                 For Each f As Face In b.GetFaces()
                     If f.SolidFaceType <> Face.FaceType.Planar Then Throw New Exception("Non-planar face " & f.Tag.ToString() & ". Run cleanup first.")
-                    Dim title As String = f.Name.Replace("|","_").Replace(Convert.ToChar(10)," "c).Replace(Convert.ToChar(13)," "c)
+                    Dim title As String=FaceTitle(f,bodyRole)
+                    If inherited Is Nothing Then
+                        title="KEEP " & title
+                    ElseIf inherited.ContainsKey(f.Tag) AndAlso title<>inherited(f.Tag) Then
+                        title=(title & " " & inherited(f.Tag)).Trim()
+                    End If
                     w.WriteLine("F|" & title)
                     For Each e As Edge In f.GetEdges()
                         If e.SolidEdgeType <> Edge.EdgeType.Linear Then Throw New Exception("Nonlinear edge " & e.Tag.ToString())
@@ -170,9 +277,10 @@ Module LongeronJournal
             If File.Exists(Path.Combine(home,"job.json.stop")) Then Exit For
             Dim fields() As String=line.Split("|"c)
             Dim partPath As String=fields(1)
+            Dim masterPath As String=If(fields.Length>3,fields(3),"")
             root=Path.Combine(home,"work",Integer.Parse(fields(0),ci).ToString("D5",ci))
             Try
-                WithReferences(fields(2),partPath,Sub() ReadBoundary(partPath,True))
+                WithReferences(fields(2),partPath,Sub() ReadBoundary(partPath,True,masterPath))
                 File.WriteAllText(Local("extract.ok"),"OK")
             Catch ex As Exception
                 Trace(ex.ToString())
@@ -557,6 +665,32 @@ Module LongeronJournal
         If expected.Count<>0 Then Throw New InvalidDataException("Incomplete mating chain list.")
         Trace("Verified shared GRID edge pairs: " & count.ToString(ci))
     End Sub
+    ' nx_mesh carries the solver offset in mm. The patch normal is the positive
+    ' through-thickness direction; check it against the node ordering read from NX.
+    Private Structure ShellData
+        Public Inner As Boolean
+        Public Low,High As Double
+        Public Normal As Point3d
+        Public Sub New(ByVal row As String)
+            Dim fields() As String=row.Split("|"c)
+            Dim a As Double=Double.Parse(fields(2),ci),b As Double=Double.Parse(fields(3),ci)
+            Dim n() As String=fields(5).Split(" "c)
+            Low=Math.Min(a,b)
+            High=Math.Max(a,b)
+            Inner=(fields(4)="1")
+            Normal=New Point3d(Double.Parse(n(0),ci),Double.Parse(n(1),ci),Double.Parse(n(2),ci))
+        End Sub
+        Public Sub Validate(ByVal cols() As String,ByVal a As Point3d,ByVal b As Point3d,ByVal d As Point3d)
+            Dim t As Double=Double.Parse(cols(3),ci),offset As Double=Double.Parse(cols(4),ci)
+            If Not (t>0 AndAlso t>=Low-0.0000001 AndAlso t<=High+0.0000001 AndAlso Math.Abs(offset-If(Inner,t/2.0,0.0))<0.0000001) Then
+                Throw New InvalidDataException("Local thickness / shell offset mismatch on element " & cols(1))
+            End If
+            If Not Inner Then Return
+            Dim u As New Point3d(b.X-a.X,b.Y-a.Y,b.Z-a.Z),v As New Point3d(d.X-a.X,d.Y-a.Y,d.Z-a.Z)
+            Dim dot As Double=(u.Y*v.Z-u.Z*v.Y)*Normal.X+(u.Z*v.X-u.X*v.Z)*Normal.Y+(u.X*v.Y-u.Y*v.X)*Normal.Z
+            If Not (dot>0.0) Then Throw New InvalidDataException("Reversed inner shell offset on element " & cols(1))
+        End Sub
+    End Structure
     Private Sub VerifySaved(ByVal femFile As String,ByVal cadFile As String,ByVal nodes As Integer,ByVal quads As Integer,ByVal rows() As String)
         Dim st As PartLoadStatus=Nothing
         Dim fp As FemPart=DirectCast(sess.Parts.OpenBaseDisplay(femFile,st),FemPart)
@@ -566,6 +700,8 @@ Module LongeronJournal
         ConfirmCad(fp,cadFile)
         Dim fe As IFEModel=DirectCast(fp.BaseFEModel,IFEModel)
         Dim positions(nodes) As Point3d, tags(nodes) As Tag
+        Dim section As New ShellData()
+        Dim lastPatch As Integer=0
         Dim boundary(rows.Length) As HashSet(Of Long)
         Dim readNodes As Integer=0, readQuads As Integer=0
         Dim locations As New HashSet(Of String)
@@ -597,6 +733,11 @@ Module LongeronJournal
                             labels(j)=Integer.Parse(cols(j+5),ci)
                             If actual(j) Is Nothing OrElse actual(j).Label<>labels(j) OrElse actual(j).Tag<>tags(labels(j)) Then Throw New Exception("Reopened element connectivity mismatch " & cols(1))
                         Next
+                        If patch<>lastPatch Then
+                            section=New ShellData(rows(patch-1))
+                            lastPatch=patch
+                        End If
+                        section.Validate(cols,positions(labels(0)),positions(labels(1)),positions(labels(3)))
                         ' Interior segments occur twice on the same patch and cancel out.
                         For j As Integer=0 To 3
                             Dim edgeId As Long=Segment(labels(j),labels((j+1) Mod 4))
@@ -675,6 +816,9 @@ Module LongeronJournal
                 Case "Q"
                     Dim group As Integer=Integer.Parse(f(2),ci)
                     If Not groups.ContainsKey(group) Then groups.Add(group,New List(Of String()))
+                    If groups(group).Count>0 AndAlso (groups(group)(0)(3)<>f(3) OrElse groups(group)(0)(4)<>f(4)) Then
+                        Throw New InvalidDataException("Different thickness or offset within a single shell collector.")
+                    End If
                     groups(group).Add(f)
             End Select
         Next

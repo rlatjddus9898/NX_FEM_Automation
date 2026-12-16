@@ -104,6 +104,16 @@ static class Report {
    r.WriteLine("<p>축 벡터 ["+o.A+"] &nbsp; · &nbsp; 원점 ["+o.O+"]<br>길이 "+Num(m.L)+" mm &nbsp; · &nbsp; 단면 "+Num(m.Angle)+"° &nbsp; · &nbsp; 플랜지 2개 &nbsp; · &nbsp; 수직 보강재 "+m.Ribs.Count+"개</p>");
    r.WriteLine("<section><div>직각화<strong>"+au.Ramps+"곳</strong></div><div>단차 통합<strong>"+au.Merges+"곳</strong></div><div>전체 체적 변화<strong>"+Num(G.Pct(o.Vol,m.Vol))+"%</strong></div></section>");
    if(cfg.Python)r.WriteLine("<p><a href='idealizer.html'>3.7 정리 결과와 원본 대비 체적 변화</a> · 아래의 입력 솔리드는 3.7 정리 후 형상입니다.</p>");
+   if(j.Shell!=null){
+    r.WriteLine("<p>최대 조립 단차 "+Num(cfg.StepLimit)+" mm · 공통 셸 분할 위치 "+j.Shell.Plan.Count+"개 · 4변 셸 면 "+j.Shell.Patches.Count+"개</p>");
+    r.WriteLine("<p><a href='shell_planes.csv'>분할 평면과 생성 사유</a> · <a href='thickness.csv'>면별 원본 두께와 적용 두께</a></p>");
+    r.WriteLine("<small>원본 두께는 홀·블렌드 정리 후, 단차 변경 전의 값입니다. 조립 단차를 통합한 구간은 통합 후 두께를 적용합니다. Inner 기준은 두께 중심까지 +t/2를 보정합니다.</small>");
+    if(au.KeptSteps.Count>0){
+     r.WriteLine("<h2>보존한 영역</h2><table><tr><th>플랜지</th><th>주축 거리 (mm)</th><th>사유</th></tr>");
+     foreach(var t in au.KeptSteps)r.WriteLine("<tr><td>F"+(t.Item1+1)+"</td><td>"+Num(t.Item2)+" ~ "+Num(t.Item3)+"</td><td>"+E(t.Item4)+"</td></tr>");
+     r.WriteLine("</table>");
+    }
+   }
    foreach(string v in au.Warnings)r.WriteLine("<aside>"+E(v)+"</aside>");
    r.WriteLine("<h2>단계별 물리량</h2><table><tr><th>단계</th><th>체적 (mm³)</th><th>이전 대비 ΔV (mm³)</th><th>질량 (kg)</th></tr>");
    Action<string,double,double> row=(label,v,prev)=>r.WriteLine("<tr><td>"+label+"</td><td>"+Num(v)+"</td><td>"+Num(v-prev)+"</td><td>"+Num(v*cfg.Density*1e-9)+"</td></tr>");

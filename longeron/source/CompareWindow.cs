@@ -18,9 +18,8 @@ partial class MainWindow {
  string selectedSource="";
  string info="",meshInfo="";
  void ComparisonControls(){
-  preview=Btn(right,"입력 미리보기",118,12,127,34,()=>BeginJob(Settings.Preview));
-  loadReview=Btn(right,"비교 열기",253,12,100,34,OpenReview);
-  scene=Choice(right,new[]{"입력 파일 선택"},365,16,260,0);
+  loadReview=Btn(right,"비교 열기",630,12,100,34,OpenReview);
+  scene=Choice(right,new[]{"입력 파일 선택"},155,16,440,0);
   scene.DropDownWidth=510;
   scene.SelectedIndexChanged+=(s,e)=>{if(!refreshing)ShowScene();};
   scene.SelectionChangeCommitted+=(s,e)=>following=false;
@@ -91,7 +90,9 @@ partial class MainWindow {
    // The 3.7 preview precedes step removal and splitting. Show the final shell here.
    if(part.Idealized!=null&&part.Idealized.Count>0){
     after.LoadScene(part.Orientation,part.Idealized,null,"이상화   ·   "+Path.GetFileName(part.Prt));
-    info="분할 면 "+part.Idealized.Sum(s=>s.Faces.Count)+"개   /   "+part.Reason;
+    after.ShowKept(part.Orientation,part.KeptSteps);
+    info="분할 면 "+part.Idealized.Sum(s=>s.Faces.Count)+"개   /   "+part.ReferenceSummary+
+         (part.KeptSteps.Count>0?"   /   보존 "+part.KeptSteps.Count+"곳 · 검증 보고서 참조":"");
    }else{
     ShowAsset(after,item==null?null:item.After,"분할 전 형상");
     info="분할 형상 표시 자료 없음   ·   "+part.Note;
@@ -133,7 +134,7 @@ partial class MainWindow {
    foreach(var item in rows)scene.Items.Add(item);
    if(scene.Items.Count>0)scene.SelectedIndex=Math.Min(chosen,scene.Items.Count-1);
   }finally{scene.EndUpdate();refreshing=false;}
-  scene.Enabled=scene.Items.Count>0;
+  scene.Enabled=scene.Visible=scene.Items.Count>0;
   if(scene.Enabled)ShowScene();else ClearViews("");
  }
  void LivePreview(){
@@ -149,6 +150,7 @@ partial class MainWindow {
    }
    var changed=live.Read();
    if(changed==null)return;
+   if(reading){StreamCatalog();return;}
    var old=scene.SelectedItem as ComparePart;
    bool follow=following||old==null;
    var rows=live.Rows.Values.ToList();

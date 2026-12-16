@@ -64,6 +64,18 @@ partial class SceneView : Control {
   }
   if(polys.Count>0)pivot=V.Avg(polys.SelectMany(p=>p.P));Invalidate();
  }
+ public void ShowKept(Model model,List<Tuple<int,double,double,string>> ranges){
+  if(model==null||ranges.Count==0)return;
+  // Station distances use the same local axis as the split planes, including rotated rails.
+  var intervals=ranges.GroupBy(t=>t.Item1).ToDictionary(g=>g.Key,g=>g.OrderBy(t=>t.Item2).ToArray());
+  foreach(var tile in polys){
+   Tuple<int,double,double,string>[] spans;
+   if(tile.Group>1||!intervals.TryGetValue(tile.Group,out spans))continue;
+   double first=tile.P.Min(p=>(p-model.O).Dot(model.A)),last=tile.P.Max(p=>(p-model.O).Dot(model.A));
+   if(spans.Any(r=>Math.Min(last,r.Item3)-Math.Max(first,r.Item2)>G.E))tile.Group=4;
+  }
+  Invalidate();
+ }
  protected override void OnPaint(PaintEventArgs e){
   base.OnPaint(e);var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;
   int w=Width,h=Height;if(w<30||h<40)return;
@@ -80,7 +92,7 @@ partial class SceneView : Control {
    }
    var flags=TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
    using(var big=new Font(Font.FontFamily,12,FontStyle.Bold))TextRenderer.DrawText(g,Label,big,new Rectangle(22,y+24,w-44,34),Color.FromArgb(18,57,78),flags);
-   TextRenderer.DrawText(g,"원본 PRT → 이상화 실행     /     I_PRT → FEM 생성",Font,new Rectangle(20,y+62,w-40,25),Color.FromArgb(68,100,119),flags);
+   TextRenderer.DrawText(g,"원본 PRT → 대상 선택 → 일괄 이상화     /     I_PRT → FEM 생성",Font,new Rectangle(20,y+62,w-40,25),Color.FromArgb(68,100,119),flags);
    return;
   }
   using(var pen=new Pen(Color.FromArgb(222,232,237)))for(int x=w/2%24;x<w;x+=24)for(int y=h/2%24;y<h;y+=24)g.DrawLine(pen,x,y,x+.7f,y);
@@ -112,7 +124,7 @@ partial class SceneView : Control {
    }
   }
   DrawCaption(g);
-  string[] legends=IsMesh?new[]{"F1","F2","보강재","t < 4 mm","","품질 미달"}:new[]{"F1","F2","보강재","경량화","조립","경사"};
+  string[] legends=IsMesh?new[]{"F1","F2","보강재","t < 4 mm","","품질 미달"}:new[]{"F1","F2","보강재","경량화","보존","경사"};
   int left=12;
   for(int i=0;i<legends.Length;i++)if(legends[i]!=""&&polys.Any(p=>p.Group==i)){
    if(left+TextRenderer.MeasureText(legends[i],Font).Width+16>w)break;

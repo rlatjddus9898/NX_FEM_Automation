@@ -32,7 +32,64 @@ def check_faces(folder, shape):
         del faces[matches[0]]
 
 
-def check_mating(folder, model):
+def check_sections(folder):
+    """Check common cut planes, local CAD coverage and shell offsets in the examples."""
+    from collections import defaultdict
+    def read(name):
+        with (folder/name).open(encoding='utf-8-sig') as stream:
+            return list(csv.DictReader(stream))
+    cuts = read('shell_planes.csv')
+    stations = [float(r['station_mm']) for r in cuts]
+    if len(stations) < 2 or stations != sorted(set(stations)):
+        raise ValueError('Missing or unordered split stations')
+    axis = tuple(float(cuts[0]['n'+k]) for k in 'xyz')
+    origin = tuple(float(cuts[0]['origin_'+k+'_mm']) for k in 'xyz')
+    if abs(math.hypot(*axis)-1) > 1e-8:
+        raise ValueError('Invalid plane normal')
+    for s, row in zip(stations, cuts):
+        xyz = tuple(float(row['origin_'+k+'_mm']) for k in 'xyz')
+        if not row['reason'] or math.dist(axis, [float(row['n'+k]) for k in 'xyz']) > 1e-8 or \
+                math.dist(xyz, [p+(s-stations[0])*v for p,v in zip(origin,axis)]) > 1e-5:
+            raise ValueError('Split plane location or direction mismatch')
+    cuts_by_flange = {'F1': set(), 'F2': set()}
+    spans = defaultdict(list)
+    for row in read('thickness.csv'):
+        spans[int(row['patch_id'])].append(row)
+    patches = {}
+    for row in read('shell_regions.csv'):
+        key, region = int(row['id']), row['region']
+        corners = [list(map(float, row[f'point{i}_mm'].split())) for i in range(1, 5)]
+        x = [stations[0]+sum((p-o)*n for p,o,n in zip(point,origin,axis)) for point in corners]
+        if region in cuts_by_flange:
+            for a in x:
+                index = min(range(len(stations)), key=lambda i: abs(stations[i]-a))
+                if abs(stations[index]-a) > 1e-5:
+                    raise ValueError(f'Face {key} ends off the common planes')
+                cuts_by_flange[region].add(index)
+        if row['reference'] not in ('Inner','Mid') or key not in spans:
+            raise ValueError(f'Missing reference or local CAD record at {key}')
+        offset = .5 if row['reference']=='Inner' else 0.
+        t, u = (float(row['thickness_'+k+'_mm']) for k in ('start','end'))
+        boundary = min(x)
+        for segment in spans.pop(key):
+            if segment['region'] != region or abs(float(segment['start_mm'])-boundary)>1e-5:
+                raise ValueError(f'Gap or overlap in local CAD records at {key}')
+            boundary = float(segment['end_mm'])
+            for side in ('start','end'):
+                a = float(segment[side+'_mm'])
+                local = t if max(x)-min(x)<1e-6 else t+(u-t)*(a-min(x))/(max(x)-min(x))
+                if float(segment['cad_'+side+'_mm'])<=0 or abs(float(segment['shell_'+side+'_mm'])-local)>1e-5 or \
+                        abs(float(segment['offset_'+side+'_mm'])-offset*local)>1e-5:
+                    raise ValueError(f'Inconsistent thickness or offset at {key}')
+        if abs(boundary-max(x))>1e-5:
+            raise ValueError(f'Incomplete local CAD coverage at {key}')
+        patches[key] = min(t,u), max(t,u), offset
+    if spans or any(indices!=set(range(len(cuts))) for indices in cuts_by_flange.values()):
+        raise ValueError('Unmatched thickness records or cuts across flanges')
+    return patches, len(cuts)
+
+
+def check_mating(folder, model, patches):
     """Cross-check the CAD boundaries, NX patch IDs and BDF connectivity."""
     from collections import Counter, defaultdict
     edges = defaultdict(list)
@@ -49,6 +106,12 @@ def check_mating(folder, model):
             continue
         fields = line.split('|')
         eid, patch = int(fields[1]), int(fields[9])
+        t, z = map(float, fields[3:5])
+        lo, hi, fraction = patches[patch]
+        element = model.elements[eid]
+        if not (lo-1e-6<=t<=hi+1e-6) or abs(z-t*fraction)>1e-6 or \
+                abs(model.properties[element.pid].t*1000-t)>1e-6 or abs(element.zoffset*1000-z)>1e-6:
+            raise ValueError(f'NX/BDF section or offset mismatch at {eid}')
         nodes = list(map(int, fields[5:9]))
         if eid in seen or nodes != list(model.elements[eid].node_ids):
             raise ValueError(f'NX/BDF element mismatch at {eid}')
@@ -110,6 +173,7 @@ def check(directory, cad_only=False):
         for a, b in [('00_source', '02_rectified'), ('03_replaced', '04_split')]:
             if abs(volumes[a+'.step'] - volumes[b+'.step']) > 0.001:
                 raise ValueError(f'{angle}: volume mismatch at {b}')
+        patches, plane_count = check_sections(folder)
         if cad_only:
             continue
         model = BDF(debug=False)
@@ -125,8 +189,8 @@ def check(directory, cad_only=False):
             rows = list(csv.DictReader(stream))
         if len(rows) != len(elements) or any(r['result'] != 'PASS' for r in rows):
             raise ValueError('Element count or quality report mismatch')
-        pairs = check_mating(folder, model)
-        mesh.append(f'PASS {angle} deg | GRID {len(model.nodes)} | CQUAD4 {len(elements)} | PSHELL {len(model.properties)} | mating {pairs} | mass {sum(e.Mass() for e in elements):.8f} kg')
+        pairs = check_mating(folder, model, patches)
+        mesh.append(f'PASS {angle} deg | planes {plane_count} | patches {len(patches)} | GRID {len(model.nodes)} | CQUAD4 {len(elements)} | PSHELL {len(model.properties)} | offsets OK | mating {pairs} | mass {sum(e.Mass() for e in elements):.8f} kg')
     return cad.getvalue(), '\n'.join(mesh) + '\n'
 
 
@@ -137,7 +201,7 @@ def examples(target):
         for angle in ('90', '120'):
             folder = target/angle
             folder.mkdir()
-            for filename in ('00_source.step','02_rectified.step','03_replaced.step','04_split.step','05_sheets.step','06_longeron.bdf','quality.csv','shell_regions.csv','nx_mesh.txt','mating.txt'):
+            for filename in ('00_source.step','02_rectified.step','03_replaced.step','04_split.step','05_sheets.step','06_longeron.bdf','quality.csv','shell_regions.csv','shell_planes.csv','thickness.csv','nx_mesh.txt','mating.txt'):
                 (folder/filename).write_bytes(kit.read('examples/'+angle+'/'+filename))
     return target
 

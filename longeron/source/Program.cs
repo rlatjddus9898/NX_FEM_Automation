@@ -7,7 +7,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Longeron")]
 [assembly:AssemblyProduct("Longeron CAD & QUAD")]
 [assembly:AssemblyDescription("Planar shell meshing and NX Open journal launcher")]
-[assembly:AssemblyVersion("2.3.0.0")]
+[assembly:AssemblyVersion("2.4.0.0")]
 namespace Longeron {
 static class Program {
  [STAThread] public static int Main(string[] args){
@@ -18,7 +18,7 @@ static class Program {
   }
   Job job=new Job();
   try{
-   var settings=new Settings();
+   var settings=new Settings();var targets=new List<string>();
    for(int i=0;i<args.Length;i++)switch(args[i]){
     case "--input":settings.Input=Path.GetFullPath(args[++i]);break;
     case "--demo":settings.Input="demo"+args[++i];break;
@@ -26,6 +26,7 @@ static class Program {
     case "--size":settings.Size=G.D(args[++i]);break;
     case "--limit":settings.StepLimit=G.D(args[++i]);break;
     case "--stage":settings.Stage=int.Parse(args[++i]);break;
+    case "--inner":settings.Reference=0;break;
     case "--mid":settings.Reference=1;break;
     case "--auto":settings.Reference=2;break;
     case "--no-mating":settings.Mating=false;break;
@@ -37,6 +38,10 @@ static class Program {
     case "--fem":settings.Fem=true;break;
     case "--cleanup":settings.Cleaner=Path.GetFullPath(args[++i]);settings.CleanupMode=Settings.Legacy;break;
     case "--cleaned":settings.CleanupMode=Settings.Cleaned;break;
+    case "--catalog":settings.Catalog=true;settings.CleanupMode=Settings.Preview;settings.Promote=false;break;
+    case "--target":
+     if(++i>=args.Length||string.IsNullOrWhiteSpace(args[i])||args[i].StartsWith("--",StringComparison.Ordinal))throw new Exception("이상화 대상을 지정하세요.");
+     targets.Add(Path.GetFullPath(args[i]));break;
     case "--preview":settings.CleanupMode=Settings.Preview;break;
     case "--idealize":
     case "--idealize-only":settings.CleanupMode=Settings.Chain;break;
@@ -53,6 +58,7 @@ static class Program {
     case "--no-promote":settings.Promote=false;break;
     default:throw new Exception("지원하지 않는 옵션 "+args[i]);
    }
+   if(targets.Count>0)settings.Targets=targets.ToArray();
    if(settings.Cad&&settings.CleanupMode==Settings.Chain&&settings.Fem)
     settings.CleanupMode=settings.Prt?Settings.Batch:Settings.FemOnly;
    job.Execute(settings,Console.WriteLine);return job.Failed?2:0;

@@ -10,7 +10,8 @@ class Patch {
  public double Length(int d){return ((P[(d+1)%4]-P[d]).Len+(P[(d+3)%4]-P[d+2]).Len)*.5;}
  public Face Face(){return new Face(Region,P).Orient(Normal);}
 }
-class Shell {
+partial class Shell {
+ public readonly Dictionary<double,string> Plan=new Dictionary<double,string>();
  public List<Patch> Patches=new List<Patch>();public bool[] Mid=new bool[2];
  // A separate planar STEP sheet for every four-sided boundary. Keeping the
  // individual faces prevents STEP import from sewing away the partition lines.
@@ -40,86 +41,18 @@ class Shell {
    sh.Patches.Add(p);
    G.Require(sh.Patches.Count<=500000,"분할 면 50만 개 초과");
   }
-  G.Require(sh.Patches.Count>0,"저장된 분할 면이 없습니다.");return sh;
+  G.Require(sh.Patches.Count>0,"저장된 분할 면이 없습니다.");
+  for(int i=0;i<2;i++){
+   var flags=sh.Patches.Where(p=>p.Region=="F"+(i+1)).Select(p=>p.Inner).Distinct().ToArray();
+   G.Require(flags.Length<=1,"같은 플랜지에 서로 다른 기준면이 기록되어 있습니다.");
+   sh.Mid[i]=flags.Length==1&&!flags[0];
+  }
+  return sh;
  }
  // Add common cross sections to avoid very elongated unpartitioned faces.
  // Every flange uses the same cuts, including on both sides of a rib.
  public static List<double> Blocks(List<double> boundaries,double width,Settings cfg){
-  if(!cfg.Split)return boundaries;
-  var result=new List<double>{boundaries[0]};
-  double target=Math.Max(4*cfg.Size,2*width);
-  for(int j=1;j<boundaries.Count;j++){
-   double a=boundaries[j-1],b=boundaries[j];
-   double count=Math.Max(1,Math.Ceiling((b-a)/target));
-   G.Require(count+result.Count<=50000,"분할 면이 너무 많습니다. 요소 크기를 확인하세요.");
-   for(int i=1;i<count;i++)result.Add(G.Mix(a,b,i/count));
-   result.Add(b);
-  }
-  return result;
- }
- public static Shell Create(Model m,List<double> cuts,Settings cfg,Audit audit){
-  var shell=new Shell();var items=shell.Patches;
-  var fractions=new List<double>[2];var W=m.W;
-  for(int i=0;i<2;i++){
-   var w=W[i];bool steady=w.Profile.All(p=>p.Flat&&G.Eq(p.T,w.Profile.First().T)&&!p.Protected);
-   shell.Mid[i]=cfg.Reference==1||(cfg.Reference==2&&steady&&m.Ribs.Count==0);
-   audit.Log("F"+(i+1)+" 기준면  ·  "+(shell.Mid[i]?"Mid":"Inner + 두께 중심 오프셋"));
-   var widths=new List<double>{0,1};
-   foreach(var rib in m.Ribs){double r=(i==0?rib.Y:rib.Z)/w.W(rib.X);if(G.Eq(r,1))r=1;widths.Add(r);if(rib.Tri)widths.Add(r*.5);}
-   fractions[i]=G.Dist(widths);
-  }
-  Func<int,double,double> shift=(i,x)=>{
-   if(!shell.Mid[i])return 0;var q=W[i].Profile.Where(p=>p.A<=x+G.E&&p.B>=x-G.E).ToList();
-   return q.Average(p=>p.H(x))*.5;
-  };
-  Func<double,V> corner=x=>{
-   double d=W[0].N.Dot(W[1].N),u=shift(0,x),v=shift(1,x);
-   return m.O+m.A*x+(W[0].N*(u-d*v)+W[1].N*(v-d*u))*(1/(1-d*d));
-  };
-  Func<int,double,double,V> surface=(i,x,f)=>{
-   V c=corner(x),tip=m.Point(x,i,W[i].W(x)+W[i].Tip*shift(i,x),shift(i,x));return c+(tip-c)*f;
-  };
-  var stations=new List<double>(cuts);
-  if(shell.Mid.Any(x=>x)){
-   for(int j=1;j<cuts.Count;j++){
-    double a=cuts[j-1],b=cuts[j],dx=Math.Min(cfg.Size,(b-a)*.3);
-    foreach(int i in new[]{0,1})if(shell.Mid[i]){
-     var s=W[i].At((a+b)*.5);
-     if(!G.Eq(shift(i,a),s.H(a)*.5))stations.Add(a+dx);
-     if(!G.Eq(shift(i,b),s.H(b)*.5))stations.Add(b-dx);
-    }
-   }
-  }
-  stations=Blocks(G.Dist(stations),W.Min(w=>w.Widths.Min(q=>Math.Min(q.T,q.U))),cfg);
-  for(int j=1;j<stations.Count;j++){
-   double a=stations[j-1],b=stations[j];
-   for(int i=0;i<2;i++){
-    var f=fractions[i];var s=W[i].At((a+b)*.5);
-    for(int l=1;l<f.Count;l++){
-     double y=f[l-1],z=f[l];
-     items.Add(new Patch{X=a,Region="F"+(i+1),Normal=W[i].N,T=s.H(a),U=s.H(b),Inner=!shell.Mid[i],
-      P=new[]{surface(i,a,y),surface(i,b,y),surface(i,b,z),surface(i,a,z)}});
-    }
-   }
-  }
-  int n=0;foreach(var r in m.Ribs){
-   string region="R"+(++n);var c=corner(r.X);
-   double y=r.Y/W[0].W(r.X),z=r.Z/W[1].W(r.X);
-   var fy=fractions[0].Where(t=>t<=y+G.E).ToArray();var fz=fractions[1].Where(t=>t<=z+G.E).ToArray();
-   Action<V[]> append=ps=>items.Add(new Patch{X=r.X,Region=region,T=r.T,U=r.T,Inner=false,P=ps,Normal=m.A});
-   if(r.Tri){
-    G.Require(fy.Length==3&&fz.Length==3,"삼각 보강재 "+region+" • 다른 보강재와 폭 방향 경계가 충돌합니다.");
-    V[] v={c,surface(0,r.X,y),surface(1,r.X,z)};
-    for(int k=0;k<3;k++)append(new[]{v[k],(v[k]+v[(k+1)%3])*.5,V.Avg(v),(v[k]+v[(k+2)%3])*.5});
-   }else{
-    Func<int,int,V> p=(i,j)=>surface(0,r.X,fy[i])+surface(1,r.X,fz[j])-c;
-    for(int i=1;i<fy.Length;i++)for(int j=1;j<fz.Length;j++)append(new[]{p(i-1,j-1),p(i,j-1),p(i,j),p(i-1,j)});
-   }
-  }
-  var snap=new Snap();foreach(var p in items)p.P=p.P.Select(snap.Point).ToArray();
-  foreach(var p in items)G.Require(p.Face().Area>G.E&&p.Face().Edges().All(e=>(e.Item1-e.Item2).Len>=cfg.MinEdge),
-    p.Region+" x="+G.F(p.X)+" • 최소 길이 미만의 필수 경계. Split 또는 최소 길이를 검토하세요.");
-  return shell;
+  return SplitPlan.Parallel(boundaries,width,cfg);
  }
 }
 class Sets {

@@ -137,16 +137,21 @@ class Span {
  public Span(double a,double b,double t,double u,string tag="",Face f=null){A=a;B=b;T=t;U=u;Tag=tag;Src=f;}
  public double H(double x){return G.Mix(T,U,(x-A)/(B-A));}
  public bool Flat{get{return G.Eq(T,U);}}
- // Only explicit labels protect a plateau. An unnamed recess is a step.
- static readonly Regex FixedArea=new Regex(@"(^|[^A-Z])(KEEP|CONTACT|THERM|BOLT|RIB|INTERFACE)|방열|접촉|체결",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
- static readonly Regex Relief=new Regex(@"(^|[^A-Z])LIGHT(ENING)?([^A-Z]|$)|경량",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+ // Contact / reinforcement labels always win over an assembly designation.
+ const RegexOptions Flags=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant;
+ static readonly Regex FixedArea=new Regex(@"(^|[^A-Z])(KEEP|CONTACT|THERM|BOLT|RIB|WEB|FASTENER|INTERFACE|STIFFENER|COOLING|MOUNTING|VERTICAL[ _-]*FLANGE|REINFORCEMENT)|방열|열전달|접촉|체결|보강|수직[ ]*플랜지|유지",Flags);
+ static readonly Regex Relief=new Regex(@"(^|[^A-Z])(LIGHT(?:ENING|[ _-]*WEIGHT(?:ING)?)?|WEIGHT[ _-]*(REDUCTION|RELIEF|DEPENDENT)|POCKET)([^A-Z]|$)|경량",Flags);
+ static readonly Regex AssemblyRole=new Regex(@"(^|[^A-Z])(ASM|ASSY|ASSEMBLY)[ _-]*STEP([^A-Z]|$)|조립(용)?[ ]*단차",Flags);
+ public static bool IsProtected(string role){return FixedArea.IsMatch(role??"")||Relief.IsMatch(role??"");}
  public bool Locked{get{return FixedArea.IsMatch(Tag??"");}}
- public bool Protected{get{return Locked||Relief.IsMatch(Tag??"");}}
+ public bool Protected{get{return IsProtected(Tag);}}
+ public bool AssemblyStep{get{return !Protected&&AssemblyRole.IsMatch(Tag??"");}}
  public Span Copy(){return (Span)MemberwiseClone();}
 }
 class Wing {
  public V D,N; public double M,Tip; // positive thickness is toward N. y=-M*t at the miter.
  public List<Span> Profile=new List<Span>(),Widths=new List<Span>();
+ public bool Contact{get{return Profile.Any(p=>p.Locked);}}
  public Span At(double x){return Profile.First(p=>x>=p.A-G.E&&x<=p.B+G.E);}
  public double W(double x){return Widths.First(p=>x>=p.A-G.E&&x<=p.B+G.E).H(x);}
  public double AreaAt(double x,double t){return t*(W(x)+(M+Tip)*t*.5);}
@@ -163,10 +168,10 @@ class Wing {
   for(int i=0;i<spans.Count;i++){
    Span b=spans[i],a=count==0?null:spans[count-1];
    if(a!=null&&G.Eq(a.B,b.A)&&G.Eq(a.U,b.T)&&
-      (!profile||a.Tag==b.Tag||(!a.Protected&&!b.Protected))&&
+      (!profile||a.Tag==b.Tag||(!a.Protected&&!b.Protected&&a.AssemblyStep==b.AssemblyStep))&&
       G.Eq(G.Mix(a.T,b.U,(a.B-a.A)/(b.B-a.A)),a.U)){
     a.B=b.B;a.U=b.U;a.Src=null;
-    if(profile&&a.Tag!=b.Tag)a.Tag="MERGED";
+    if(profile&&a.Tag!=b.Tag)a.Tag=a.AssemblyStep?"ASM_STEP":"MERGED";
    }else spans[count++]=b;
   }
   spans.RemoveRange(count,spans.Count-count);

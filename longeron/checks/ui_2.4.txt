@@ -1,0 +1,39 @@
+PASS only work and settings tabs
+PASS empty input disables execution
+PASS input folder and no implicit batch
+PASS auto inventory shows three unique components
+PASS NX assembly order and filenames
+PASS single click displays top rail without editing
+PASS preview independent of checkboxes
+PASS switch preview without changing checked components
+PASS select all
+PASS clear all
+PASS two checked with the top rail on screen
+PASS one read-only pass for all previews
+PASS default 5 mm and Inner Surface
+PASS third preview from cache
+PASS independent action buttons
+PASS input, draft markers and verified output during the run
+PASS changed limit and Auto reach the batch
+PASS kept ranges shown only on checked parts
+PASS kept ranges and reason fit the component column
+PASS source and final split result before meshing
+PASS idealize saves only split parts
+PASS only checked PRTs published
+PASS FEM can process all or one idealized part
+PASS shared camera
+PASS equal viewports
+PASS linked mouse wheel zoom
+PASS fit restores scale
+PASS input alone
+PASS output alone
+PASS second comparison uses its own source without stale marks
+PASS unprocessed row remains previewable without a stale result
+PASS restore checked comparison from the left
+PASS comparison at minimum size
+PASS only selected idealized part was meshed
+PASS QUAD shown after FEM generation
+PASS all parts meshed and earlier FEM preserved
+PASS existing PRT enables direct FEM only
+PASS direct FEM preserves PRT files
+PASS UI checked parts only

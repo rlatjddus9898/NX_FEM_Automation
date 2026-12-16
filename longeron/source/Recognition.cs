@@ -91,6 +91,16 @@ partial class Model {
    G.Require(Range(mit)<.0001&&Range(tip)<.0001,"F"+(i+1)+" • 불규칙한 코너 또는 단부입니다. 재구성을 중단했습니다.");
    double x0=0;foreach(var s in w.Profile){G.Require(G.Eq(x0,s.A),"F"+(i+1)+" • 두께 구간 누락 또는 중첩 @ "+G.F(x0));s.A=x0;x0=s.B;}
    G.Require(G.Eq(x0,len),"플랜지 끝단 불일치");
+   // A constraint on the matching inner face also protects the outer
+   // section. Include a labelled transverse shoulder touching this wing.
+   foreach(var f in pl.F.Concat(fs.Where(f=>Math.Abs(f.N.Dot(m.A))>.999999&&
+      f.P.Max(T)>G.E&&f.P.Max(Y)>G.E)).Where(f=>Span.IsProtected(f.Name))){
+    double a=f.P.Min(X),b=f.P.Max(X);
+    foreach(var s in w.Profile){
+     bool overlaps=G.Eq(a,b)?a>=s.A-G.E&&a<=s.B+G.E:s.B>a+G.E&&s.A<b-G.E;
+     if(overlaps)s.Tag=(s.Tag+" "+f.Name).Trim();
+    }
+   }
    log("F"+(i+1)+"  폭 "+G.F(xs.Min(envelope))+" ~ "+G.F(xs.Max(envelope))+" mm   |   두께 구간 "+w.Profile.Count);
   }
   log("주축 [ "+m.A+" ]   /   L = "+G.F(len)+" mm   /   단면 "+G.F(m.Angle)+"°");

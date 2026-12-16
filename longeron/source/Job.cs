@@ -49,6 +49,14 @@ partial class Job {
   if(!clean&&!File.Exists(journal))using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
    using(var target=new FileStream(journal,FileMode.CreateNew,FileAccess.Write))input.CopyTo(target);
   if(py)G.Require(HashFile(journal)==JournalHash,"NX ASSY 3.7 원본 해시 불일치");
+  bool selection=py&&(Cfg.Catalog||Cfg.Targets!=null);
+  if(selection){
+   journal=PathOf("Selection.py");
+   using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream("Selection.py")){
+    G.Require(input!=null,"부품 선택 저널이 없습니다.");
+    using(var target=new FileStream(journal,FileMode.CreateNew,FileAccess.Write))input.CopyTo(target);
+   }
+  }
   var pi=new ProcessStartInfo(Path.GetFullPath(Cfg.Runner),"\""+journal+"\""+(clean?" -args \""+PathOf("input_copy.prt")+"\"":"")){
    UseShellExecute=false,WorkingDirectory=Dir,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true
   };
@@ -58,10 +66,12 @@ partial class Job {
   bool alreadyIdeal=Cfg.Python||(Cfg.CleanupMode==Settings.Cleaned&&Cfg.Input.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase));
   pi.EnvironmentVariables["LONG_PROMOTE"]=Cfg.Prt&&!alreadyIdeal?"1":"0";
   pi.EnvironmentVariables.Remove("NX_IDEALIZE_JOB");
+  pi.EnvironmentVariables.Remove("LONG_SELECTION_SHA256");
   pi.EnvironmentVariables.Remove("LONG_SOURCE_PRT");
   pi.EnvironmentVariables.Remove("LONG_OUTPUT_FEM");
   if(mode=="pair")pi.EnvironmentVariables["LONG_OUTPUT_FEM"]=StagedFem;
   if(py)pi.EnvironmentVariables["NX_IDEALIZE_JOB"]=PathOf("job.json");
+  if(selection)pi.EnvironmentVariables["LONG_SELECTION_SHA256"]=HashFile(PathOf("job.json"));
   if((mode=="extract"||mode=="pair")&&CleanPart!=null)pi.EnvironmentVariables["LONG_SOURCE_PRT"]=CleanPart;
   string bin=Path.GetDirectoryName(pi.FileName);
   pi.EnvironmentVariables["PATH"]=bin+";"+pi.EnvironmentVariables["PATH"];
@@ -91,6 +101,7 @@ partial class Job {
   if(s.AssemblyRun&&s.CleanupMode==Settings.Chain)s.Stage=4;
   if(s.Cad&&String.IsNullOrWhiteSpace(s.Runner))s.Runner=GuessRunner();
   s.Validate();
+  if(s.Targets!=null)s.Targets=s.Targets.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
   if(String.IsNullOrWhiteSpace(s.Output))s.Output=demo?Path.Combine(Environment.CurrentDirectory,"Longeron_results"):Path.GetDirectoryName(s.Input);
   OutputDir=s.Output=Path.GetFullPath(s.Output);
   Dir=Path.Combine(OutputDir,"Longeron_"+DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")+"_"+Guid.NewGuid().ToString("N").Substring(0,8));
@@ -137,13 +148,13 @@ partial class Job {
    List<double> cuts=null;
    if(s.Stage>=3){
     Phase=Stages[3];cuts=Final.Stations(s,Audit);Export(3,Final.Build(s.Split?cuts:null));
-    File.WriteAllLines(PathOf("stations.csv"),new[]{"station_mm,plane_origin_x_mm,plane_origin_y_mm,plane_origin_z_mm,nx,ny,nz"}.Concat(cuts.Select(x=>{
-     V v=Final.O+Final.A*x;return G.Csv(x,v.X,v.Y,v.Z,Final.A.X,Final.A.Y,Final.A.Z);
+    File.WriteAllLines(PathOf("stations.csv"),new[]{"station_mm,plane_origin_x_mm,plane_origin_y_mm,plane_origin_z_mm,nx,ny,nz,reason"}.Concat(cuts.Select(x=>{
+     V v=Final.O+Final.A*x;return G.Csv(x,v.X,v.Y,v.Z,Final.A.X,Final.A.Y,Final.A.Z,Final.StationReason(x));
     })),G.Utf);
    }
    if(s.Stage>=4){
     Phase=Stages[4];Shell=Shell.Create(Final,cuts,s,Audit);Export(4,Shell.Geometry());
-    File.WriteAllLines(PathOf("shell_regions.csv"),new[]{"id,region,station_mm,thickness_start_mm,thickness_end_mm,reference,point1_mm,point2_mm,point3_mm,point4_mm"}.Concat(Shell.Patches.Select((p,i)=>G.Csv(i+1,p.Region,p.X,p.T,p.U,p.Inner?"Inner":"Mid",p.P[0],p.P[1],p.P[2],p.P[3]))),G.Utf);
+    WriteShellRecords();
    }
    if(s.Stage>=5){
     Phase=Stages[5];Mesh=Mesh.Generate(Shell,s,Audit);Deck.Save(Dir,Mesh,s);

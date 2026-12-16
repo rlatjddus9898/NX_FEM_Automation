@@ -1,2 +1,2 @@
-PASS 90 deg | GRID 684 | CQUAD4 617 | PSHELL 4 | mating 75 | mass 0.89586919 kg
-PASS 120 deg | GRID 684 | CQUAD4 617 | PSHELL 4 | mating 75 | mass 0.89402776 kg
+PASS 90 deg | planes 13 | patches 49 | GRID 696 | CQUAD4 628 | PSHELL 4 | offsets OK | mating 82 | mass 0.89586919 kg
+PASS 120 deg | planes 13 | patches 49 | GRID 696 | CQUAD4 628 | PSHELL 4 | offsets OK | mating 82 | mass 0.89402776 kg

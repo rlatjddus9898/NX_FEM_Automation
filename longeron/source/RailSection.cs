@@ -37,7 +37,7 @@ partial class Job {
     }
     if(!valid||Math.Abs(vol-s.Vol)>Math.Max(.001,s.Vol*1e-6))continue;
     var sh=new Shell();
-    bool inner=cfg.Reference==0&&Math.Abs(al-bl)>G.E;
+    bool inner=cfg.Reference!=1&&Math.Abs(al-bl)>G.E;
     for(int k=0;k<a.Length-1;k++){
      V first=inner?(al<bl?a[k]:b[k]):(a[k]+b[k])*.5;
      V end=inner?(al<bl?a[k+1]:b[k+1]):(a[k+1]+b[k+1])*.5;
@@ -45,6 +45,7 @@ partial class Job {
       Normal=normals[k]*(inner&&bl<al?-1:1),P=new[]{first,first+sweep,end+sweep,end}});
     }
     var cuts=Shell.Blocks(new List<double>{0,len},sh.Patches.Min(x=>x.Length(1)),cfg);
+    foreach(var x in cuts)sh.Plan[x]=G.Eq(x,0)||G.Eq(x,len)?"end":"mapped:aspect";
     var faces=new List<Patch>();
     foreach(Patch patch in sh.Patches)for(int j=1;j<cuts.Count;j++){
      double u=cuts[j-1]/len,v=cuts[j]/len;
@@ -59,8 +60,9 @@ partial class Job {
  bool Prismatic(List<Solid> source){
   Shell=ConstantSection(source,Cfg);
   if(Shell==null)return false;
+  WriteShellRecords();
   Export(0,source);Export(3,source);Export(4,Shell.Geometry());
-  Audit.Warn("이름 일치 • 일정한 두께의 직선 레일 단면을 별도로 확인했습니다.");
+  Audit.Log("직선 레일의 일정한 두께와 단면을 확인했습니다.");
   string side=Shell.Patches[0].Inner?"Inner":"Mid";
   if(Cfg.Reference==0&&side=="Mid")Audit.Warn("유일한 내측면이 없어 중앙면을 사용했습니다.");
   if(Cfg.Stage<5){

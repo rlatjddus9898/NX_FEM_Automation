@@ -11,7 +11,7 @@ namespace Longeron {
 partial class MainWindow:Form {
  Color ink=Color.FromArgb(19,43,63),muted=Color.FromArgb(75,99,118),teal=Color.FromArgb(0,115,108),paper=Color.FromArgb(234,240,244);
  string fontName=Environment.OSVersion.Platform==PlatformID.Win32NT?"Malgun Gothic":"Noto Sans CJK KR";
- Settings defaults=new Settings();TabControl tabs;ComboBox target,scene;
+ Settings defaults=new Settings();TabControl tabs;ComboBox target,scene,reference;
  TextBox file,folder,material,log;
  Button run,fem,open,report,stop,loadReview;
  Label status,stats;Panel left,right,top;SceneView view;
@@ -29,12 +29,12 @@ partial class MainWindow:Form {
  }
  void SetMode(){
   bool cad=CadFile(InputPath()),direct=DirectFem();
-  run.Enabled=!busy&&cad&&!direct;
+  SelectionState();
   fem.Enabled=!busy&&(direct||ReadyParts().Any());
   target.Enabled=!busy&&target.Items.Count>1;
-  run.BackColor=run.Enabled?teal:paper;run.ForeColor=run.Enabled?Color.White:muted;
   fem.BackColor=fem.Enabled?teal:paper;fem.ForeColor=fem.Enabled?Color.White:muted;
-  preview.Enabled=run.Enabled;
+  preview.Enabled=!busy&&cad&&!direct;
+  file.Enabled=browse.Enabled=output.Enabled=!busy;
  }
  void SetTargets(){
   target.Items.Clear();
@@ -69,13 +69,15 @@ partial class MainWindow:Form {
  CheckBox Flag(Control p,string s,int y,bool on,int x=16,int w=315){return Add(p,new CheckBox{Text=s,Checked=on,ForeColor=ink,AutoSize=false},x,y,w,27);}
  TextBox PathBar(Control p,int y,bool dir){
   var box=Add(p,new TextBox{BorderStyle=BorderStyle.FixedSingle},16,y+3,265,28);
-  Btn(p,"찾기",287,y,54,30,()=>{
+  var pick=Btn(p,"찾기",287,y,54,30,()=>{
    if(dir){
     using(var dlg=new FolderBrowserDialog{SelectedPath=box.Text,Description="결과를 저장할 폴더를 선택하세요."})
      if(dlg.ShowDialog(this)==DialogResult.OK)box.Text=dlg.SelectedPath;
    }else using(var dlg=new OpenFileDialog{Filter="NX 부품과 조립품, STEP|*.prt;*.step;*.stp|이상화된 부품|*_i.prt",CheckFileExists=true,RestoreDirectory=true})
-    if(dlg.ShowDialog(this)==DialogResult.OK)box.Text=dlg.FileName;
-  });return box;
+    if(dlg.ShowDialog(this)==DialogResult.OK){
+     if(box.Text==dlg.FileName)InputChanged();else box.Text=dlg.FileName;
+    }
+  });if(!dir)browse=pick;return box;
  }
  void Numeric(Control p,string prop,string name,int y,decimal min,decimal max,int digits=2){
   TextAt(p,name,16,y,211,27);
@@ -85,43 +87,40 @@ partial class MainWindow:Form {
  void Section(Control p,string title,int y){TextAt(p,title,16,y,320,27,true,10).ForeColor=teal;}
  TabPage Tab(string s){var t=new TabPage(s){BackColor=Color.White,AutoScroll=true};tabs.TabPages.Add(t);return t;}
  public MainWindow(){
-  Text="Longeron 2.3";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
+  Text="Longeron 2.4";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
   MinimumSize=new Size(1000,685);ClientSize=new Size(1250,820);MaximizeBox=true;
   try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
   top=Add(this,new Panel{BackColor=ink},0,0,Width,66);
-  top.Paint+=(s,e)=>{var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;using(var p=new Pen(Color.FromArgb(93,218,197),2.4f)){
+  top.Paint+=(s,e)=>{var g=e.Graphics;g.SmoothingMode=SmoothingMode.AntiAlias;using(var p=new Pen(Color.FromArgb(93,218,197),2.3f)){
    for(int i=0;i<3;i++)g.DrawLines(p,new[]{new Point(22+i*6,18+i*3),new Point(22+i*6,38+i*3),new Point(41+i*6,28+i*3)});
   }};
   TextAt(top,"LONGERON",70,6,200,33,true,16).ForeColor=Color.White;
-  TextAt(top,"2.3    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
+  TextAt(top,"2.4    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
   status=TextAt(top,"",600,0,510,64,true,10);status.AutoEllipsis=true;status.ForeColor=Color.FromArgb(139,226,208);status.TextAlign=ContentAlignment.MiddleRight;
   left=Add(this,new Panel{BackColor=Color.White},16,82,389,700);
   tabs=Add(left,new TabControl{SizeMode=TabSizeMode.Fixed,ItemSize=new Size(176,32)},11,10,367,580);
-  var a=Tab("작업");var b=Tab("FEM 설정");
-  Section(a,"입력 파일",12);
-  file=PathBar(a,46,false);
-  TextAt(a,"PRT 또는 STEP을 선택하세요.\n기존 *_i.prt는 [FEM 생성]을 바로 누르세요.",16,82,325,48);
-  Section(a,"결과 저장 위치",140);
-  folder=PathBar(a,174,true);
-  TextAt(a,"기본값은 입력 파일이 있는 폴더입니다.",16,211,325,28);
-  Section(a,"FEM 대상",250);
-  target=Choice(a,new[]{"이상화 후 선택할 수 있습니다"},16,284,325,0);
-  target.DropDownWidth=500;
-  Numeric(a,"Size","목표 요소 크기 (mm)",326,.01M,50000);
-  TextAt(a,"이상화 시 단차를 제거하고 면을 분할합니다.\nFEM 생성 시 QUAD 메시와 Mesh Mating을 적용합니다.",16,366,325,56,false,8.5f);
-  Section(b,"등방성 재료   ·   기본값은 예시",12);
-  material=Add(b,new TextBox{Text=defaults.Material},16,46,325,28);
-  Numeric(b,"Density","밀도 (kg/m³)",82,.01M,100000);Numeric(b,"K","열전도율 (W/m·K)",113,.0001M,1000000,4);
-  Numeric(b,"Cp","비열 (J/kg·K)",144,.01M,10000000);Numeric(b,"Young","탄성계수 (MPa)",175,.01M,2000000);
-  Numeric(b,"Poisson","푸아송비",206,-.999M,.499M,3);
-  Section(b,"메시 품질 허용값",250);
-  Numeric(b,"Aspect","최대 Aspect ratio",282,1,10000);Numeric(b,"Skew","최대 Skew (°)",313,0,89.99M);
-  Numeric(b,"Jac","최소 scaled Jacobian",344,0,1,3);Numeric(b,"Warp","최대 Warpage (°)",375,0,180);
-  Numeric(b,"MinEdge","최소 모서리 (mm)",406,.001M,1000,3);
-  run=Btn(left,"이상화 실행",14,612,175,46,()=>BeginJob(Settings.Chain),true);
+  var a=Tab("작업");var b=Tab("이상화 · FEM 설정");
+  SelectionControls(a);
+  Section(b,"이상화",8);
+  Numeric(b,"StepLimit","최대 단차 높이 (mm)",40,0,100000);
+  TextAt(b,"셸 기준면",16,74,98,28);
+  reference=Choice(b,new[]{"Inner Surface","Mid Surface","Auto"},123,74,218,0);
+  reference.AccessibleName="셸 기준면";
+  TextAt(b,"Auto는 플랜지별로 기준면을 선택합니다.\n저장된 I_PRT는 기존 분할면과 오프셋을 사용합니다.",16,107,326,43,false,8.5f);
+  Numeric(b,"Size","목표 요소 크기 (mm)",155,.01M,50000);
+  Section(b,"등방성 재료   ·   기본값은 예시",180);
+  material=Add(b,new TextBox{Text=defaults.Material},16,210,325,28);
+  Numeric(b,"Density","밀도 (kg/m³)",246,.01M,100000);Numeric(b,"K","열전도율 (W/m·K)",277,.0001M,1000000,4);
+  Numeric(b,"Cp","비열 (J/kg·K)",308,.01M,10000000);Numeric(b,"Young","탄성계수 (MPa)",339,.01M,2000000);
+  Numeric(b,"Poisson","푸아송비",370,-.999M,.499M,3);
+  Section(b,"메시 품질 허용값",409);
+  Numeric(b,"Aspect","최대 Aspect ratio",441,1,10000);Numeric(b,"Skew","최대 Skew (°)",472,0,89.99M);
+  Numeric(b,"Jac","최소 scaled Jacobian",503,0,1,3);Numeric(b,"Warp","최대 Warpage (°)",534,0,180);
+  Numeric(b,"MinEdge","최소 모서리 (mm)",565,.001M,1000,3);
+  run=Btn(left,"일괄 이상화 실행",14,612,175,46,()=>BeginJob(Settings.Chain),true);
   fem=Btn(left,"FEM 생성",199,612,176,46,()=>BeginJob(Settings.FemOnly),true);
   right=Add(this,new Panel{BackColor=Color.White},421,82,750,700);
-  TextAt(right,"형상 비교",18,12,100,34,true,12);
+  TextAt(right,"형상 미리보기",18,12,140,34,true,12);
   ComparisonControls();
   TextAt(right,"실행 기록",18,455,155,32,true,11);
   open=Btn(right,"결과 폴더",484,450,110,33,()=>Launch(active.OutputDir));
@@ -137,7 +136,7 @@ partial class MainWindow:Form {
    if(busy)return;
    string[] paths=(string[])e.Data.GetData(DataFormats.FileDrop);
    if(paths!=null&&paths.Length==1&&File.Exists(paths[0])&&CadFile(paths[0])){
-    file.Text=paths[0];tabs.SelectedIndex=0;
+    if(file.Text==paths[0])InputChanged();else file.Text=paths[0];tabs.SelectedIndex=0;
    }
   };
   stop=Btn(right,"작업 중지",162,450,106,33,()=>{
@@ -146,36 +145,42 @@ partial class MainWindow:Form {
   });
   stop.Visible=false;
   poll.Tick+=(z,e)=>{stop.Visible=active!=null&&active.WaitingForIdealizer;LivePreview();};
-  FormClosed+=(z,e)=>poll.Dispose();
+  FormClosed+=(z,e)=>{poll.Dispose();readInput.Dispose();};
   file.TextChanged+=(s,e)=>InputChanged();
-  Resize+=(s,e)=>Arrange();Arrange();InputChanged();
+  Resize+=(s,e)=>Arrange();tabs.TabPages[0].Resize+=(s,e)=>ArrangeList();Arrange();InputChanged();
  }
  void Arrange(){
   top.Width=ClientSize.Width;status.Left=top.Width-status.Width-24;
   int h=ClientSize.Height-98;left.Height=h;right.Size=new Size(ClientSize.Width-437,h);
   tabs.Height=h-84;run.Top=fem.Top=h-60;int w=right.Width;
-  scene.Width=w-383;scene.Left=365;fit.Left=w-85;PlaceViews();
+  ArrangeList();scene.Width=w-291;scene.Left=155;loadReview.Left=w-118;fit.Left=w-85;PlaceViews();
   stats.SetBounds(18,h-255,w-36,26);gestures.SetBounds(18,h-231,w-36,21);
   stop.Top=h-209;open.SetBounds(w-266,h-209,110,34);report.SetBounds(w-144,h-209,126,34);
   foreach(Control l in right.Controls)if(l.Text=="실행 기록")l.Top=h-207;
   log.SetBounds(18,h-161,w-36,144);
  }
  void InputChanged(){
+  readInput.Stop();
   string input=InputPath(),parent="";
   if(CadFile(input)){
    try{parent=Path.GetDirectoryName(Path.GetFullPath(input));}
    catch(ArgumentException){}catch(NotSupportedException){}catch(IOException){}
   }
   folder.Text=parent;
-  active=idealized=null;selectedSource="";
+  inputTitle.Text=parent.Length==0?"입력 파일":"입력   ·   "+input.Split('\\','/').Last();
+  active=idealized=null;selectedSource="";reading=false;
+  ResetList(DirectFem()?"이상화된 PRT를 불러왔습니다.\n[FEM 생성]을 누르세요.":"PRT 또는 STEP을 선택하면\n여기에 부품이 표시됩니다.");
   SetTargets();SetMode();view.ResetView();
   report.Text="검증 보고서";open.Enabled=report.Enabled=false;
-  scene.Items.Clear();scene.Items.Add("실행 후 결과 표시");scene.SelectedIndex=0;scene.Enabled=false;
+  scene.Items.Clear();scene.Enabled=scene.Visible=false;
   ClearViews(input==""?"PRT 또는 STEP 파일을 여기로 끌어오세요":input.Split('\\','/').Last());
-  status.Text=input==""?"입력 파일 선택":DirectFem()?"FEM 생성 준비":"이상화 준비";
+  status.Text=input==""?"입력 파일 선택":DirectFem()?"FEM 생성 준비":"입력 파일 확인";
   stats.Text=input==""?"입력 대기 중":"입력   ·   "+input;
   log.Text=DirectFem()?"[FEM 생성]을 누르면 선택한 이상화 부품에서 메시를 만듭니다.":
-   "원본 파일을 선택하고 [이상화 실행]을 누르세요.\r\n결과를 확인한 뒤 [FEM 생성]을 누르세요.";
+   "원본을 열고 왼쪽에서 이상화할 부품을 체크하세요.";
+  if(!DirectFem()&&CadFile(input)&&File.Exists(input)){
+   status.Text="부품 목록 준비 중";empty.Text="부품 목록을 준비하고 있습니다.";readInput.Start();
+  }
  }
  bool FindRunner(){
   if(!File.Exists(runner))runner=Job.GuessRunner();
@@ -190,9 +195,10 @@ partial class MainWindow:Form {
  void BeginJob(int mode){
   if(busy)return;
   bool inputOnly=mode==Settings.Preview,makeFem=mode==Settings.FemOnly,direct=DirectFem();
-  if(!(makeFem?fem.Enabled:run.Enabled))return;
-  var s=new Settings{CleanupMode=mode,Stage=makeFem?5:4,StepLimit=0};
-  string[] paths=null;
+  if(!(makeFem?fem.Enabled:inputOnly?preview.Enabled:run.Enabled))return;
+  readInput.Stop();
+  var s=new Settings{CleanupMode=mode,Stage=makeFem?5:4,Reference=reference.SelectedIndex};
+  string[] paths=null;ComponentChoice original=null;
   try{
    if(makeFem){
     paths=FemInputs();
@@ -201,34 +207,56 @@ partial class MainWindow:Form {
    }else{
     s.Input=Path.GetFullPath(InputPath());
     G.Require(File.Exists(s.Input),"입력 파일을 찾을 수 없습니다.");
-    if(inputOnly)s.Promote=false;
+    if(inputOnly){
+     s.Promote=false;s.Catalog=true;
+     original=new ComponentChoice(s.Input,"",null);original.CheckVersion();
+    }else{
+     G.Require(rootFile!=null&&ComparePart.Matches(rootFile.Source,s.Input),"입력 파일의 부품 목록을 다시 읽으세요.");
+     rootFile.CheckVersion();s.Targets=ComponentChoice.Selected(choices);
+    }
    }
    foreach(var kv in nums)typeof(Settings).GetField(kv.Key).SetValue(s,(double)kv.Value.Value);
    string output=folder.Text.Trim().Trim('"');
    s.Output=string.IsNullOrWhiteSpace(output)?Path.GetDirectoryName(Path.GetFullPath(InputPath())):Path.GetFullPath(output);
    folder.Text=s.Output;
    s.Validate();
-   if(!FindRunner())return;
+   if(!FindRunner()){
+    status.Text="NX 실행 파일 확인 필요";
+    if(inputOnly)empty.Text="[다시 읽기]를 눌러 NX를 선택하세요.";
+    return;
+   }
    s.Runner=runner;
   }catch(Exception ex){MessageBox.Show(this,ex.Message,"입력 확인");return;}
-  busy=true;live=null;following=true;selectedSource="";view.ResetView();log.Clear();SetMode();
-  loadReview.Enabled=tabs.Enabled=scene.Enabled=open.Enabled=report.Enabled=false;
-  status.Text=inputOnly?"입력 미리보기":makeFem?"FEM 생성 중":"이상화 중";
+  busy=true;reading=inputOnly;live=null;following=true;selectedSource="";view.ResetView();log.Clear();
+  if(!makeFem){idealized=null;SetTargets();}
+  if(inputOnly)ResetList("NX에서 부품 목록을 읽고 있습니다.");
+  SetMode();
+  tabs.Enabled=inputOnly;loadReview.Enabled=scene.Enabled=scene.Visible=open.Enabled=report.Enabled=false;
+  status.Text=inputOnly?"부품 목록 읽는 중":makeFem?"FEM 생성 중":"선택한 "+s.Targets.Length+"개 부품 이상화 중";
   active=new Job();stop.Enabled=true;poll.Start();scene.Items.Clear();
-  ClearViews(makeFem?"QUAD 메시 생성 중":"NX에서 입력 형상을 읽는 중입니다");
+  ClearViews(makeFem?"QUAD 메시 생성 중":inputOnly?"입력 형상을 읽고 있습니다":"선택한 부품을 이상화하고 있습니다");
   stats.Text=status.Text;
   ThreadPool.QueueUserWorkItem(delegate{
    Thread.CurrentThread.CurrentCulture=G.CI;string err=null;
    try{
-    Action<string> write=msg=>Post(()=>log.AppendText(msg+"\r\n"));
+    Action<string> write=msg=>{
+     if(msg.StartsWith("NX ASSY 3.7 원본 저널 실행")||msg.StartsWith("NX ASSY 3.7   /   "))return;
+     if(inputOnly&&(msg.StartsWith("실행 기록   ")||msg.StartsWith("결과 폴더   ")||msg.StartsWith("3.7   /   preview")))return;
+     Post(()=>log.AppendText(msg+"\r\n"));
+    };
     if(makeFem&&!direct)active.ExecuteFem(s,paths,write);else active.Execute(s,write);
    }catch(Exception ex){err=ex.Message;}
    Post(()=>{
-    poll.Stop();stop.Visible=false;busy=false;
+    poll.Stop();stop.Visible=false;busy=reading=false;
     loadReview.Enabled=tabs.Enabled=true;open.Enabled=Directory.Exists(active.OutputDir);
     report.Enabled=Directory.Exists(active.Dir)&&File.Exists(ReportPath());
     report.Text=inputOnly?"미리보기 보고서":"검증 보고서";
-    if(mode==Settings.Chain){idealized=active;SetTargets();}
+    if(inputOnly){FinishCatalog(err,original);live=null;SetMode();return;}
+    if(mode==Settings.Chain){
+     idealized=active;SetTargets();MarkResults();
+     int kept=active.Parts.Sum(p=>p.KeptSteps.Count);
+     if(kept>0)log.AppendText("보존한 영역 "+kept+"곳   ·   보라색으로 표시한 면과 [검증 보고서]를 확인하세요.\r\n");
+    }
     SetMode();FillResults();live=null;
     if(scene.Items.Count==0){
      view.LoadScene(null,null,null,"실행 기록을 확인하세요");

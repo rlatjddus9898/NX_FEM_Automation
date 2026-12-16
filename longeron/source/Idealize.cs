@@ -6,11 +6,13 @@ namespace Longeron {
 class Settings {
  public bool Square=true,Replace=true,Split=true,Mating=true,Prt=false,Fem=false;
  public int Position=0,Reference=0,Stage=5;
- public double StepLimit=0,Size=10,Aspect=5,Skew=45,Jac=.5,Warp=10,VolTol=2,AreaTol=5,SectionTol=50,MinEdge=.1,ThickTol=5,ShellTol=10;
+ public double StepLimit=5,Size=10,Aspect=5,Skew=45,Jac=.5,Warp=10,VolTol=2,AreaTol=5,SectionTol=50,MinEdge=.1,ThickTol=5,ShellTol=10;
  public double Density=2700,K=167,Cp=896,Young=69000,Poisson=.33;
  public string Material="Aluminum_example",Runner="",Cleaner="",Input="demo90",Output="";
  public const int Chain=0, Preview=1, Only=2, Cleaned=3, Legacy=4, FemOnly=5, Batch=6;
  public int CleanupMode=Chain;
+ public bool Catalog;
+ public string[] Targets;
  public bool Promote=true;
  public double Hole=25,Blend=25,Engraving=.6;
  public string Exclude="insert, 인서트, hscs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
@@ -31,12 +33,24 @@ class Settings {
  }
  internal Settings ForPart(string input,string output,string componentDir){
   var s=Copy();
+  s.Targets=null;s.Catalog=false;
   s.assemblyDir=ReferenceDir;s.ComponentDir=componentDir;
   s.Input=input;s.Output=output;s.Prt=false;s.Fem=false;s.Stage=CleanupMode==FemOnly?5:4;
   return s;
  }
  public void Validate(){
   G.Require(CleanupMode>=Chain&&CleanupMode<=Batch,"실행 모드 오류");
+  G.Require(!Catalog||CleanupMode==Preview,"부품 목록은 미리보기 단계에서만 읽을 수 있습니다.");
+  if(Targets!=null){
+   G.Require(Cad&&CleanupMode==Chain&&Targets.Length>0,"이상화할 부품을 선택하세요.");
+   foreach(string file in Targets){
+    G.Require(!String.IsNullOrWhiteSpace(file)&&Path.IsPathRooted(file)&&File.Exists(file),"선택한 원본 파일을 찾을 수 없습니다. "+file);
+    bool native=file.EndsWith(".prt",StringComparison.OrdinalIgnoreCase);
+    bool standalone=Targets.Length==1&&String.Equals(Path.GetFullPath(file),Path.GetFullPath(Input),StringComparison.OrdinalIgnoreCase);
+    G.Require(!file.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase)&&(standalone||native&&Input.EndsWith(".prt",StringComparison.OrdinalIgnoreCase)),
+              "이상화할 원본 부품을 확인하세요. "+file);
+   }
+  }
   G.Require(Cad||CleanupMode==Chain,"3.7 정리와 NX 저널에는 PRT나 STEP 입력이 필요합니다.");
   if(Cad&&!Python)G.Require(Input.EndsWith(".prt",StringComparison.OrdinalIgnoreCase),"STEP은 내장 3.7을 사용하세요.");
   if(CleanupMode==FemOnly)G.Require(Input.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase),"FEM 생성에는 이상화한 *_i.prt를 선택하세요.");
@@ -46,7 +60,7 @@ class Settings {
   }
   if(CleanupMode==Legacy)G.Require(System.IO.File.Exists(Cleaner)&&Cleaner.EndsWith(".vb",StringComparison.OrdinalIgnoreCase),"기존 VB 저널을 선택하세요.");
   if(StopAfterCleanup){G.Require(!Prt&&!Fem,"3.7만 실행할 때 단계별 PRT 및 FEM 옵션을 끄세요.");return;}
-  G.Require(Size>0&&StepLimit>=0&&Aspect>=1&&Skew>=0&&Skew<90&&Warp>=0&&Warp<=180&&Jac>=0&&Jac<=1&&MinEdge>0&&VolTol>=0&&AreaTol>=0&&SectionTol>=0&&ThickTol>=0&&ShellTol>=0,"설정값 범위 오류");
+  G.Require(Size>0&&StepLimit>=0&&!double.IsInfinity(StepLimit)&&Aspect>=1&&Skew>=0&&Skew<90&&Warp>=0&&Warp<=180&&Jac>=0&&Jac<=1&&MinEdge>0&&VolTol>=0&&AreaTol>=0&&SectionTol>=0&&ThickTol>=0&&ShellTol>=0,"설정값 범위 오류");
   G.Require(Reference>=0&&Reference<=2&&Position>=0&&Position<=3&&Stage>=0&&Stage<=5,"단계 및 기준 설정 오류");
   if(AssemblyRun&&CleanupMode==Chain)return;
   G.Require(Density>0&&K>0&&Cp>0&&Young>0&&Poisson> -1&&Poisson<.5,"재질 물성 범위 오류");
@@ -55,6 +69,7 @@ class Settings {
 }
 class Audit {
  public Action<string> Log;public List<string> Events=new List<string>{"operation,flange,start_mm,end_mm,station_mm,t_left_mm,t_right_mm,delta_mm3,status"};
+ public List<Tuple<int,double,double,string>> KeptSteps=new List<Tuple<int,double,double,string>>();
  public int Ramps,Merges,Review;public List<string> Warnings=new List<string>();
  public void Warn(string s){Warnings.Add(s);Log("검토  ·  "+s);}
  public void Add(string op,int i,Span p,double loc,double t,double u,double delta,string status){
@@ -105,59 +120,8 @@ partial class Model {
   }
   return m;
  }
- static void Level(Wing w,int i,Span s,double h,Settings cfg,Audit audit){
-  double diff=Math.Max(Math.Abs(s.T-h),Math.Abs(s.U-h));
-  if(diff<G.E)return;
-  if(cfg.StepLimit>0&&diff>cfg.StepLimit+G.E){
-   audit.Review++;audit.Add("step",i,s,s.A,s.T,h,0,"user limit");
-   audit.Warn("F"+(i+1)+" x="+G.F(s.A)+" mm • 지정한 단차 한계 초과");return;
-  }
-  double delta=w.Integrate(s.A,s.B,x=>h)-w.Integrate(s.A,s.B,s.H);
-  audit.Add("replace",i,s,s.A,s.T,h,delta,delta>0?"fill":"trim");audit.Merges++;
-  audit.Log("F"+(i+1)+" x="+G.F(s.A)+" ~ "+G.F(s.B)+" mm  단차 제거 → "+G.F(h)+" mm   ΔV = "+delta.ToString("0.###")+" mm³");
-  s.T=s.U=h;s.Tag="MERGED";
- }
- public Model Merge(Settings cfg,Audit audit){
-  var m=Copy();
-  for(int i=0;i<2;i++){
-   Wing w=m.W[i];var p=w.Profile;
-   // A V-notch or pointed pad has no intermediate flat. Only remove a
-   // continuous return to the same plane, not a free taper at an end.
-   if(cfg.Replace&&cfg.Square)for(int j=1;j+1<p.Count;j++){
-    if(p[j].Flat||!p[j-1].Flat)continue;
-    int first=j;while(j+1<p.Count&&!p[j+1].Flat)j++;
-    if(j+1==p.Count)break;
-    var section=p.GetRange(first-1,j-first+3);
-    if(section.Any(s=>s.Protected)||!G.Eq(section.First().U,section.Last().T))continue;
-    if(!section.Zip(section.Skip(1),Touches).All(v=>v))continue;
-    if(cfg.StepLimit>0&&section.Any(s=>Math.Abs(s.T-section[0].U)>cfg.StepLimit+G.E))continue;
-    for(int k=first;k<=j;k++)Level(w,i,p[k],section[0].U,cfg,audit);
-   }
-   w.Simplify();
-   for(int j=0;j<p.Count;j++){
-    if(!p[j].Flat)continue;
-    if(p[j].Protected||!cfg.Replace){
-     audit.Add("step",i,p[j],p[j].A,p[j].T,p[j].U,0,p[j].Protected?"protected":"disabled");continue;
-    }
-    int first=j;
-    while(j+1<p.Count&&p[j+1].Flat&&!p[j+1].Protected)j++;
-    if(first==j)continue;
-    var run=p.GetRange(first,j-first+1);
-    double h=run.Max(s=>s.T),baseT=run[0].T;
-    // Fill to the outer plane. For a local raised pad between matching,
-    // longer flanks, trim the pad instead of thickening the entire rail.
-    if(G.Eq(run.Last().T,baseT)&&run.Where(s=>G.Eq(s.T,baseT)).Sum(s=>s.B-s.A)>(run.Last().B-run[0].A)*.5)
-     h=baseT;
-    foreach(var s in run)Level(w,i,s,h,cfg,audit);
-   }
-   w.Simplify();
-  }
-  return m;
- }
  public List<double> Stations(Settings cfg,Audit audit){
-  var xs=G.Dist(W.SelectMany(w=>w.Widths.Concat(w.Profile)).Select(s=>s.A).Concat(Ribs.Select(r=>r.X)).Concat(new[]{0.0,L}));
-  for(int j=1;j<xs.Count;j++)if(xs[j]-xs[j-1]<cfg.MinEdge)audit.Warn("짧은 필수 경계 x="+G.F(xs[j-1])+" ~ "+G.F(xs[j])+" mm • 두께/접합 위치 유지");
-  audit.Log("공통 단면 "+xs.Count+"개   /   "+(cfg.Split?"솔리드 분할":"솔리드 유지, 셸에 필수 경계 적용"));return xs;
+  return SplitPlan.Structural(this,cfg,audit,out stationReasons);
  }
 }
 }

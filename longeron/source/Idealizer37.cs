@@ -93,13 +93,23 @@ partial class Job {
   Directory.CreateDirectory(dest);
   bool preview=s.CleanupMode==Settings.Preview;
   bool promote=s.Promote&&s.Input.EndsWith(".prt",StringComparison.OrdinalIgnoreCase)&&!preview;
-  var req=new {
-   input=Path.GetFullPath(s.Input), output_dir=dest, hole_mm=s.Hole, blend_mm=s.Blend, engraving_mm=s.Engraving,
-   engraving_mode="recessed",step_mm=0,workers=1,promote=promote,preview=preview,
-   exclude_text=s.Exclude, reference_dir=s.ReferenceDir
+  var req=new Dictionary<string,object>{
+   {"input",s.Input},{"output_dir",dest},{"reference_dir",s.ReferenceDir},{"workers",1},
+   {"hole_mm",s.Hole},{"blend_mm",s.Blend},{"engraving_mm",s.Engraving},{"engraving_mode","recessed"},
+   {"step_mm",0},{"promote",promote},{"preview",preview},{"exclude_text",s.Exclude}
   };
+  if(s.Catalog||s.Targets!=null){
+   // Keep reference_dir anchored to the loaded assembly, even if the first
+   // selected component is in a subfolder or another mounted directory.
+   req["selection"]=s.Catalog?"catalog":"checked";
+   req["assembly"]=s.Input;
+   req["inputs"]=s.Targets??new[]{s.Input};
+   req["input"]=s.Catalog?s.Input:s.Targets[0];
+   req["exclude_text"]="";
+  }
   File.WriteAllText(PathOf("job.json"),json.Serialize(req),G.Utf);
-  Log("NX ASSY 3.7   /   "+(preview?"후보만 검사":promote?"New Idealized Part → Promote":"복사본 또는 STEP 가져오기")+"   /   3.7 단차 처리 꺼짐");
+  if(s.Targets!=null)Log("선택 부품 "+s.Targets.Length+"개만 이상화합니다.");
+  Log("NX ASSY 3.7   /   "+(s.Catalog?"부품 목록 및 입력 형상":preview?"후보만 검사":promote?"New Idealized Part → Promote":"복사본 또는 STEP 가져오기")+"   /   3.7 단차 처리 꺼짐");
   Log("NX ASSY 3.7 원본 저널 실행 · SHA-256 "+JournalHash);
   InvokeNX("idealizer");
   Phase="3.7 결과 확인";
@@ -107,12 +117,17 @@ partial class Job {
   G.Require(File.Exists(filename),"3.7 결과 파일이 없습니다. NX Open Python 환경과 nx_runner.log를 확인하세요.");
   var result=json.Deserialize<Result37>(File.ReadAllText(filename,Encoding.UTF8));
   G.Require(result!=null&&!string.IsNullOrEmpty(result.status),"3.7 응답 형식 오류");
+  if(s.Catalog||s.Targets!=null){
+   string receipt=PathOf("job.json.selection");
+   G.Require(File.Exists(receipt)&&File.ReadAllText(receipt)==HashFile(PathOf("job.json")),"선택 부품 목록의 실행 기록이 일치하지 않습니다.");
+  }
   Log("3.7   /   "+result.status+"   /   "+result.message);
   if(InOutput(result.review)&&Path.GetFileName(result.review)=="review.nxcmp")ReviewIndex=result.review;
-  if(result.status=="partial")Log("부분 처리 • 잔여 형상과 경고를 정리 CSV에서 확인하세요.");
+  if(result.status=="partial")Log(s.Catalog?"일부 참조를 읽지 못했습니다. 읽은 부품은 선택할 수 있습니다.":"부분 처리 • 잔여 형상과 경고를 정리 CSV에서 확인하세요.");
   WriteResult37(result);
   if(s.AssemblyRun){RunAssembly(result);return;}
   G.Require(!stopRequested&&result.status!="stopped","사용자 중지 요청으로 후속 처리를 중단했습니다. 저장된 결과는 유지됩니다.");
+  if(s.Catalog){ReadCatalog(result);return;}
   G.Require(preview?result.status=="preview":result.status=="ok"||result.status=="unchanged",
    "3.7 결과 "+result.status+" • "+result.message+" • 정리 보고서 확인");
   G.Require(InOutput(result.report)&&File.Exists(result.report)&&new FileInfo(result.report).Length>0&&
