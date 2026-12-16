@@ -249,15 +249,22 @@ class TestSilhouette(unittest.TestCase):
         self.assertGreater(plan['jac'],0.)
         self.assertLessEqual(plan['aspect'],5.00001)
         self.assertEqual(len(set(plan['points'])),len(plan['points']))
-        adjacent=[set(),set()]
-        for el in plan['elements']:
+        # The 5 mm pad ends at the left wall's midsurface. Every segment
+        # of its 12 mm root must be a wall edge using the same two node IDs.
+        adjacent={'FOOT':set(),'WALL':set()}
+        for el,region in zip(plan['elements'],plan['regions']):
+            self.assertEqual(len(el),4)
             pts=[plan['points'][k] for k in el]
-            center=tuple(sum(v)/8 for v in zip(*pts))
+            center=tuple(sum(v)/4 for v in zip(*pts))
             self.assertTrue(contains(BASE+FEET,center))
-            if 2<center[1]<14 and center[2]<5:
-                adjacent[int(center[0]>0)].update(i for i in el if plan['points'][i][0]==0)
-        self.assertTrue(adjacent[0])
-        self.assertEqual(*adjacent)
+            for a,b in zip(el,el[1:]+el[:1]):
+                root=[plan['points'][k] for k in (a,b)]
+                if all(abs(x-1.5)<1.e-6 and 2.-1.e-6<=y<=14.+1.e-6
+                       and abs(z-2.5)<1.e-6 for x,y,z in root):
+                    adjacent[region].add(tuple(sorted((a,b))))
+        self.assertEqual(adjacent['FOOT'],adjacent['WALL'])
+        length=sum(abs(plan['points'][a][1]-plan['points'][b][1]) for a,b in adjacent['FOOT'])
+        self.assertAlmostEqual(length,12.)
 
     def test_rotated_prototype_and_occurrence_in_inches(self):
         a=.41

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 3.8.1 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 3.9.0 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,14 +12,16 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 3.8.1 호환 파일명
-VERSIONED_EXE = "NX_Module_3.8.1.exe"
-OLD_EXES = {"NX_Module_3.8.0.exe": "NX Module 3.8.0",
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.0 호환 파일명
+VERSIONED_EXE = "NX_Module_3.9.0.exe"
+OLD_EXES = {"NX_Module_3.8.1.exe": "NX Module 3.8.1",
+            "NX_Module_3.8.0.exe": "NX Module 3.8.0",
             "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
 EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
-RELEASE_SHA256 = "17f0e94bd08ac8db4cff48685a1c3b828a1fc934d357ca19b253df87d0330cea"
+RELEASE_SHA256 = "bce9ebf942a1c7fdb53026d97ef275882d87751d0c40b847819c07cd411ef717"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 3.8.1",
+    RELEASE_SHA256: "NX Module 3.9.0",
+    "17f0e94bd08ac8db4cff48685a1c3b828a1fc934d357ca19b253df87d0330cea": "NX Module 3.8.1",
     "4a6b25e76e39b93b0b027a465917d090b20219dd5f4830634feed5a9b5f29bfb": "NX Module 3.8.0",
     "b5384ec630fd11bf2fb0075181b01404430c6be7a9df3afc15bfb2fd238bfcca": "NX Module 3.7.8",
     "056d4d40f86ab0eb383b8efe7473cc79a3a875a50d4acf8c2b348fd48744cd4c": "기존 버전 e3659ab",
@@ -154,7 +156,7 @@ def inspect_run(exe, source):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 3.8.1 및 이전 버전 동일 폴더 검사")
+    print("NX Module 3.9.0 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")

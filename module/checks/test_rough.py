@@ -65,6 +65,47 @@ def rebuild(blocks, planes=False, axes=nx.IDENTITY, origin=(0, 0, 0),
     return grid, world
 
 
+def check_quad_connectivity(test, plan):
+    """Build a second adjacency graph from shared *pairs* of node IDs."""
+    nodes, elements = plan['points'], plan['elements']
+    test.assertTrue(elements)
+    test.assertEqual(len(nodes), len({tuple(round(x, 6) for x in p) for p in nodes}))
+    test.assertEqual(len(plan['thickness']), len(elements))
+    test.assertEqual(len(plan['regions']), len(elements))
+    test.assertTrue(all(math.isfinite(t) and t > 0 for t in plan['thickness']))
+    test.assertEqual({j for e in elements for j in e}, set(range(len(nodes))))
+    test.assertEqual(len(elements), len({tuple(sorted(e)) for e in elements}))
+    owners = {}
+    adjacent = [set() for _ in elements]
+    area = 0.
+    for i, quad in enumerate(elements):
+        test.assertEqual(len(quad), 4)
+        test.assertEqual(len(set(quad)), 4)
+        for a, b in zip(quad, quad[1:]+quad[:1]):
+            key = tuple(sorted((a, b)))
+            # A Foot attached at a wall can have a third incident element.
+            incident = owners.setdefault(key, set())
+            for j in incident:
+                adjacent[i].add(j)
+                adjacent[j].add(i)
+            incident.add(i)
+        # Independent area and winding checks on both triangles of a quad.
+        p, q, r, s = [nodes[k] for k in quad]
+        u, v, w = (nx.delta(t, p) for t in (q, r, s))
+        n1, n2 = nx.cross(u, v), nx.cross(v, w)
+        test.assertGreater(nx.dot(n1, n2), 0.)
+        area += (math.sqrt(nx.dot(n1, n1))+math.sqrt(nx.dot(n2, n2)))/2
+    test.assertAlmostEqual(plan['area'], area, delta=1.e-5)
+    reached, stack = set(), [0]
+    while stack:
+        index = stack.pop()
+        if index not in reached:
+            reached.add(index)
+            stack.extend(adjacent[index] - reached)
+    test.assertEqual(len(reached), len(elements))
+    return owners
+
+
 class TestRoughEnvelope(unittest.TestCase):
     def assert_envelope(self, grid, world):
         # Probe well inside/outside each asymmetric pad. A bounding prism of
@@ -207,30 +248,8 @@ class TestRoughEnvelope(unittest.TestCase):
         plan = nx.plan_mesh(grid, 8., None)
         self.assertAlmostEqual(grid.volume(), plan['volume'], delta=1.e-4)
         self.assertGreater(plan['jac'], 0.)
-        nodes = plan['points']
-        self.assertEqual(len(nodes), len(set(nodes)))
-        # Reach every element across full quadrilateral faces using node IDs,
-        # which also detects independently meshed feet with coincident nodes.
-        faces = ((0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4),
-                 (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7))
-        owners = {}
-        adjacent = [set() for _ in plan['elements']]
-        for i, element in enumerate(plan['elements']):
-            for face in faces:
-                key = tuple(sorted(element[k] for k in face))
-                if key in owners:
-                    j = owners[key]
-                    adjacent[i].add(j)
-                    adjacent[j].add(i)
-                else:
-                    owners[key] = i
-        reached, stack = set(), [0]
-        while stack:
-            index = stack.pop()
-            if index not in reached:
-                reached.add(index)
-                stack.extend(adjacent[index] - reached)
-        self.assertEqual(len(reached), len(adjacent))
+        self.assertEqual(set(plan['regions']), {'FLOOR', 'WALL', 'FOOT'})
+        check_quad_connectivity(self, plan)
 
 
 if __name__ == '__main__':

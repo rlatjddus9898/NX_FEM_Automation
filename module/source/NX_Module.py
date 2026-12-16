@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 3.8.1 | Hollow Box + integral Foot | Windows / NX 2007.
-One saved assembly -> one native Idealized Part -> one native structural FEM.
-Run NX_Module_3.8.1.exe or use Tools > Journal > Play on this file in NX.
+"""NX Module 3.9.0 | Hollow Box + integral Foot | Windows / NX 2007.
+One saved assembly -> one native Idealized Part -> one native 2D CQUAD4 shell FEM.
+Run NX_Module_3.9.0.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -332,7 +332,7 @@ def _temporary_load_options(options, report):
 
 
 @contextlib.contextmanager
-def load_method(session, mode, source_dir, requested_dir, report):
+def load_method(session, mode, source_dir, requested_dir, report, nested=()):
     if mode == '기존 NX 설정':
         yield
         return
@@ -347,7 +347,8 @@ def load_method(session, mode, source_dir, requested_dir, report):
             if mode == '검색 폴더':
                 dirs, flags = read('SearchDirectories')
                 paths, recurse, positions = [], [], {}
-                for folder, deep in [(requested_dir, False), (source_dir, False)] + list(zip(dirs, flags)):
+                local=[(p,False) for p in (source_dir,requested_dir)+tuple(nested)]
+                for folder, deep in local+list(zip(dirs,flags)):
                     if not folder:
                         continue
                     key = os.path.normcase(os.path.normpath(folder))
@@ -363,9 +364,11 @@ def load_method(session, mode, source_dir, requested_dir, report):
                 report.row('검색 위치', ' / '.join(x for x in (requested_dir, source_dir) if x)
                            + ' · 기존 NX 검색 폴더 %d개' % len(dirs))
                 change('SearchDirectories', (paths, recurse))
-                method = NXOpen.LoadOptions.LoadMethod.SearchDirectories
+                method = _enum_group(NXOpen,'LoadOptions','LoadMethod').SearchDirectories
+            elif mode=='같은 폴더':
+                method = _enum_group(NXOpen,'LoadOptions','LoadMethod').FromDirectory
             else:
-                method = NXOpen.LoadOptions.LoadMethod.AsSaved
+                method = _enum_group(NXOpen,'LoadOptions','LoadMethod').AsSaved
             change('ComponentLoadMethod', method)
         except Exception as exc:
             raise OptionUnavailable(mode + ' · ' + one_line(exc))
@@ -645,7 +648,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 3.8.1  |  MODULE_ASSY.prt 선택'
+    f.title = 'NX Module 3.9.0  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1277,7 +1280,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 3.8.1'
+TITLE = 'NX Module 3.9.0'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1347,7 +1350,7 @@ def settings_dialog(candidates,job,resume=False):
     label(10,174,370,'0은 자동 추정입니다. 벽체 두께를 지정하면 네 벽에 같은 값을 적용합니다.')
     label(10,189,370,'작은 홀, 모서리 라운드와 내부 세부 형상은 생략합니다.')
     label(10,210,371,'최상위 조립품을 Master로 유지합니다. CAD 저장 후 FEM 생성 여부를 확인합니다.')
-    label(10,224,371,'공유 절점 HEXA8  ·  재질과 물성은 NX에서 설정하세요.')
+    label(10,224,371,'2D QUAD4 전용  ·  셸 두께 자동 적용  ·  재질은 NX에서 설정하세요.')
     add(0x80,1,223,244,78,18,'형상 확인' if resume else '외곽 만들기',0x10001)
     add(0x80,2,308,244,72,18,'취소',0x10000)
     data=bytearray(struct.pack('<IIHhhhh',0x80c808c0,0,len(controls),0,0,390,272))
@@ -1409,38 +1412,137 @@ def solids_of(part):
     return [b for b in local_bodies(part) if b.IsSolidBody]
 
 
+def _local_parts(folder,report):
+    """Index names only. NX opens exactly the members used by the assembly."""
+    paths=[folder]
+    index=collections.defaultdict(list)
+    todo=collections.deque([folder])
+    recurse=os.path.dirname(folder)!=folder
+    seen=set()
+    while todo:
+        directory=todo.popleft()
+        key=_native_path(directory)
+        if key in seen:
+            continue
+        seen.add(key)
+        pulse(report,'입력 폴더의 참조 PRT 확인',len(seen),unit='폴더')
+        sub=[]
+        has_parts=False
+        try:
+            with os.scandir(directory) as entries:
+                for e in entries:
+                    if e.name.lower().endswith('.prt') and e.is_file():
+                        index[e.name.casefold()].append(e.path)
+                        has_parts=True
+                    elif recurse and e.is_dir(follow_symlinks=False):
+                        # Skip junctions and symbolic links into other projects.
+                        if os.name!='nt' or not getattr(e.stat(follow_symlinks=False),'st_file_attributes',0)&0x400:
+                            sub.append(e.path)
+        except OSError as exc:
+            report.row('참조 검색 제외',directory+' · '+one_line(exc))
+        if has_parts and directory!=folder:
+            paths.append(directory)
+        todo.extend(sorted(sub,key=str.casefold))
+    report.row('자동 참조','입력 폴더 '+folder+' · PRT 하위 폴더 %d개'%(len(paths)-1))
+    return paths,index
+
+
+def _check_references(part,folder,index,report):
+    # An NX session can have a component of the same name already loaded.
+    # Check actual prototypes including nested assemblies before selecting CAD.
+    root=_read(_read(part,'ComponentAssembly'),'RootComponent')
+    if root is None:
+        return
+    pending=list(root.GetChildren())
+    seen=set()
+    matches=set()
+    external=set()
+    while pending:
+        c=pending.pop()
+        if _read(c,'IsSuppressed',False):
+            continue
+        tag=_read(c,'Tag',id(c))
+        if tag in seen:
+            continue
+        seen.add(tag)
+        pulse(report,'ASSY 내부 PRT 경로 확인',len(seen),unit='개')
+        proto=c.Prototype
+        actual=_read(proto,'FullPath','')
+        if not actual:
+            raise MissingPart('하위 PRT를 찾을 수 없습니다. '+str(_read(c,'DisplayName',''))+' · '+folder)
+        if not _read(proto,'IsFullyLoaded',True):
+            raise MissingPart('참조 PRT가 부분 로드 상태입니다. '+actual)
+        choices=index.get(os.path.basename(actual).casefold(),[])
+        if choices:
+            direct=[p for p in choices if os.path.dirname(p)==folder]
+            preferred=direct or choices
+            if len(preferred)>1:
+                raise RuntimeError('여러 하위 폴더에 같은 이름의 참조 PRT가 있습니다. 사용할 파일을 입력 폴더에 두세요. '+
+                                   ' / '.join(preferred[:3]))
+            expected=preferred[0]
+            if _native_path(actual)!=_native_path(expected):
+                raise RuntimeError('같은 이름의 다른 PRT가 로드됐습니다. NX에서 해당 조립품을 닫고 다시 실행하세요. '+
+                                   '입력 폴더 파일 '+expected+' · NX 로드 파일 '+actual)
+            matches.add(actual)
+        else:
+            external.add(actual)
+        pending.extend(c.GetChildren())
+    for path in sorted(matches|external):
+        report.row('참조 PRT',path)
+    summary='PRT 자동 참조 · 입력 폴더 및 하위 %d개 · 외부 참조 %d개'%(len(matches),len(external))
+    report.row('ASSY 자동 참조',summary)
+    viewer=_read(report,'viewer')
+    if viewer is not None:
+        viewer.meta['notice']=summary
+    if external and callable(_read(report,'warn')):
+        report.warn('입력 폴더에 없는 부품 %d개는 기존 NX 참조에서 읽었습니다. %s'%(
+                    len(external),' / '.join(sorted(external)[:2])))
+
+
 def open_design(session,path,report):
     parts=session.Parts
     folder=os.path.dirname(os.path.abspath(path))
     prior=_by_path(session,path)
     if _read(prior,'IsModified',False):
         raise RuntimeError('저장하지 않은 변경이 있는 파트입니다. '+path)
+    paths,index=_local_parts(folder,report)
     problem=None
-    for mode in ('검색 폴더','기존 NX 설정','저장 당시 경로'):
+    modes=['검색 폴더','기존 NX 설정','저장 당시 경로']
+    if _read(_enum_group(NXOpen,'LoadOptions','LoadMethod'),'FromDirectory') is not None:
+        modes.insert(1,'같은 폴더')
+    for mode in modes:
         part=None
         try:
-            with load_method(session,mode,folder,'',report):
-                if prior is not None:
-                    part=_show_part(session,prior,report)
-                    verify_rows(load_rows(parts.EnsurePartsLoadedFully([part],True),report),mode,report)
-                    return part
+            with load_method(session,mode,folder,'',report,paths[1:]):
                 with _temporary_load_options(parts.LoadOptions,report) as (_,change):
-                    change('ComponentsToLoad',NXOpen.LoadOptions.LoadComponents.All)
-                    change('PartLoadOption',NXOpen.LoadOptions.LoadOption.FullyLoad)
-                    part,status=parts.OpenDisplay(path)
-                    verify_rows(load_rows(status,report),mode,report)
-                    part=ensure_copy(session,path)
+                    change('ComponentsToLoad',_enum_group(NXOpen,'LoadOptions','LoadComponents').All)
+                    change('PartLoadOption',_enum_group(NXOpen,'LoadOptions','LoadOption').FullyLoad)
+                    if prior is not None:
+                        part=_show_part(session,prior,report)
+                    else:
+                        part,status=parts.OpenDisplay(path)
+                        verify_rows(load_rows(status,report),mode,report)
+                        part=ensure_copy(session,path)
                     verify_rows(load_rows(parts.EnsurePartsLoadedFully([part],True),report),mode,report)
-                    if not part.IsFullyLoaded:
+                    if not _read(part,'IsFullyLoaded',True):
                         raise RuntimeError('어셈블리가 부분 로드 상태입니다.')
+                    _check_references(part,folder,index,report)
                     return part
-        except (MissingPart,OptionUnavailable) as exc:
+        except Exception as exc:
+            if prior is None and part is not None and not _read(part,'IsModified',False):
+                try:
+                    close_copy(part)
+                except Exception as close_error:
+                    raise RuntimeError(one_line(exc)+' · 조립품 정리 실패 '+one_line(close_error)) from exc
             if _read(exc,'nx_option_restore_error'):
                 raise
-            if prior is None and part is not None:
-                close_copy(part)
+            if not isinstance(exc,(MissingPart,OptionUnavailable)):
+                if not is_missing(_read(exc,'ErrorCode'),one_line(exc)):
+                    raise
+                exc=MissingPart(one_line(exc))
+            report.row('참조 재시도',mode+' · '+one_line(exc))
             problem=problem if isinstance(problem,MissingPart) else exc
-    raise RuntimeError('어셈블리 참조 로드 실패 · '+str(problem))
+    raise RuntimeError('어셈블리 참조 로드 실패 · 검색 시작 '+folder+' · '+str(problem))
 
 
 def find_occurrence(session,uf,comp,body):
@@ -1482,8 +1584,7 @@ def box_candidates(uf,master,model,report):
         for i,body in enumerate(bodylist):
             bname=_text(_read(body,'Name')) or 'Solid %d'%(i+1)
             score=rank_name(' '.join([labels[-1],os.path.basename(part.FullPath),bname]))
-            if score<0 and comp is not None:
-                continue
+            # Sort by likely housing role without hiding other referenced PRTs.
             try:
                 box=model.AskBoundingBox(body.Tag)
                 volume=abs(product3(delta(box[3:],box[:3])))*unit_factor(part)**3
@@ -1499,7 +1600,9 @@ def box_candidates(uf,master,model,report):
             name=child.DisplayName
             if proto is None:
                 raise RuntimeError('참조 파트가 로드되지 않았습니다. '+name)
-            visit(proto,child,labels+['%s [%d]'%(name,i+1)])
+            filename=os.path.basename(proto.FullPath)
+            label=filename if name.casefold() in (filename.casefold(),os.path.splitext(filename)[0].casefold()) else name+' · '+filename
+            visit(proto,child,labels+['%s [%d]'%(label,i+1)])
     visit(master,None,[os.path.basename(master.FullPath)])
     if not rows and not getattr(report,'viewer',None):
         raise RuntimeError('선택 가능한 Box 솔리드를 찾지 못했습니다. 참조 경로와 부품 이름을 확인하세요.')
@@ -1682,7 +1785,7 @@ class LiveReview(object):
         self.event('pair')
     def approve(self,grid,plan):
         self.meta.update(volume=grid.volume(),elements=len(plan['elements']),nodes=len(plan['points']),
-                         aspect=plan['aspect'],summary='중공 Box + 일체형 Foot · 공유 절점 HEXA8 · 물성 별도 지정')
+                         aspect=plan['aspect'],summary='2D QUAD4 · Foot 접합선 공유 모서리 %d개 · PSHELL 두께 적용'%len(plan['foot_edges']))
         reply=self.event('review',True)
         if reply.get('action') not in ('approve','cad'):
             raise StopRequested('승인 요청을 취소했습니다.')
@@ -1697,31 +1800,6 @@ def cross(a,b):
 
 def as_xyz(p):
     return (float(p.X),float(p.Y),float(p.Z))
-
-
-def axis_sign(v):
-    v=unit(v)
-    return tuple(-x for x in v) if v[max(XYZ,key=lambda i:abs(v[i]))]<0 else v
-
-
-def infer_frame(planes):
-    weights=collections.Counter()
-    vectors={}
-    for p,n,weight in planes:
-        v=axis_sign(n)
-        key=tuple(round(x,6) for x in v)
-        if dot(v,v)>.99:
-            weights[key]+=weight
-            vectors[key]=v
-    for key,_ in weights.most_common():
-        z=vectors[key]
-        for other,_ in weights.most_common():
-            v=vectors[other]
-            if abs(dot(v,z))<1.e-6:
-                y=unit(cross(z,v))
-                x=unit(cross(y,z))
-                return (x,y,z)
-    raise RuntimeError('서로 직교하는 Box 기준면을 찾지 못했습니다.')
 
 
 def product3(t):
@@ -1792,25 +1870,6 @@ def project(p, axes):
 def bounds_of(points):
     points=list(points)
     return tuple(map(min,zip(*points))),tuple(map(max,zip(*points)))
-
-
-def analytic_faces(body,model,factor,report):
-    records=[]
-    faces=list(body.GetFaces())
-    for i,face in enumerate(faces):
-        if i%50==0:
-            pulse(report,'생성된 블록 평면 확인',i,len(faces),'면')
-        kind,p,n,bb,_,_,_=model.AskFaceData(face.Tag)
-        if kind!=PLANE:
-            continue
-        vertices=[scaled(as_xyz(v),factor) for e in face.GetEdges() for v in e.GetVertices()]
-        if len(vertices)<3:
-            continue
-        low,high=bounds_of(vertices)
-        lengths=sorted(delta(high,low))
-        if lengths[1]>EPS:
-            records.append((scaled(p,factor),unit(n),lengths[1]*lengths[2],vertices))
-    return records
 
 
 # Project the selected solid along three local axes. A ray records all depths
@@ -2478,8 +2537,19 @@ def read_box(ip,bodies,model,report):
     """Recover the mesh from the actual local CAD blocks, including on resume."""
     require_shell(bodies)
     factor=unit_factor(ip)
-    records=analytic_faces(bodies[0],model,factor,report)
-    axes=infer_frame([r[:3] for r in records])
+    # NX may return a Foot first and reverse face normals after reopening.
+    # Paired wall centres define the signed X/Y axes independently of order.
+    bodies=sorted(bodies,key=lambda b:int(b.Name.rsplit('_',1)[1]))
+    def center(body):
+        pts=[as_xyz(pt) for e in body.GetEdges() for pt in e.GetVertices()]
+        lo,hi=bounds_of(pts)
+        return tuple((x+y)*.5 for x,y in zip(lo,hi))
+    x=unit(delta(center(bodies[2]),center(bodies[1])))
+    y=unit(delta(center(bodies[4]),center(bodies[3])))
+    if abs(dot(x,y))>1.e-6 or min(dot(x,x),dot(y,y))<.99:
+        raise RuntimeError('이상화 PRT의 네 벽 방향이 일치하지 않습니다.')
+    z=unit(cross(x,y))
+    axes=(x,unit(cross(z,x)),z)
     blocks=[]
     for i,body in enumerate(bodies):
         pulse(report,'Box와 Foot의 여덟 꼭짓점 확인',i,len(bodies),'개')
@@ -2570,76 +2640,265 @@ def replace_box(session,part,old,grid,model,report):
         session.DeleteUndoMark(mark,None)
 
 
-# ---------- Mapped quads swept into one shared-node, linear HEXA8 mesh ----------
+# ---------- One connected 2D shell network on the approved CAD midsurfaces ----------
+_Plate=collections.namedtuple('_Plate','axis sign lo hi thickness region layers',defaults=[()])
+
+
+def _housing(grid):
+    """Read named blocks in order: floor, X-/X+, Y-/Y+, then pads."""
+    blocks=grid.blocks
+    if len(blocks)<5 or any(name!=('SHELL' if i<5 else 'FOOT')
+                            for i,(name,p,q) in enumerate(blocks)):
+        raise RuntimeError('바닥과 네 벽의 블록 구성을 확인하세요.')
+    lo,hi=blocks[0][1:]
+    x=(lo[0],blocks[1][2][0],blocks[2][1][0],hi[0])
+    y=(lo[1],blocks[3][2][1],blocks[4][1][1],hi[1])
+    z=(lo[2],hi[2],blocks[1][2][2])
+    box=Shell(grid.axes,x,y,z)
+    for actual,expected in zip(blocks,shell_blocks(box)):
+        for p,q in zip(actual[1:],expected[1:]):
+            if max(map(abs,delta(p,q)))>EPS:
+                raise RuntimeError('바닥과 벽의 경계가 일치하지 않습니다. 원본에서 외곽을 다시 만드세요.')
+    if min(b-a for levels in box[1:] for a,b in zip(levels,levels[1:]))<=EPS:
+        raise RuntimeError('벽 또는 바닥 두께가 올바르지 않습니다.')
+    return box
+
+
+def _pad_groups(pads):
+    """Group face-connected pad pieces. Sharing a corner is insufficient."""
+    parent=list(range(len(pads)))
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]]
+            i=parent[i]
+        return i
+    for a in XYZ:
+        starts=collections.defaultdict(list)
+        for i,(_,p,q) in enumerate(pads):
+            starts[round(p[a]/EPS)].append(i)
+        for i,(_,p,q) in enumerate(pads):
+            key=round(q[a]/EPS)
+            for k in (key-1,key,key+1):
+                for j in starts.get(k,()):
+                    _,r,s=pads[j]
+                    if (abs(q[a]-r[a])<=EPS and
+                            all(min(q[b],s[b])-max(p[b],r[b])>EPS for b in XYZ if b!=a)):
+                        parent[root(j)]=root(i)
+    groups=collections.defaultdict(list)
+    for i,pad in enumerate(pads):
+        groups[root(i)].append(pad)
+    return groups.values()
+
+
+def _shell_plates(grid,target):
+    box=_housing(grid)
+    sides=(box.x,box.y)
+    low=tuple(.5*(v[0]+v[1]) for v in sides)
+    high=tuple(.5*(v[2]+v[3]) for v in sides)
+    base,floor,top=box.z
+    mid=(base+floor)*.5
+    plates=[_Plate(2,-1,low+(mid,),high+(mid,),floor-base,'FLOOR',((base,floor),))]
+    for a,v in enumerate(sides):
+        for side,t,d in ((-1,v[1]-v[0],low[a]),(1,v[3]-v[2],high[a])):
+            plates.append(_Plate(a,side,at(low+(mid,),a,d),at(high+(top,),a,d),t,'WALL'))
+    pads=[]
+    for name,p,q in grid.blocks[5:]:
+        if p[2]<top-EPS:
+            pads.append((name,p,q))
+            continue
+        # Raised lips extend the adjacent wall, keeping the aperture free.
+        matches=[]
+        for a,v in enumerate(sides):
+            b=1-a
+            for sign,d,edge0,edge1 in ((-1,low[a],v[0],v[1]),(1,high[a],v[2],v[3])):
+                overlap=min(q[a],edge1)-max(p[a],edge0)
+                if overlap>EPS:
+                    matches.append(((q[b]-p[b])*overlap/(q[a]-p[a]),a,sign,d))
+        if not matches:
+            raise RuntimeError('상단 돌출부와 벽의 접합선을 확인할 수 없습니다.')
+        _,a,sign,d=max(matches)
+        b=1-a
+        l=low[b] if p[b]<=sides[b][1]+EPS else p[b]
+        h=high[b] if q[b]>=sides[b][2]-EPS else q[b]
+        plates.append(_Plate(a,sign,at(at(p,a,d),b,l),at(at(q,a,d),b,h),q[a]-p[a],'WALL'))
+    references=[mid,top]
+    for group in _pad_groups(pads):
+        # A stepped pad is projected once with local section thicknesses.
+        # A bonded pad under the floor thickens the shared reference surface.
+        under=any(p[2]<base-EPS for _,p,q in group)
+        _,p,q=max(group,key=lambda pad:product3(delta(pad[2],pad[1])))
+        z=mid if under else min(top,max(mid,(p[2]+q[2])*.5))
+        near=min(references,key=lambda v:abs(v-z))
+        if abs(z-near)<=max(EPS,min(.025*target,.1*(floor-base))):
+            z=near
+        references.append(z)
+        for _,p,q in group:
+            # Extend the root from the outside face to the wall midsurface.
+            # At a corner retain a finite common edge even for a narrow lug.
+            l,h=list(p[:2]),list(q[:2])
+            for a,v in enumerate(sides):
+                if abs(q[a]-v[0])<=EPS:
+                    h[a]=low[a]
+                if abs(p[a]-v[3])<=EPS:
+                    l[a]=high[a]
+                if p[a]<v[3]-EPS and q[a]>v[0]+EPS:
+                    if h[a]<=low[a]+EPS:
+                        h[a]=min(high[a],low[a]+min(q[a]-p[a],low[a]-v[0]))
+                    if l[a]>=high[a]-EPS:
+                        l[a]=max(low[a],high[a]-min(q[a]-p[a],v[3]-high[a]))
+            plates.append(_Plate(2,-1,tuple(l)+(z,),tuple(h)+(z,),q[2]-p[2],'FOOT',((p[2],q[2]),)))
+    return plates
+
+
+def _plate_tiles(plates):
+    # A global set of cut lines makes each T-junction conforming. Subdivide
+    # surfaces only. There is no through-thickness sweep or outer "skin".
+    levels=[merged_levels(p[a] for plate in plates for p in (plate.lo,plate.hi)) for a in XYZ]
+    tiles={}
+    for face in plates:
+        a=face.axis
+        ranges=[]
+        for k in XYZ:
+            lo,hi=(min(range(len(levels[k])),key=lambda i:abs(levels[k][i]-p[k]))
+                   for p in (face.lo,face.hi))
+            if k!=a and hi<=lo:
+                raise RuntimeError('셸 중립면의 길이가 너무 짧습니다.')
+            ranges.append(range(lo,lo+1 if k==a else hi))
+        for cell in itertools.product(*ranges):
+            key=(a,cell)
+            if key in tiles:
+                old=tiles[key]
+                if a!=2 or face.region!='FOOT' or old.sign!=face.sign:
+                    raise RuntimeError('중복된 셸 면을 발견했습니다.')
+                # A corner lug can reach the same root from two directions.
+                # Merge overlapping Z intervals so its thickness is counted once.
+                layers=[]
+                for low,high in sorted(old.layers+face.layers):
+                    if layers and low<=layers[-1][1]+EPS:
+                        layers[-1]=(layers[-1][0],max(high,layers[-1][1]))
+                    else:
+                        layers.append((low,high))
+                tiles[key]=face._replace(thickness=sum(h-l for l,h in layers),layers=tuple(layers))
+            else:
+                tiles[key]=face
+            if len(tiles)>500000:
+                raise RuntimeError('중립면 분할 수가 50만 개를 초과합니다.')
+    return levels,tiles
+
+
+def _check_shell_edges(elements,regions,report):
+    """Require one component via complete endpoint pairs, never point contact."""
+    n=len(elements)
+    parent=list(range(n))
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]]
+            i=parent[i]
+        return i
+    owners={}
+    joints=set()
+    for i,quad in enumerate(elements):
+        if i%4096==0:
+            pulse(report,'Box와 Foot 공통 모서리 확인',i,n,'요소')
+        if len(quad)!=4 or len(set(quad))!=4:
+            raise RuntimeError('서로 다른 절점 4개가 필요한 2D QUAD4입니다.')
+        for u,v in zip(quad,quad[1:]+quad[:1]):
+            edge=(u,v) if u<v else (v,u)
+            j=owners.setdefault(edge,i)
+            if j!=i:
+                parent[root(i)]=root(j)
+                if (regions[i]=='FOOT')!=(regions[j]=='FOOT'):
+                    joints.add(edge)
+    if not n or any(root(i)!=root(0) for i in range(1,n)):
+        raise RuntimeError('2D 셸 접합선 단절 · Box와 Foot이 한 모서리의 두 절점을 모두 공유해야 합니다.')
+    if 'FOOT' in regions and not joints:
+        raise RuntimeError('Foot과 Box의 공유 모서리가 없습니다.')
+    return sorted(joints)
+
+
 def plan_mesh(grid,target,report):
     grid.validate()
     if not math.isfinite(target) or target<=0:
         raise ValueError('요소 크기는 양수여야 합니다.')
-    widths=[[y-x for x,y in zip(v,v[1:])] for v in grid.levels]
-    # Propagate sizing over shared planes. No duplicate nodes at a split.
-    if min(map(min,widths))<.001:
-        raise RuntimeError('0.001 mm 미만의 미세 구간이 있습니다.')
+    plates=_shell_plates(grid,target)
+    levels,tiles=_plate_tiles(plates)
+    widths=[[y-x for x,y in zip(v,v[1:])] for v in levels]
     steps=[[max(1,int(math.ceil(x/target-1.e-9))) for x in v] for v in widths]
+    # Share segment counts between adjoining plates, limiting in-plane aspect.
+    pairs=set()
+    for a,c in tiles:
+        b,d=(a+1)%3,(a+2)%3
+        pairs.add((b,c[b],d,c[d]))
     for iteration in range(16):
         changed=False
-        for c in sorted(grid.cells):
-            thin=min(widths[a][c[a]]/steps[a][c[a]] for a in XYZ)
-            for a in XYZ:
-                i=c[a]
-                count=int(math.ceil(widths[a][i]/(5.*thin)-1.e-8))
-                if count>steps[a][i]:
-                    steps[a][i]=count
+        for b,i,d,j in sorted(pairs):
+            thin=min(widths[b][i]/steps[b][i],widths[d][j]/steps[d][j])
+            for a,k in ((b,i),(d,j)):
+                count=int(math.ceil(widths[a][k]/(5.*thin)-1.e-8))
+                if count>steps[a][k]:
+                    steps[a][k]=count
                     changed=True
         if not changed:
             break
-    expected=sum(product3([steps[a][c[a]] for a in XYZ]) for c in grid.cells)
+    expected=sum(math.prod(steps[k][c[k]] for k in XYZ if k!=a) for a,c in tiles)
     if expected>500000:
-        raise RuntimeError('예상 HEXA8 %s개 · 한 번에 50만 개까지 처리합니다. 요소 크기와 미세 단차를 확인하세요.'%format(expected,','))
-    coords=[]
-    offsets=[]
-    for axis,levels in enumerate(grid.levels):
-        values=[]
-        offsets.append([])
-        for i,n in enumerate(steps[axis]):
-            offsets[-1].append(len(values))
-            values.extend(levels[i]+widths[axis][i]*k/n for k in range(n))
-        values.append(levels[-1])
-        coords.append(values)
+        raise RuntimeError('예상 2D QUAD4 %s개 · 50만 개까지 처리합니다. 요소 크기와 미세 단차를 확인하세요.'%format(expected,','))
     ids={}
     points=[]
     elements=[]
-    def node(x,y,z):
-        key=x,y,z
-        index=ids.get(key)
-        if index is None:
-            index=len(points)
-            ids[key]=index
-            points.append(grid.world(tuple(coords[a][key[a]] for a in XYZ)))
-        return index
-    def quad(x,y,z):
-        return (node(x,y,z),node(x+1,y,z),node(x+1,y+1,z),node(x,y+1,z))
+    regions=[]
+    thickness=[]
+    def node(cell,u,v,i,j):
+        # Canonicalize an interval end to the next interval's start.
+        pos=[]
+        for k in XYZ:
+            offset=i if k==u else j if k==v else 0
+            index=cell[k]
+            if offset and offset==steps[k][index]:
+                index+=1
+                offset=0
+            pos.append((index,offset))
+        key=tuple(pos)
+        label=ids.get(key)
+        if label is None:
+            local=tuple(levels[k][idx]+(widths[k][idx]*t/steps[k][idx] if t else 0.)
+                        for k,(idx,t) in enumerate(pos))
+            label=len(points)
+            points.append(grid.world(local))
+            ids[key]=label
+        return label
     aspect=1.
-    volume=0.
+    area=0.
     min_jac=float('inf')
-    for c in sorted(grid.cells):
-        dims=[widths[a][c[a]]/steps[a][c[a]] for a in XYZ]
-        aspect=max(aspect,max(dims)/min(dims))
-        jac=product3(dims)/8.
-        min_jac=min(jac,min_jac)
-        limits=[range(offsets[a][c[a]],offsets[a][c[a]]+steps[a][c[a]]) for a in XYZ]
-        volume+=product3(dims)*product3(list(map(len,limits)))
-        for x,y in itertools.product(*limits[:2]):
-            lower=quad(x,y,limits[2].start)
-            for z in limits[2]:
+    for (a,c),face in tiles.items():
+        u,v=(a+1)%3,(a+2)%3
+        nu,nv=steps[u][c[u]],steps[v][c[v]]
+        w,h=widths[u][c[u]],widths[v][c[v]]
+        dx,dy=w/nu,h/nv
+        area+=w*h
+        aspect=max(aspect,dx/dy,dy/dx)
+        min_jac=min(min_jac,dx*dy/4.)
+        row=[node(c,u,v,i,0) for i in range(nu+1)]
+        for j in range(nv):
+            upper=[node(c,u,v,i,j+1) for i in range(nu+1)]
+            for i in range(nu):
                 if len(elements)%2000==0:
-                    pulse(report,'QUAD 단면 스윕 준비',len(elements),expected,'요소')
-                upper=quad(x,y,z+1)
-                elements.append(lower+upper)
-                lower=upper
-    if (min_jac<=0 or aspect>5.00001 or len(elements)!=expected or
-            abs(volume/grid.volume()-1)>1.e-7):
-        raise RuntimeError('HEXA8 체적, Jacobian 또는 종횡비 검사 실패')
-    return dict(points=points,elements=elements,aspect=aspect,jac=min_jac,volume=volume)
+                    pulse(report,'2D QUAD4 중립면 분할',len(elements),expected,'요소')
+                q=(row[i],row[i+1],upper[i+1],upper[i])
+                elements.append(q if face.sign>0 else q[::-1])
+                regions.append(face.region)
+                thickness.append(round(face.thickness,6))
+            row=upper
+    del ids
+    if (not math.isfinite(area) or min_jac<=0. or aspect>5.00001 or
+            len(elements)!=expected or not thickness or min(thickness)<=0):
+        raise RuntimeError('2D QUAD4 면적, 두께 또는 종횡비 검사 실패')
+    joints=_check_shell_edges(elements,regions,report)
+    if report:
+        report.row('2D 접합 검사','단일 연결망 · Foot-Box 공유 모서리 %d개 · QUAD4 %d개 · 절점 %d개'%
+                   (len(joints),len(elements),len(points)))
+    return dict(points=points,elements=elements,thickness=thickness,regions=regions,
+                aspect=aspect,jac=min_jac,area=area,volume=grid.volume(),foot_edges=joints)
 
 
 def activate_fem(session,sf,fem,ip,report):
@@ -2681,35 +2940,90 @@ def check_solids(fem,bodies):
             opts.Dispose()
 
 
-def configure_hexa(builder):
+def configure_quad(builder,collector,name):
     cae=NXOpen.CAE
-    builder.MeshName='MODULE_HEXA8'
+    builder.MeshName=name
     builder.NewMeshOption=_enum_group(cae,'MultipleElementCreateBuilder','NewMeshType').Create
     el=builder.ElementType
-    el.DestinationCollector.ElementContainer=_read(cae.MeshCollector,'Null')
-    errors=[]
-    for dimension in ('AnySolid','SweepSolid'):
+    el.ElementDimension=_enum_group(cae,'ElementTypeBuilder','ElementType').QuadShell
+    el.ElementOrder=_enum_group(cae,'ElementTypeBuilder','ElementOrderType').Linear
+    names=list(el.GetElementTypeNames() or [])
+    # Never fall back to a triangle, a parabolic quad or a solid.
+    choices={re.sub('[^0-9A-Z]','',n.upper()):n for n in names}
+    selected=choices.get('CQUAD4') or choices.get('QUAD4')
+    if names and not selected:
+        raise RuntimeError('NX Nastran 선형 CQUAD4를 사용할 수 없습니다. '+', '.join(names[:12]))
+    el.ElementTypeName=selected or 'CQUAD4'
+    el.DestinationCollector.AutomaticMode=False
+    el.DestinationCollector.ElementContainer=collector
+
+
+def _shell_key(table):
+    if callable(_read(table,'GetPropertyCount')):
+        keys=[table.GetPropertyNameByIndex(i) for i in range(table.GetPropertyCount())]
+        by_name={re.sub('[^a-z0-9]','',k.lower()):k for k in keys}
+        for key in ('elementthickness','shellthickness','thickness','t'):
+            if key in by_name:
+                return by_name[key]
+    return 'element thickness'
+
+
+def _check_pshell(fem,prop,t):
+    table=prop.PropertyTable
+    value,unit=table.GetBaseScalarWithDataPropertyValue(_shell_key(table))
+    mm=fem.UnitCollection.FindObject('MilliMeter')
+    measured=fem.UnitCollection.Convert(unit,mm,value)
+    if not math.isfinite(measured) or abs(measured-t)>1.e-6*max(1.,t):
+        raise RuntimeError('PSHELL 두께 불일치 · %.8g mm / 계획 %.8g mm'%(measured,t))
+
+
+def _shell_collector(fem,name,t):
+    try:
+        prop=fem.PhysicalPropertyTables.CreatePhysicalPropertyTable(
+            'PSHELL','NX NASTRAN - Structural','NX NASTRAN',name,0)
+        table=prop.PropertyTable
+        key=_shell_key(table)
+        mm=fem.UnitCollection.FindObject('MilliMeter')
         try:
-            el.ElementDimension=getattr(_enum_group(cae,'ElementTypeBuilder','ElementType'),dimension)
-            el.ElementOrder=_enum_group(cae,'ElementTypeBuilder','ElementOrderType').Linear
-            names=list(el.GetElementTypeNames() or [])
-            options=[x for x in names if re.sub('[^0-9A-Z]','',x.upper()) in ('CHEXA8','HEXA8','HEX8','CHEXA')]
-            if not options and names:
-                raise RuntimeError(' / '.join(names[:12]))
-            el.ElementTypeName=options[0] if options else 'CHEXA(8)'
-            el.DestinationCollector.AutomaticMode=True
-            return
-        except Exception as exc:
-            errors.append(one_line(exc))
-    raise RuntimeError('선형 CHEXA(8) 형식을 사용할 수 없습니다. '+' · '.join(errors))
+            table.SetBaseScalarWithDataPropertyValue(key,t,mm)
+        except TypeError:
+            table.SetBaseScalarWithDataPropertyValue(key,'%.12g'%t,mm)
+        _check_pshell(fem,prop,t)
+        manager=fem.BaseFEModel.MeshManager
+        cb=manager.CreateCollectorBuilder(_read(NXOpen.CAE.MeshCollector,'Null'),'ThinShell')
+        try:
+            cb.CollectorName=name
+            cb.PropertyTable.SetNamedPropertyTablePropertyValue('Shell Property',prop)
+            result=cb.Commit()
+            if result is None:
+                raise RuntimeError('셸 컬렉터 생성 실패')
+            return result
+        finally:
+            cb.Destroy()
+    except Exception as exc:
+        raise RuntimeError('PSHELL 두께 지정 실패 · %s · %.8g mm · %s'%(name,t,one_line(exc))) from exc
+
+
+def _shell_groups(plan):
+    elements=plan['elements']
+    if not elements or len(elements)!=len(plan['thickness']) or len(elements)!=len(plan['regions']):
+        raise RuntimeError('2D 요소별 영역 또는 두께가 누락되었습니다.')
+    groups={}
+    for i,(conn,region,t) in enumerate(zip(elements,plan['regions'],plan['thickness'])):
+        if (len(conn)!=4 or len(set(conn))!=4 or min(conn)<0 or max(conn)>=len(plan['points']) or
+                not math.isfinite(t) or t<=0):
+            raise RuntimeError('CQUAD4 절점 또는 두께가 잘못되었습니다. 요소 %d'%(i+1))
+        groups.setdefault((region,round(t,6)),[]).append(i)
+    return groups
 
 
 def write_mesh(fem,plan,report):
+    groups=_shell_groups(plan)
     fe=fem.BaseFEModel
     mgr=fe.NodeElementMgr
     factor=unit_factor(fem)
     points,elements=plan['points'],plan['elements']
-    report.stage('NX CAE 절점 생성')
+    report.stage('벽·바닥·Foot 공통 절점 생성')
     builder=mgr.CreateMultipleNodeCreateBuilder(len(points))
     try:
         builder.StartLabel=1
@@ -2722,21 +3036,25 @@ def write_mesh(fem,plan,report):
         builder.Destroy()
     if len(nodes)!=len(points) or any(n.Label!=i+1 for i,n in enumerate(nodes)):
         raise RuntimeError('NX 절점 수 또는 번호가 일치하지 않습니다.')
-    report.stage('NX CAE 공유 절점 HEXA8 생성')
-    builder=mgr.CreateMultipleElementCreateBuilder(len(elements))
-    try:
-        builder.StartLabel=1
-        builder.LabelIncrement=1
-        configure_hexa(builder)
-        for i,conn in enumerate(elements):
-            if i%250==0:
-                pulse(report,'NX CAE HEXA8 생성',i,len(elements),'개')
-            builder.AddElement([nodes[j] for j in conn])
-        created=builder.CommitElements()
-        if len(created)!=len(elements):
-            raise RuntimeError('NX CAE HEXA8 생성 개수 불일치')
-    finally:
-        builder.Destroy()
+    report.stage('공유 절점 2D CQUAD4 및 영역별 PSHELL 두께 생성')
+    count=0
+    for number,((region,t),indices) in enumerate(groups.items(),1):
+        name='MODULE_%s_%04d'%(region,number)
+        collector=_shell_collector(fem,name,t)
+        builder=mgr.CreateMultipleElementCreateBuilder(len(indices))
+        try:
+            configure_quad(builder,collector,name+'_QUAD4')
+            for i in indices:
+                if count%250==0:
+                    pulse(report,'NX CAE CQUAD4 생성',count,len(elements),'개')
+                # Elements are grouped by thickness, labels stay in original order.
+                builder.AddElement([nodes[j] for j in elements[i]],i+1)
+                count+=1
+            created=builder.CommitElements()
+            if len(created)!=len(indices) or {e.Label-1 for e in created}!=set(indices):
+                raise RuntimeError('CQUAD4 생성 개수 또는 번호 불일치 · '+name)
+        finally:
+            builder.Destroy()
     fe.UpdateFemodel()
 
 
@@ -2757,23 +3075,38 @@ def verify_mesh(fem,sf,plan,report,full):
             if i%500==0:
                 pulse(report,'저장된 절점 위치 검증',i,expected[0],'개')
             xyz=scaled(as_xyz(nodes.GetNode(i+1).Coordinates),factor)
-            if max(map(abs,delta(xyz,pt)))>EPS:
+            if not all(math.isfinite(d) and abs(d)<=EPS for d in delta(xyz,pt)):
                 raise RuntimeError('조립 좌표와 절점 위치가 다릅니다. 절점 %d'%(i+1))
     finally:
         nodes.Dispose()
     elements=fe.FeelementLabelMap
     try:
-        hex_shape=_enum_group(NXOpen.CAE,'ElementTypes','Shape').Hex
+        quad=_enum_group(NXOpen.CAE,'ElementTypes','Shape').Quad
         if elements.NumElements!=expected[1]:
             raise RuntimeError('전체 요소 수 불일치')
+        seen={}
         for i,conn in enumerate(plan['elements']):
             if i%250==0:
-                pulse(report,'저장된 HEXA8 연결 검증',i,expected[1],'개')
+                pulse(report,'저장된 CQUAD4 연결과 PSHELL 두께 검증',i,expected[1],'개')
             e=elements.GetElement(i+1)
-            if e.Shape!=hex_shape or e.NumberOfCornerNodes!=8:
-                raise RuntimeError('8절점 육면체가 아닌 요소가 있습니다. 요소 %d'%(i+1))
-            if tuple(n.Label-1 for n in e.GetNodes())!=conn:
+            if e.Shape!=quad or e.NumberOfCornerNodes!=4:
+                raise RuntimeError('4절점 사각형이 아닌 요소가 있습니다. 요소 %d'%(i+1))
+            if tuple(n.Label-1 for n in e.GetNodes())!=tuple(conn):
                 raise RuntimeError('공유 절점 또는 요소 방향 불일치 · 요소 %d'%(i+1))
+            collector=e.Mesh.MeshCollector
+            key=plan['regions'][i],round(plan['thickness'][i],6)
+            if collector.Tag not in seen:
+                cb=fe.MeshManager.CreateCollectorBuilder(collector,'ThinShell')
+                try:
+                    prop=cb.PropertyTable.GetNamedPropertyTablePropertyValue('Shell Property')
+                    if prop is None:
+                        raise RuntimeError('저장된 셸에 PSHELL이 없습니다. 요소 %d'%(i+1))
+                    _check_pshell(fem,prop,key[1])
+                finally:
+                    cb.Destroy()
+                seen[collector.Tag]=key
+            if seen[collector.Tag]!=key:
+                raise RuntimeError('서로 다른 영역 또는 두께가 같은 셸 컬렉터에 있습니다. 요소 %d'%(i+1))
     finally:
         elements.Dispose()
 
@@ -2785,7 +3118,7 @@ def filenames(src):
     if ext.lower()!='.prt' or not os.path.isfile(source):
         raise ValueError('저장된 원본 NX 어셈블리(.prt) 한 개를 선택하세요.')
     if base.lower().endswith('_i'):
-        raise ValueError('원본 MODULE_ASSY.prt를 선택하세요. 기존 _i.prt는 자동으로 확인합니다.')
+        raise ValueError('원본 조립품 PRT를 선택하세요. 기존 _i.prt는 자동으로 확인합니다.')
     return source,base+'_i.prt',base+'_i.fem'
 
 
@@ -2866,12 +3199,13 @@ def confirm_cad(job,report,grid,plan,bodies,info):
     lines=['CAD 저장 및 형상 확인 완료',job['ip'],'',info,
            '외곽 치수   %.4g × %.4g × %.4g mm'%tuple(dims),
            '솔리드 %d개   ·   체적 %s mm³'%(len(bodies),format(grid.volume(),',.2f')),
-           'HEXA8 %s개   ·   절점 %s개   ·   최대 종횡비 %.2f'%(
+           'Box·Foot 공유 모서리 %d개'%len(plan['foot_edges']),
+           '2D QUAD4 %s개   ·   절점 %s개   ·   최대 종횡비 %.2f'%(
                format(len(plan['elements']),','),format(len(plan['points']),','),plan['aspect'])]
     lines.extend(report.warnings)
     lines+=['','승인하고 '+os.path.basename(job['fem'])+'을 생성하시겠습니까?',
             '아니요를 누르면 PRT만 유지합니다. NX에서 검토한 뒤 같은 원본을 다시 선택하면 됩니다.',
-            '공유 절점 방식입니다. 재질과 해석 물성은 별도로 지정하세요.']
+            'PSHELL 두께를 적용합니다. 재질과 해석 조건은 별도로 지정하세요.']
     return message('\n'.join(lines),0x124,TITLE+'  |  CAD 승인')==6
 
 
@@ -2906,7 +3240,7 @@ def run_module(session,uf,model,src,report):
     original_work=_read(session.Parts,'BaseWork')
     master=ip=fem=None
     try:
-        report.stage('원본 조립품과 하위 파트 로드')
+        report.stage('입력 폴더와 하위 폴더에서 조립품 참조 PRT 로드')
         master=open_design(session,source,report)
         if sf.IsIdealizedPart(master.Tag):
             raise ValueError('이미 이상화된 입력입니다. 원본 어셈블리를 선택하세요.')
@@ -2925,9 +3259,11 @@ def run_module(session,uf,model,src,report):
             report.saved_ip=ipath
             info='저장된 중공 Box와 Foot 재사용 · 새로 만들려면 기존 _i.prt와 _i.fem을 별도 보관하세요.'
             if viewer:
+                if readonly:
+                    info='기존 CAD 비교 전용 · 기존 FEM의 차원은 확인하지 않았습니다. 2D 재생성은 _i.fem을 별도 보관한 뒤 실행하세요.'
                 viewer.after(ip,uf,bodies,info)
                 if readonly:
-                    return dict(state='view',ip=ipath,fem=final,message='기존 결과 비교 중 · 파일을 수정하지 않았습니다.')
+                    return dict(state='view',ip=ipath,fem=final,message='기존 결과 비교 전용 · 2D 메시를 새로 만들려면 기존 _i.fem을 별도 보관하세요.')
                 viewer.choose([],job,True)
             else:
                 settings_dialog([dict(label=os.path.basename(ipath)+'   ·   솔리드 %d개'%len(bodies))],job,True)
@@ -2947,7 +3283,7 @@ def run_module(session,uf,model,src,report):
                              job.get('wall_mm',0.),job.get('floor_mm',0.)).rebuild()
             info=selected['label']+'\n'+note
             report.row('외곽 재구성',note)
-            report.stage('CAD 생성 전 공유 절점 메시 검사')
+            report.stage('CAD 생성 전 2D QUAD4 접합선 검사')
             plan_mesh(grid,job['size'],report)
             report.stage('새 Idealized Part · 원본 Master 연결')
             fem,ip=_idealized_document(session,sf,master,root_solids,temp,draft,report)
@@ -2992,7 +3328,7 @@ def run_module(session,uf,model,src,report):
         file_unchanged(source,initial)
         file_unchanged(ipath,old_ip)
         absent(session,final)
-        report.stage('승인된 Box를 NX Nastran Structural FEM에 연결')
+        report.stage('승인된 Box와 Foot의 중립면으로 2D FEM 생성')
         if fem is None:
             fem=from_approved(session,sf,ip,bodies,temp,report)
         try:
@@ -3028,7 +3364,7 @@ def run_module(session,uf,model,src,report):
             raise RuntimeError('다시 연 FEM 경로가 다릅니다.')
         activate_fem(session,sf,fem,ip,report)
         check_solids(fem,bodies)
-        report.stage('재열기 후 연결·절점·요소 검사')
+        report.stage('저장된 2D FEM 접합선·절점·두께 검사')
         verify_mesh(fem,sf,plan,report,True)
         file_unchanged(ipath,old_ip)
         file_unchanged(source,initial)
@@ -3044,13 +3380,13 @@ def run_module(session,uf,model,src,report):
             if os.path.isfile(final) and _native_path(_read(fem,'FullPath') or working_fem)==_native_path(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 3.8.1 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 3.9.0 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
         return dict(state='ok',ip=ipath,fem=final,
-            message='HEXA8 %s개  ·  절점 %s개\n재질과 물성은 NX에서 지정하세요.'%(
-                format(len(plan['elements']),','),format(len(plan['points']),',')))
+            message='2D QUAD4 %s개  ·  절점 %s개  ·  Foot 공유 모서리 %d개\n셸 두께 적용 완료 · 재질과 해석 조건은 NX에서 지정하세요.'%(
+                format(len(plan['elements']),','),format(len(plan['points']),','),len(plan['foot_edges'])))
     finally:
         # Never close unsaved documents belonging to the user's interactive session.
         visited=set()

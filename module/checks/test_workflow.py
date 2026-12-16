@@ -45,13 +45,16 @@ class Workflow(unittest.TestCase):
 
         # One open box and an integral foot. Exercise the actual shared-node planner.
         axes = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
-        cells = {(i, j, k) for i in range(1, 4) for j in range(3) for k in range(2)}
-        cells.remove((2, 1, 1))
-        cells.add((0, 1, 0))
-        self.grid = nx.Grid(axes, [[-2, 0, 2, 6, 8], [0, 2, 6, 8], [0, 2, 6]], cells)
+        self.grid = nx.grid_from_blocks(axes, [
+            ('SHELL', (0, 0, 0), (8, 8, 2)),
+            ('SHELL', (0, 0, 2), (2, 8, 6)),
+            ('SHELL', (6, 0, 2), (8, 8, 6)),
+            ('SHELL', (2, 0, 2), (6, 2, 6)),
+            ('SHELL', (2, 6, 2), (6, 8, 6)),
+            ('FOOT', (-2, 2, 0), (0, 6, 2))])
         self.blocks = [NS(Tag=100+i, IsSolidBody=True,
                           Name='MODULE_%s_%04d' % ('SHELL' if i < 5 else 'FOOT', i+1))
-                       for i in range(len(cells))]
+                       for i in range(len(self.grid.blocks))]
         self.viewer = Mock(meta={})
         self.viewer.choose.side_effect = lambda rows, job, resume: None if resume else rows[0]
         self.viewer.approve.return_value = True
@@ -140,7 +143,15 @@ class Workflow(unittest.TestCase):
         self.nx.write_mesh.assert_called_once()
         plan = self.nx.write_mesh.call_args.args[1]
         self.assertEqual(plan['volume'], self.grid.volume())
-        self.assertIn((-2, 2, 0), plan['points'])
+        # The 2 mm foot, floor and left wall share a seam at x=1, z=1.
+        self.assertIn((-2, 2, 1), plan['points'])
+        self.assertEqual(set(plan['thickness']), {2.})
+        owners = {}
+        for region, quad in zip(plan['regions'], plan['elements']):
+            self.assertEqual(len(quad), 4)
+            for a, b in zip(quad, quad[1:]+quad[:1]):
+                owners.setdefault(tuple(sorted((a, b))), set()).add(region)
+        self.assertIn({'FLOOR', 'WALL', 'FOOT'}, owners.values())
         self.assertTrue(any(call.args[-1] for call in self.nx.verify_mesh.call_args_list))
         self.assertEqual(self.final.read_bytes(), b'fem')
         self.assertEqual(self.source.read_bytes(), b'master')
@@ -159,6 +170,9 @@ class Workflow(unittest.TestCase):
         self.nx.Runner.assert_called_once()
         self.nx.replace_box.assert_called_once()
         self.nx.write_mesh.assert_called_once()
+        plan = self.nx.write_mesh.call_args.args[1]
+        self.assertEqual({len(e) for e in plan['elements']}, {4})
+        self.assertEqual(set(plan['regions']), {'FLOOR', 'WALL', 'FOOT'})
         self.assertEqual(self.fem.selected, self.blocks)
         self.assertEqual(self.ipath.read_bytes(), b'cad')
         self.assertEqual(self.source.read_bytes(), b'master')
