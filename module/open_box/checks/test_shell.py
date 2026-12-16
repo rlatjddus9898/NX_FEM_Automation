@@ -14,8 +14,13 @@ class ShellSeams(unittest.TestCase):
                    ((-2,0,0),(0,60,2))]
         grid, _ = rebuild(BASE + FEET + details)
         self.assertEqual(len(grid.blocks), 9)
-        self.assertAlmostEqual(grid.volume(), volume(BASE + FEET))
-        self.check_seams(grid)
+        # Entire left wall shifts from x=0 to x=-2 at the continuous
+        # flange, but the two left pads end at their original coordinates.
+        body = 102*60*38 - 94*50*(38-2.5)
+        pads = volume(FEET) - 2*(12*5 + 11*4)
+        self.assertAlmostEqual(grid.volume(), body + pads)
+        self.assertEqual(nx._housing(grid).z[2], 38.)
+        self.check_seams(grid, left=-.5)
 
     def test_saved_stepped_foot_and_stacked_lip_are_refused(self):
         for extra in ([((-9,5,5),(0,12,8))], [((0,0,30),(3,60,36))]):
@@ -34,12 +39,12 @@ class ShellSeams(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     nx._check_shell_edges(quads, ['WALL', 'FOOT', 'FOOT'], None)
 
-    def check_seams(self, grid, local=lambda p: p):
+    def check_seams(self, grid, local=lambda p: p, left=1.5):
         plan = nx.plan_mesh(grid, 8., None)
         owners = check_quad_connectivity(self, plan)
         points = [tuple(round(x, 4) for x in local(p)) for p in plan['points']]
         # At the five midsurfaces, these are the only valid wall planes.
-        walls = {(0, 1.5): 3., (0, 97.5): 5., (1, 2.): 4., (1, 57.): 6.}
+        walls = {(0, left): 3., (0, 97.5): 5., (1, 2.): 4., (1, 57.): 6.}
         for e, region, t in zip(plan['elements'], plan['regions'], plan['thickness']):
             pts = [points[k] for k in e]
             if region == 'WALL':
@@ -76,10 +81,10 @@ class ShellSeams(unittest.TestCase):
             self.assertEqual(cursor, high, (region, axis, fixed, z, low, high, intervals))
 
         for axis, fixed in walls:
-            bounds = (2., 57.) if axis == 0 else (1.5, 97.5)
+            bounds = (2., 57.) if axis == 0 else (left, 97.5)
             seam('FLOOR', axis, fixed, 1.25, *bounds)
         for lo, hi in FEET:
-            wall = 1.5 if lo[0] < 0 else 97.5
+            wall = left if lo[0] < 0 else 97.5
             seam('FOOT', 0, wall, hi[2]/2, max(lo[1], 2.), min(hi[1], 57.))
         self.assertEqual(min(p[0] for p in points), -12.)
         self.assertEqual(max(p[0] for p in points), 115.)

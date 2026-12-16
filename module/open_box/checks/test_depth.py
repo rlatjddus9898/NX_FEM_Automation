@@ -78,19 +78,19 @@ class FrameHeight(unittest.TestCase):
                 self.assertEqual(max(p[2] for p in plan['points']), 30.)
                 self.assertTrue(plan['foot_edges'])
 
-    def test_partial_corner_bosses_do_not_raise_a_short_body(self):
+    def test_one_corner_is_enough_to_determine_the_outer_height(self):
         for count in (1, 2, 3):
             grid, _ = rebuild(self.frame(8, count))
-            self.assertEqual(nx._housing(grid).z, (0., 2.5, 17.))
+            self.assertEqual(nx._housing(grid).z, (0., 2.5, 30.))
             self.assertEqual(len(grid.blocks), 9)
 
-    def test_rotated_upside_down_frame_ignores_taller_central_boss(self):
+    def test_rotated_upside_down_frame_keeps_height_but_removes_boss(self):
         c, s = math.cos(.44), math.sin(.44)
         axes = ((c, 0., -s), (0., -1., 0.), (-s, 0., -c))
         grid, world = rebuild(self.frame(8) + [((45, 22, 2.5), (53, 34, 52))],
                               axes=axes, origin=(140., -75., 23.))
-        self.assertTrue(in_grid(grid, world((1, 26, 29.99))))
-        self.assertFalse(in_grid(grid, world((1, 26, 30.01))))
+        self.assertTrue(in_grid(grid, world((1, 26, 51.99))))
+        self.assertFalse(in_grid(grid, world((1, 26, 52.01))))
         self.assertFalse(in_grid(grid, world((50, 25, 47))))
         self.assertEqual(len(grid.blocks), 9)
 

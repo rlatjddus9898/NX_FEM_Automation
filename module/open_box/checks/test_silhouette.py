@@ -118,7 +118,7 @@ def run_fixture(blocks,units=1,convert=lambda p:p,inverse=lambda p:p,frame=None,
 
 
 class TestSilhouette(unittest.TestCase):
-    def assert_pads(self,grid,pads):
+    def assert_pads(self,grid,pads,expected_body=BASE):
         # Each pad must be a single world-space rectangular block, even if
         # the original lug has shoulders, rounded corners or a through-slot.
         actual=[]
@@ -128,7 +128,7 @@ class TestSilhouette(unittest.TestCase):
                                            for p in itertools.product(*zip(lo,hi))))
         self.assertEqual(sorted(actual),sorted(pads))
         self.assertEqual(len(grid.blocks),5+len(pads))
-        self.assertAlmostEqual(grid.volume(),volume(BASE+pads))
+        self.assertAlmostEqual(grid.volume(),volume(expected_body+pads))
 
     def test_four_separate_lugs_and_unequal_walls(self):
         blocks=BASE+FEET
@@ -321,14 +321,16 @@ class TestSilhouette(unittest.TestCase):
         self.assertFalse(in_grid(grid,(-4,30,6)))
         self.assert_pads(grid,pads[:2])
 
-    def test_raised_rim_is_trimmed_without_dropping_lower_feet(self):
+    def test_raised_rim_sets_height_without_dropping_lower_feet(self):
         rim=[((0,0,30),(4,60,37)),((94,0,30),(100,60,37)),
              ((4,0,30),(94,5,37)),((4,53,30),(94,60,37))]
         grid,_=run_fixture(BASE+FEET+rim)
         self.assertFalse(in_grid(grid,(50,30,34)))
-        self.assertFalse(in_grid(grid,(2,30,34)))
-        self.assertTrue(in_grid(grid,(2,30,29.9)))
-        self.assert_pads(grid,FEET)
+        self.assertTrue(in_grid(grid,(2,30,36.99)))
+        self.assertFalse(in_grid(grid,(2,30,37.01)))
+        self.assertFalse(in_grid(grid,(3.1,30,34)))
+        stretched=[(lo,(x,y,37 if z==30 else z)) for lo,(x,y,z) in BASE]
+        self.assert_pads(grid,FEET,stretched)
 
     def test_l_shape_foot_becomes_one_unstepped_rectangle(self):
         extra=[((-12,14,0),(-6,20,5))]

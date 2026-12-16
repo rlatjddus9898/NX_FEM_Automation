@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 3.9.3 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 3.9.4 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One saved assembly -> one native Idealized Part -> one native 2D CQUAD4 shell FEM.
-Run NX_Module_3.9.3.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_3.9.4.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -648,7 +648,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 3.9.3  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 3.9.4  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1280,7 +1280,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 3.9.3'
+TITLE = 'NX Module 3.9.4'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1348,7 +1348,7 @@ def settings_dialog(candidates,job,resume=False):
         label(x,y,width,txt)
         add(0x81,no,x,y+13,77,15,'%g'%job.get(key,default),0x10080,0x200)
     label(10,174,370,'0은 자동 추정입니다. 벽체 두께를 지정하면 네 벽에 같은 값을 적용합니다.')
-    label(10,189,370,'본체의 단차를 모두 제거하고 Foot 하나당 사각형 하나만 만듭니다.')
+    label(10,189,370,'Foot을 제외한 본체의 최외곽선으로 Box를 만들고 각 Foot을 사각형으로 연결합니다.')
     label(10,210,371,'최상위 조립품을 Master로 유지합니다. CAD 저장 후 FEM 생성 여부를 확인합니다.')
     label(10,224,371,'2D QUAD4 전용  ·  셸 두께 자동 적용  ·  재질은 NX에서 설정하세요.')
     add(0x80,1,223,244,78,18,'형상 확인' if resume else '외곽 만들기',0x10001)
@@ -1957,22 +1957,12 @@ def _outline_views(mesh,axes,lo,hi,tol,report):
     size=OUTLINE_SAMPLES
     step=[(hi[k]-lo[k])/size for k in XYZ]
     buffers=[[[] for _ in range(size*size)] for a in XYZ]
-    limits=[{} for a in XYZ]
     for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
         if i%2048==0:
             pulse(report,'정면·측면·평면 외곽 투영',i,mesh['triangles'],'면')
         p,q,r=(project(v[k:k+3],axes) for k in (0,3,6))
         for a in XYZ:
             _project_triangle(p,q,r,a,lo,step,buffers[a])
-            # Track ends of supported planes, not individual face boundaries.
-            if max(p[a],q[a],r[a])-min(p[a],q[a],r[a])<tol*.1:
-                key=round((p[a]+q[a]+r[a])/(3*tol))
-                if key not in limits[a]:
-                    limits[a][key]=[list(p),list(p)]
-                l,h=limits[a][key]
-                for k in XYZ:
-                    l[k]=min(l[k],p[k],q[k],r[k])
-                    h[k]=max(h[k],p[k],q[k],r[k])
     views=[]
     for a,buffer in enumerate(buffers):
         rows=[]
@@ -1989,7 +1979,7 @@ def _outline_views(mesh,axes,lo,hi,tol,report):
             uvw[(a+2)%3]=(idx//size+.5)/size
             rows.append((uvw,hits))
         views.append(rows)
-    return views,limits
+    return views
 
 
 def _median(values):
@@ -2043,6 +2033,10 @@ def _opening(views,lo,hi,spans):
         for sign in (1,-1):
             gap=0.
             for hits in central:
+                # Looking through two opposite walls is not evidence of the
+                # open end, even if a long Foot extends the projection.
+                if len(hits)>=4:
+                    continue
                 lower=max(0.,min(1.,(hits[0]-start)/length))
                 upper=max(0.,min(1.,(end-hits[-1])/length))
                 support,air=(lower,upper) if sign>0 else (upper,lower)
@@ -2088,6 +2082,8 @@ def _edge_depths(rows,side,lo,hi,tol,floor=False):
     width=hi-lo
     near=[d for d in outer if abs(d-limit)<.43*width]
     level=_peak(near,tol,side=side)
+    if level is None and not floor:
+        level=_peak(outer,tol,side=side)
     if level is None:
         level=limit
     paired=[]
@@ -2121,57 +2117,14 @@ def _edge_depths(rows,side,lo,hi,tol,floor=False):
     return level,None
 
 
-def _frame_top(mesh,axes,sides,base,rim,tol,report):
-    """Recover tall corner posts even when they fall between projection rays."""
-    spans=[sides[i+1][0]-sides[i][0] for i in (0,2)]
-    if min(spans)<=tol:
-        return rim
-    # A common plane must cover real area near all four corners, not just
-    # have a large bounding box (a rib or two diagonal bosses can do that).
-    corners=[]
-    for i,j in itertools.product((0,1),(2,3)):
-        cuts=[]
-        for k in (i,j):
-            edge=sides[k][0]
-            sign=1 if k%2==0 else -1
-            cuts.extend(((k//2,edge,sign),(k//2,edge+sign*.1*spans[k//2],-sign)))
-        corners.append(cuts)
-    areas=collections.defaultdict(lambda:[0.]*4)
-    levels={}
-    for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
-        if i%4096==0:
-            pulse(report,'네 모서리의 뼈대 높이 확인',i,mesh['triangles'],'면')
-        tri=[project(v[k:k+3],axes) for k in (0,3,6)]
-        low,high=bounds_of(tri)
-        if low[2]-rim<.5*(rim-base)-tol or high[2]-low[2]>tol:
-            continue
-        h=sum(p[2] for p in tri)/3.
-        key=round(h/tol)
-        for k,cuts in enumerate(corners):
-            poly=tri
-            for a,level,side in cuts:
-                poly=clip(poly,a,level,side)
-                if len(poly)<3:
-                    break
-            if len(poly)>=3:
-                area=.5*abs(sum(cross(delta(p,poly[0]),delta(q,poly[0]))[2]
-                                 for p,q in zip(poly[1:],poly[2:])))
-                if area>tol*tol:
-                    areas[key][k]+=area
-                    levels[key]=h
-    # Ignore specks on fillets and tiny raised lettering.
-    min_area=max(16*tol*tol,.0001*spans[0]*spans[1])
-    return max([rim]+[levels[k] for k,v in areas.items() if min(v)>=min_area])
-
-
-def rough_shell(mesh,report,wall_mm=0.,floor_mm=0.):
-    """Infer a five-block open housing without requiring any original wall pairs."""
+def _wall_seed(mesh,report,wall_mm,floor_mm):
+    """Use repeated sections only to locate the Foot roots and infer gauges."""
     if any(t<0 or not math.isfinite(t) for t in (wall_mm,floor_mm)):
         raise ValueError('벽체·바닥 두께는 0 이상의 유한한 수여야 합니다.')
     basis=outline_frame(mesh,report)
     lo,hi=_outline_bounds(mesh,basis,report)
     tol=max(.005,max(abs(v) for v in lo+hi)*3.e-7)
-    views,limits=_outline_views(mesh,basis,lo,hi,tol,report)
+    views=_outline_views(mesh,basis,lo,hi,tol,report)
     spans=[_broad_span(views,lo,hi,a) for a in XYZ]
     up,sign,score=_opening(views,lo,hi,spans)
     if score<.08:
@@ -2221,69 +2174,31 @@ def rough_shell(mesh,report,wall_mm=0.,floor_mm=0.):
     fallback=min(fallback,.22*min(widths))
     estimates=[]
     dims=[]
-    wall_ends=[]
     for k,(pos,thick) in enumerate(sides):
         if not wall_mm and thick is None:
             estimates.append('벽%d'%(k+1))
         t=wall_mm or thick or fallback
         inside=pos+(t if k%2==0 else -t)
         dims.extend([pos,inside] if k%2==0 else [inside,pos])
-        a=order[k//2]
-        # A manual thickness may shift the new inner wall. Infer original
-        # height from the measured side so overrides never change the outline.
-        measured=pos+((thick or t) if k%2==0 else -(thick or t))
-        key=round(measured*(sign if k>=2 else 1)/tol)
-        if key in limits[a]:
-            w=limits[a][key]
-            wall_ends.append(sign*w[int(sign>0)][up])
-    # Every wall terminates at the same height. Drop partial raised lips.
-    if score>=.08 and len(wall_ends)>=3:
-        end=sorted(wall_ends)[(len(wall_ends)-1)//2]
-        if .6*(spans[up][1]-spans[up][0])<end-base<height-tol:
-            top=end
-    # Even if there is a boss on every wall, only a small portion of the
-    # perimeter will have that height. Read the common rim from the top view.
-    if score>=.08:
-        rim=[]
-        for uv,hits in views[up]:
-            xy=[(lo[a]+uv[a]*(hi[a]-lo[a]))*(sign if i else 1)
-                for i,a in enumerate(order[:2])]
-            if not all(sides[2*i][0]-tol<=v<=sides[2*i+1][0]+tol for i,v in enumerate(xy)):
-                continue
-            if not any(abs(xy[i//2]-pos)<=min(t or fallback,.15*min(widths))+tol
-                       for i,(pos,t) in enumerate(sides)):
-                continue
-            h=sign*(hits[-1] if sign>0 else hits[0])
-            if h-base>.6*(spans[up][1]-spans[up][0]):
-                rim.append(h)
-        level=_peak(rim,tol,.5) if len(rim)>=8 else None
-        if level is not None and level<top-tol:
-            top=level
-    if score>=.08 and height>=1.5*(top-base)-tol:
-        supported=_frame_top(mesh,axes,sides,base,top,tol,report)
-        if supported>top+tol:
-            report.row('뼈대 높이','연속 턱 %.5g mm · 네 모서리 공통 높이 %.5g mm 적용'%
-                       (top-base,supported-base))
-            top=supported
     if bottom is not None and bottom>=top-base-tol:
         bottom=None
     if bottom is None and not floor_mm:
         estimates.append('바닥')
     z=(base,base+(floor_mm or bottom or min(fallback,.2*(top-base))),top)
     shell=Shell(axes,tuple(dims[:4]),tuple(dims[4:]),z)
-    if any(b-a<=EPS for levels in shell[1:] for a,b in zip(levels,levels[1:])):
-        raise RuntimeError('벽 또는 바닥 두께가 본체 크기를 초과합니다. 입력값을 줄이거나 0으로 설정하세요.')
     if estimates:
         report.warn('두께 추정 적용 · '+', '.join(estimates)+' · 치수를 확인하고 필요하면 직접 입력하세요.')
     def reason(manual,value):
         return '입력' if manual else ('측정' if value is not None else '추정')
-    report.row('치수 확인','전체 높이 %.6g mm · 바닥 위 높이 %.6g mm · 바닥 %.6g mm (%s)'%
-               (z[2]-z[0],z[2]-z[1],z[1]-z[0],reason(floor_mm,bottom)))
+    report.row('바닥 두께','%.6g mm (%s)'%(z[1]-z[0],reason(floor_mm,bottom)))
     report.row('벽 두께',' / '.join('벽%d %.6g mm (%s)'%
                (i+1,abs(dims[2*i+1]-dims[2*i]),reason(wall_mm,t))
                for i,(pos,t) in enumerate(sides)))
     report.row('외곽 판정','개방 방향 점수 %.3f · 직접 입력 벽 %g / 바닥 %g mm'%(score,wall_mm,floor_mm))
-    return shell
+    # A single high pin is allowed to set overall height but must not
+    # reclassify mid-height side features of the main housing as feet.
+    body_height=min(height,spans[up][1]-spans[up][0])
+    return shell,body_height
 
 
 def shell_blocks(shell):
@@ -2405,7 +2320,7 @@ def _side_rectangles(patch,a,side,level,box,tol,strip_flange=True):
                     for face in patch:
                         outer.add(face)
                     for group in outer.groups():
-                        yield from _side_rectangles(group,a,side,level,box,tol,False)
+                        yield from _side_rectangles(group,a,side,side*cutoff,box,tol,False)
             continue
         p,q=[0.,0.,lo[2]],[0.,0.,end]
         p[b],q[b]=l,h
@@ -2419,33 +2334,154 @@ def _contact(p,q,r,s,tol):
     return min(gaps)>=-tol and sum(g>tol for g in gaps)>=2
 
 
-def foot_blocks(shell,mesh,report):
-    """Rebuild a single cuboid per mounting pad, with no extra layers."""
-    tol=max(.015,max(abs(v) for v in mesh['bounds'])*3.e-7)
-    levels=(shell.x,shell.y,shell.z)
+def _foot_patches(seed,body_height,mesh,report,tol):
+    """Separate connected mounting patches before measuring any final limits."""
+    levels=seed[1:]
+    base=seed.z[0]
+    probe=seed._replace(z=(base,seed.z[1],base+body_height))
     patches=[Patches(a,v[i],sign,tol) for a,v in enumerate(levels[:2])
              for i,sign in ((0,-1),(-1,1))]
-    patches.append(Patches(2,shell.z[0],-1,tol))
+    patches.append(Patches(2,base,-1,tol))
     for i,values in enumerate(struct.iter_unpack('<9f',mesh['data'])):
         if i%1024==0:
-            pulse(report,'하부 장착부의 사각형 외곽 확인',i,mesh['triangles'],'면')
-        tri=[project(values[k:k+3],shell.axes) for k in (0,3,6)]
+            pulse(report,'하부 장착부와 본체 분리',i,mesh['triangles'],'면')
+        tri=[project(values[k:k+3],seed.axes) for k in (0,3,6)]
         for group in patches:
             group.add(tri)
-    base=shell.z[0]
+
     sides=[]
     underside=[]
+    masked=set()
+    masks=[]
+    # A shoulder may be triangulated separately from its supporting pad,
+    # with no common vertices along the contact. Keep it with that pad
+    # only if it starts at the pad top and has no direct wall connection.
+    detached=[]
     for group in patches:
+        a,side=group.axis,group.side
         for patch in group.groups():
-            if group.axis==2:
-                lo,hi=bounds_of(itertools.chain.from_iterable(patch))
-                # Require an actual bonded area below the floor.
-                if (min(delta(hi,lo))>tol and abs(hi[2]-base)<=tol and
-                    all(min(hi[k],v[-1])-max(lo[k],v[0])>tol and
-                        hi[k]-lo[k]<.85*(v[-1]-v[0]) for k,v in enumerate(levels[:2]))):
-                    underside.append((lo,at(hi,2,base)))
+            lo,hi=bounds_of(itertools.chain.from_iterable(patch))
+            root=group.level
+            cap=hi[2]
+            if a==2:
+                if not (min(delta(hi,lo))>tol and abs(hi[2]-base)<=tol and
+                        all(min(hi[k],v[-1])-max(lo[k],v[0])>tol and
+                            hi[k]-lo[k]<.85*(v[-1]-v[0]) for k,v in enumerate(levels[:2]))):
+                    continue
+                underside.append((lo,at(hi,2,base)))
             else:
-                sides.extend(_side_rectangles(patch,group.axis,group.side,group.level,shell,tol))
+                pads=list(_side_rectangles(patch,a,side,root,probe,tol))
+                if not pads:
+                    if side*((lo[a] if side>0 else hi[a])-root)>tol:
+                        detached.append((a,side,lo,hi,patch))
+                    continue
+                # A continuous low flange is part of the housing. Only the
+                # separate pads extending past its edge qualify as Feet.
+                root=min((q[a] if side<0 else p[a] for p,q in pads),key=lambda x:side*x)
+                sides.extend((p,q,a,side) for p,q in pads)
+                pad_top=max(q[2] for p,q in pads)
+                if (cap>base+.72*body_height+tol and
+                        any(abs(v[a]-root)<=tol and v[2]>pad_top+tol
+                            for v in itertools.chain.from_iterable(patch))):
+                    # A tall extension bonded directly to the wall belongs
+                    # to the housing. A post sitting only on a Foot does not.
+                    cap=pad_top
+            # Suppress the actual patch, including any stepped shoulders.
+            # Another protrusion directly above a pad remains independent.
+            for v in itertools.chain.from_iterable(patch):
+                # A wrapping pad can extend around a corner exactly on the
+                # nominal wall plane. Its transverse tip is still pad material.
+                wraps=(a!=2 and (v[1-a]<levels[1-a][0]-tol or
+                                 v[1-a]>levels[1-a][-1]+tol or v[2]<base-tol))
+                distance=side*(v[a]-root)
+                if (distance>tol or (wraps and distance>=-tol)) and v[2]<=cap+tol:
+                    masked.add(v)
+            masks.append((a,side,root,lo,at(hi,2,cap)))
+    for a,side,lo,hi,patch in detached:
+        if any(a==k and side==s and abs(lo[2]-q[2])<=tol and
+               all(p[j]-tol<=lo[j] and hi[j]<=q[j]+tol for j in (0,1))
+               for p,q,k,s in sides):
+            masked.update(itertools.chain.from_iterable(patch))
+            masks.append((a,side,levels[a][0 if side<0 else -1],lo,hi))
+    return sides,underside,masked,masks
+
+
+def _body_limits(mesh,axes,masked,masks,tol,report,body,factor):
+    """Min/max of the non-Foot geometry in the component's own frame."""
+    lo=[float('inf')]*3
+    hi=[-float('inf')]*3
+    def include(p):
+        for a,t in enumerate(p):
+            if t<lo[a]:
+                lo[a]=t
+            if t>hi[a]:
+                hi[a]=t
+    # Do not resample these vertices. Even one narrow line can set a bound.
+    for i,v in enumerate(struct.iter_unpack('<3f',mesh['data'])):
+        if i%16384==0:
+            pulse(report,'Foot 제외 최외곽 좌표 확인',i,mesh['triangles']*3,'점')
+        p=project(v,axes)
+        if p not in masked:
+            include(p)
+    # The original CAD edge endpoints supplement tessellation, especially
+    # on thin ledges. Curved and closed edges are also covered by the facets.
+    edges=_read(body,'GetEdges')
+    if callable(edges):
+        try:
+            edges=edges()
+        except Exception:
+            edges=()
+        for i,edge in enumerate(edges):
+            if i%512==0:
+                pulse(report,'원본 모서리 끝점 대조',i,len(edges),'개')
+            try:
+                points=[project(scaled(as_xyz(v),factor),axes) for v in edge.GetVertices()]
+            except Exception:
+                continue
+            for p in points:
+                if not all(map(math.isfinite,p)) or all(lo[k]<=p[k]<=hi[k] for k in XYZ):
+                    continue
+                if not any(side*(p[a]-root)>=-tol and
+                           all(l[k]-tol<=p[k]<=h[k]+tol for k in XYZ)
+                           for a,side,root,l,h in masks):
+                    include(p)
+    if any(not math.isfinite(h-l) or h-l<=EPS for l,h in zip(lo,hi)):
+        raise RuntimeError('Foot을 제외한 본체의 최외곽선을 확인할 수 없습니다.')
+    return lo,hi
+
+
+def _outer_box(seed,lo,hi,report):
+    # Preserve the measured or entered gauges. Only the inner faces move
+    # when a gauge changes. Never reduce an exterior dimension to fit it.
+    def walls(a,levels):
+        return (lo[a],lo[a]+(levels[1]-levels[0]),hi[a]-(levels[3]-levels[2]),hi[a])
+    z=(lo[2],lo[2]+(seed.z[1]-seed.z[0]),hi[2])
+    shell=Shell(seed.axes,walls(0,seed.x),walls(1,seed.y),z)
+    if any(b-a<=EPS for levels in shell[1:] for a,b in zip(levels,levels[1:])):
+        raise RuntimeError('벽 또는 바닥 두께가 본체 크기를 초과합니다. 입력값을 줄이거나 0으로 설정하세요.')
+    report.row('Foot 제외 최외곽','X %.6g ~ %.6g / Y %.6g ~ %.6g / Z %.6g ~ %.6g mm'%
+               (lo[0],hi[0],lo[1],hi[1],lo[2],hi[2]))
+    return shell
+
+
+def _attached_feet(shell,side_pads,bottom_pads,tol,report):
+    levels=shell[1:]
+    sides=[]
+    underside=[]
+    for p,q,a,side in side_pads:
+        root=levels[a][0 if side<0 else -1]
+        if side<0:
+            q=at(q,a,root)
+        else:
+            p=at(p,a,root)
+        if q[a]-p[a]>tol:
+            sides.append((p,q))
+    for p,q in bottom_pads:
+        if shell.z[0]-p[2]>tol:
+            underside.append((p,at(q,2,shell.z[0])))
+    hidden=len(side_pads)+len(bottom_pads)-len(sides)-len(underside)
+    if hidden:
+        report.warn('본체 최외곽 안에 포함된 장착부 후보 %d개는 별도로 돌출시키지 않았습니다.'%hidden)
     # Prefer the lateral mounting outline where a single pad is visible
     # from two sides or below the floor. Never stack competing rectangles.
     def area(pair):
@@ -2484,6 +2520,15 @@ def foot_blocks(shell,mesh,report):
     if shifts:
         report.warn('Foot의 미세 단차를 단순화했습니다. 최대 위치 차이 %.4g mm'%max(shifts))
     return result
+
+
+def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.):
+    seed,height=_wall_seed(mesh,report,wall_mm,floor_mm)
+    tol=max(.015,max(abs(v) for v in mesh['bounds'])*3.e-7)
+    sides,under,masked,masks=_foot_patches(seed,height,mesh,report,tol)
+    lo,hi=_body_limits(mesh,seed.axes,masked,masks,tol,report,body,factor)
+    shell=_outer_box(seed,lo,hi,report)
+    return shell,_attached_feet(shell,sides,under,tol,report)
 
 
 def grid_from_blocks(axes,blocks):
@@ -2576,14 +2621,13 @@ class Runner(object):
         part=body.OwningPart
         factor=unit_factor(part)
         frame=occurrence_frame(self.master,self.uf,occ,part)
-        self.report.mesh_label='직사각형 본체 치수 추정'
+        self.report.mesh_label='본체 방향과 장착부 위치 확인'
         mesh=capture_mesh(part,self.uf,self.report,[body])
         _solid_position(self.uf,body,mesh,factor)
         if _read(occ,'IsOccurrence',False):
             moved=transform_mesh(mesh,frame,self.report,True) if frame is not None else mesh
             _solid_position(self.uf,occ,moved,unit_factor(self.master))
-        shell=rough_shell(mesh,self.report,self.wall_mm,self.floor_mm)
-        feet=foot_blocks(shell,mesh,self.report)
+        shell,feet=outer_model(mesh,self.report,self.wall_mm,self.floor_mm,body,factor)
         if not feet:
             self.report.warn('하부 Foot을 찾지 못했습니다. 승인 전 장착부 위치를 확인하세요.')
         placed=positioned_shell(shell,frame)
@@ -2600,7 +2644,7 @@ def dimension_info(grid):
     # is smaller than the overall frame height by exactly the floor depth.
     box=_housing(grid)
     x,y,z=box.x,box.y,box.z
-    return ('Box %.6g × %.6g mm · 전체 높이 %.6g mm · Foot %d개'
+    return ('Foot 제외 본체 %.6g × %.6g mm · 전체 높이 %.6g mm · Foot %d개'
             '\n바닥 두께 %.6g mm · 바닥 위 벽 높이 %.6g mm'
             '\n벽 두께 X− / X+ / Y− / Y+   %.6g / %.6g / %.6g / %.6g mm'%
             (x[3]-x[0],y[3]-y[0],z[2]-z[0],len(grid.blocks)-5,
@@ -3238,7 +3282,7 @@ def from_approved(session,sf,ip,bodies,temp,report):
 def confirm_cad(job,report,grid,plan,bodies,info):
     dims=sorted((v[-1]-v[0] for v in grid.levels),reverse=True)
     lines=['CAD 저장 및 형상 확인 완료',job['ip'],'',info,
-           '외곽 치수   %.4g × %.4g × %.4g mm'%tuple(dims),
+           'Foot 포함 전체 치수   %.4g × %.4g × %.4g mm'%tuple(dims),
            '솔리드 %d개   ·   체적 %s mm³'%(len(bodies),format(grid.volume(),',.2f')),
            'Foot 공유 모서리 %d개'%len(plan['foot_edges']),
            '2D QUAD4 %s개   ·   절점 %s개   ·   최대 종횡비 %.2f'%(
@@ -3322,7 +3366,7 @@ def run_module(session,uf,model,src,report):
             file_unchanged(source,initial)
             report.row('선택',selected['label'])
             root_solids=[find_occurrence(session,uf,selected['comp'],b) for b in selected['bodies']]
-            report.stage('단차와 돌출부를 제외한 직사각형 Box 계산')
+            report.stage('Foot을 제외한 본체의 최외곽선 계산')
             grid,note=Runner(master,uf,model,root_solids,report,
                              job.get('wall_mm',0.),job.get('floor_mm',0.)).rebuild()
             info=note+'\n'+selected['label']
@@ -3338,7 +3382,7 @@ def run_module(session,uf,model,src,report):
             ref=_verify_master(session,sf,ip,master,source,staged,report)
             ensure_copy(session,staged)
             old=solids_of(ip)
-            report.stage('단차 없는 직사각형 Box와 사각 Foot 생성')
+            report.stage('최외곽 직사각형 Box와 사각 Foot 생성')
             bodies=replace_box(session,ip,old,grid,model,report)
             blank_master(ref,report)
             _verify_master(session,sf,ip,master,source,staged,report)
@@ -3424,7 +3468,7 @@ def run_module(session,uf,model,src,report):
             if os.path.isfile(final) and _native_path(_read(fem,'FullPath') or working_fem)==_native_path(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 3.9.3 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 3.9.4 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise

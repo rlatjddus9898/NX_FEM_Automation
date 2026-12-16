@@ -167,23 +167,25 @@ class TestRoughEnvelope(unittest.TestCase):
                 self.assertFalse(in_grid(grid, (10, 30, -depth/2)))
                 self.assertTrue(in_grid(grid, (1, 30, 29)))
 
-    def test_tall_divider_does_not_raise_entire_housing(self):
+    def test_tall_divider_sets_height_without_retaining_internal_plate(self):
         grid, world = rebuild(BASE + FEET + [((50, 0, 2.5), (53, 60, 58))])
         self.assert_envelope(grid, world)
-        self.assert_floor_and_opening(grid, 30)
+        self.assert_floor_and_opening(grid, 58)
         self.assertFalse(in_grid(grid, (51, 30, 40)))
         for x, y in ((1, 30), (99, 30), (25, 1), (25, 59)):
-            self.assertTrue(in_grid(grid, (x, y, 29.5)))
-            self.assertFalse(in_grid(grid, (x, y, 30.5)))
+            self.assertTrue(in_grid(grid, (x, y, 57.99)))
+            self.assertFalse(in_grid(grid, (x, y, 58.01)))
 
     def test_upper_boss_and_side_fins_are_not_feet(self):
         details = [((-7, 19, 16), (0, 26, 25)), ((100, 23, 12), (108, 26, 30)),
                    ((35, -7, 21), (38, 0, 26)), ((42, 60, 18), (47, 65, 23))]
         grid, world = rebuild(BASE + FEET + details)
-        self.assert_envelope(grid, world)
-        for lo, hi in details:
-            center = tuple((a+b)/2 for a, b in zip(lo, hi))
-            self.assertFalse(in_grid(grid, world(center)))
+        self.assertEqual(len(grid.blocks), 9)
+        for point in ((-6.99, 35, 29), (107.99, 35, 29), (50, -6.99, 29), (50, 64.99, 29)):
+            self.assertTrue(in_grid(grid, world(point)))
+        for point in ((-7.01, 35, 2), (108.01, 35, 2), (50, -7.01, 2), (50, 65.01, 2)):
+            self.assertFalse(in_grid(grid, world(point)))
+        self.assertFalse(in_grid(grid, world((50, 30, 20))))
         plan = nx.plan_mesh(grid, 8., None)
         self.assertTrue(plan['foot_edges'])
         check_quad_connectivity(self, plan)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 3.9.3 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 3.9.4 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,18 +12,20 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.3 호환 파일명
-VERSIONED_EXE = "NX_Module_3.9.3.exe"
-OLD_EXES = {"NX_Module_3.9.2.exe": "NX Module 3.9.2",
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.4 호환 파일명
+VERSIONED_EXE = "NX_Module_3.9.4.exe"
+OLD_EXES = {"NX_Module_3.9.3.exe": "NX Module 3.9.3",
+            "NX_Module_3.9.2.exe": "NX Module 3.9.2",
             "NX_Module_3.9.1.exe": "NX Module 3.9.1",
             "NX_Module_3.9.0.exe": "NX Module 3.9.0",
             "NX_Module_3.8.1.exe": "NX Module 3.8.1",
             "NX_Module_3.8.0.exe": "NX Module 3.8.0",
             "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
 EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
-RELEASE_SHA256 = "247a3f05fa066d2a42fd8e0bd182da1b58fc9a74598f417af12aca9713d13b92"
+RELEASE_SHA256 = "4ef52cd1092e1bd969720b1cd7eabe7ddbbc8a0a7ef504478fb767487bb0527b"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 3.9.3",
+    RELEASE_SHA256: "NX Module 3.9.4",
+    "247a3f05fa066d2a42fd8e0bd182da1b58fc9a74598f417af12aca9713d13b92": "NX Module 3.9.3",
     "103f05ed2e6327ac3ba8da6f8727cc0318de1783ee829b48dd1b96a00c8884d5": "NX Module 3.9.2",
     "d0a52cda0bc6a95b46087f235126fd0db54fd92b08b81d694326056e1be66475": "NX Module 3.9.1",
     "bce9ebf942a1c7fdb53026d97ef275882d87751d0c40b847819c07cd411ef717": "NX Module 3.9.0",
@@ -162,7 +164,7 @@ def inspect_run(exe, source):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 3.9.3 및 이전 버전 동일 폴더 검사")
+    print("NX Module 3.9.4 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")
