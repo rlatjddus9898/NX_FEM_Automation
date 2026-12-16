@@ -1,4 +1,4 @@
-"""Set NX Module 3.8.0 window captions and Windows file details, preserving layout."""
+"""Set NX Module 3.8.1 window captions and Windows file details, preserving layout."""
 import hashlib
 import struct
 
@@ -6,7 +6,7 @@ import struct
 # original unsigned e3659ab launcher, including the version-resource layout.
 BASE = 'e34a5f6bd1faac6722863b264421ff2aaa1196db176d44db2ad9f81e5809f709'
 START, SIZE = 2553920, 207861
-VERSION = '3.8.0'
+VERSION = '3.8.1'
 FILENAME = 'NX_Module_' + VERSION + '.exe'
 
 
@@ -35,15 +35,15 @@ def versioned(data):
     put(0x16ac6a, 'NX Module 3.7  |  원본 MODULE_ASSY.prt 한 개 선택'.encode(),
         ('NX Module ' + VERSION + ' | 원본 MODULE_ASSY.prt 한 개 선택').encode())
 
-    # The Go launcher's five legacy input slots remain in place. The journal
-    # reads only element size. Give the slots and actions accurate captions.
+    # Keep the launcher layout. Reuse its two zero-default fields for optional
+    # housing dimensions. Field names on the wire remain step_mm and pocket_mm.
     for offset, old, new in (
         (0x160f9f, '홀 최대 지름', '홀 입력 무시'),
         (0x160a7f, '블렌드 반경', '블렌드 무시'),
         (0x15fc9c, '음각 깊이', '음각 무시'),
-        (0x15fca9, '단차 높이', '단차 무시'),
-        (0x15fcb6, '포켓 깊이', '포켓 무시'),
-        (0x1687a0, '0인 항목은 제거하지 않습니다.', '외곽 모드 · 요소 크기만 적용'),
+        (0x15fca9, '단차 높이', '벽체 두께'),
+        (0x15fcb6, '포켓 깊이', '바닥 두께'),
+        (0x1687a0, '0인 항목은 제거하지 않습니다.', '벽·바닥 두께 0은 자동 추정'),
         (0x160abf, '이상화 시작', '외곽 만들기'),
         (0x160acf, '이상화 결과', '외곽 솔리드'),
         (0x16c260, '오른쪽은 이상화 PRT의 솔리드입니다. 두 화면에서 외곽과 내부 공간을 확인하세요.',
@@ -53,7 +53,7 @@ def versioned(data):
 
     # RT_VERSION #1 (0409). Do not move the resource, its sibling icons, or manifest.
     base = 0x2bfec0
-    fixed = struct.pack('<4H', 8, 3, 0, 0)  # HIWORD/LOWORD version: 3.8.0.0
+    fixed = struct.pack('<4H', 8, 3, 0, 1)  # HIWORD/LOWORD version: 3.8.1.0
     put(base + 0x30, struct.pack('<4H', 7, 3, 1, 7) * 2, fixed * 2)
 
     def strings(version, filename, product):

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 3.8.0 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 3.8.1 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,13 +12,15 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 3.8.0 호환 파일명
-VERSIONED_EXE = "NX_Module_3.8.0.exe"
-OLD_EXE = "NX_Module_3.7.8.exe"
-EXE_NAMES = (VERSIONED_EXE, EXE, OLD_EXE)
-RELEASE_SHA256 = "4a6b25e76e39b93b0b027a465917d090b20219dd5f4830634feed5a9b5f29bfb"
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.8.1 호환 파일명
+VERSIONED_EXE = "NX_Module_3.8.1.exe"
+OLD_EXES = {"NX_Module_3.8.0.exe": "NX Module 3.8.0",
+            "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
+EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
+RELEASE_SHA256 = "17f0e94bd08ac8db4cff48685a1c3b828a1fc934d357ca19b253df87d0330cea"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 3.8.0",
+    RELEASE_SHA256: "NX Module 3.8.1",
+    "4a6b25e76e39b93b0b027a465917d090b20219dd5f4830634feed5a9b5f29bfb": "NX Module 3.8.0",
     "b5384ec630fd11bf2fb0075181b01404430c6be7a9df3afc15bfb2fd238bfcca": "NX Module 3.7.8",
     "056d4d40f86ab0eb383b8efe7473cc79a3a875a50d4acf8c2b348fd48744cd4c": "기존 버전 e3659ab",
     "a4a73d8aaaf80a519d50a814a88c0218f6e1752d70056382ea9d1da6f276db88": "입력 폴더 우선 참조 버전",
@@ -54,7 +56,8 @@ def check_exe(exe):
     build = ALLOWED_BUILDS.get(fingerprint)
     alias = exe.name.casefold() == EXE.casefold()
     current = exe.name.casefold() == VERSIONED_EXE.casefold() and fingerprint == RELEASE_SHA256
-    previous = exe.name.casefold() == OLD_EXE.casefold() and build == "NX Module 3.7.8"
+    previous = any(exe.name.casefold() == name.casefold() and build == version
+                   for name, version in OLD_EXES.items())
     if build is None or not (alias or current or previous):
         raise ValueError("검사 대상과 파일명 또는 SHA-256이 다릅니다. 실행을 중단했습니다.")
     result = subprocess.run([str(exe), "--self-test"], cwd=str(exe.parent),
@@ -151,7 +154,7 @@ def inspect_run(exe, source):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 3.8.0 및 이전 버전 동일 폴더 검사")
+    print("NX Module 3.8.1 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")

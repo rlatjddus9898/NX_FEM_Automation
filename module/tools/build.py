@@ -6,7 +6,7 @@ from pathlib import Path
 import tokenize
 
 from update_reference import HEADER, ORIGINAL, journal, sha
-from version_label import FILENAME, SIZE, START, versioned
+from version_label import FILENAME, SIZE, START, VERSION, versioned
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'source' / 'NX_Module.py'
@@ -47,7 +47,8 @@ def build(base):
 def verify():
     data = (ROOT / FILENAME).read_bytes()
     if ((ROOT / ALIAS).read_bytes() != data or journal(data) != packed_source()
-            or FILENAME.encode('utf-16le') not in data or b'NX Module 3.8.0  |  CAD Review' not in data):
+            or FILENAME.encode('utf-16le') not in data or ('NX Module '+VERSION+'  |  CAD Review').encode() not in data
+            or any(label.encode() not in data for label in ('벽체 두께','바닥 두께','벽·바닥 두께 0은 자동 추정'))):
         raise ValueError('Release, alias, version or journal mismatch')
     expected = ''.join(sha(data) + '  ' + name + '\n' for name in (FILENAME, ALIAS))
     if (ROOT / 'SHA256SUMS').read_text() != expected:

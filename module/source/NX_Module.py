@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 3.8.0 | Hollow Box + integral Foot | Windows / NX 2007.
+"""NX Module 3.8.1 | Hollow Box + integral Foot | Windows / NX 2007.
 One saved assembly -> one native Idealized Part -> one native structural FEM.
-Run NX_Module_3.8.0.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_3.8.1.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -645,7 +645,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 3.8.0  |  MODULE_ASSY.prt 선택'
+    f.title = 'NX Module 3.8.1  |  MODULE_ASSY.prt 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1277,7 +1277,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 3.8.0'
+TITLE = 'NX Module 3.8.1'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1338,10 +1338,13 @@ def settings_dialog(candidates,job,resume=False):
     label(10,27,365,'저장된 이상화 파트에서 FEM만 생성합니다.' if resume else 'Box를 선택하세요. 같은 부품도 조립 위치별로 구분됩니다.')
     add(0x83,100,10,42,370,85,'',0x00b10101,0x200)
     fields=[('size',101,10,135,105,'목표 요소 크기 (mm)',8.0)]
+    if not resume:
+        fields.extend([('wall_mm',105,135,135,100,'벽체 두께 (mm)',0.),
+                       ('floor_mm',106,250,135,100,'바닥 두께 (mm)',0.)])
     for key,no,x,y,width,txt,default in fields:
         label(x,y,width,txt)
         add(0x81,no,x,y+13,77,15,'%g'%job.get(key,default),0x10080,0x200)
-    label(10,174,370,'Box의 네 벽과 바닥 두께를 읽고 일체형 Foot의 외곽을 단순화합니다.')
+    label(10,174,370,'0은 자동 추정입니다. 벽체 두께를 지정하면 네 벽에 같은 값을 적용합니다.')
     label(10,189,370,'작은 홀, 모서리 라운드와 내부 세부 형상은 생략합니다.')
     label(10,210,371,'최상위 조립품을 Master로 유지합니다. CAD 저장 후 FEM 생성 여부를 확인합니다.')
     label(10,224,371,'공유 절점 HEXA8  ·  재질과 물성은 NX에서 설정하세요.')
@@ -1648,6 +1651,13 @@ class LiveReview(object):
             raise ValueError('목표 요소 크기를 확인하세요.')
         job['size']=size
         if not resume:
+            # The existing desktop launcher serializes the two zero-default
+            # numeric controls with the original field names.
+            for field,wire in (('wall_mm','step_mm'),('floor_mm','pocket_mm')):
+                value=float(reply.get(wire,0.))
+                if not math.isfinite(value) or value<0:
+                    raise ValueError('벽체·바닥 두께를 확인하세요.')
+                job[field]=value
             index=int(reply['index'])
             if not 0<=index<len(rows) or not self.meta['candidates'][index]['ids']:
                 raise RuntimeError('선택된 Box의 미리보기와 원본이 일치하지 않습니다.')
@@ -1770,9 +1780,7 @@ class Grid(object):
             raise RuntimeError('면으로 이어지지 않는 솔리드가 있습니다. Box 선택과 접합면을 확인하세요.')
 
 
-# The analytic faces determine the dimensions. Facets are used only to locate
-# exterior protrusions, including pads with rounded tips or mounting holes.
-Plane = collections.namedtuple('Plane', 'axis value lo hi')
+# The original silhouette is measured in prototype coordinates in mm.
 Shell = collections.namedtuple('Shell', 'axes x y z')
 IDENTITY = ((1.,0.,0.), (0.,1.,0.), (0.,0.,1.))
 
@@ -1791,7 +1799,7 @@ def analytic_faces(body,model,factor,report):
     faces=list(body.GetFaces())
     for i,face in enumerate(faces):
         if i%50==0:
-            pulse(report,'Box 원본 평면 읽기',i,len(faces),'면')
+            pulse(report,'생성된 블록 평면 확인',i,len(faces),'면')
         kind,p,n,bb,_,_,_=model.AskFaceData(face.Tag)
         if kind!=PLANE:
             continue
@@ -1805,144 +1813,304 @@ def analytic_faces(body,model,factor,report):
     return records
 
 
-def plane_table(records,axes):
-    rows=[[],[],[]]
-    for point,normal,weight,vertices in records:
-        axis=max(XYZ,key=lambda a:abs(dot(axes[a],normal)))
-        if abs(dot(axes[axis],normal))<1.-1.e-9:
+# Project the selected solid along three local axes. A ray records all depths
+# so the outer contour and material thickness can be estimated independently.
+# Each ray has one vote regardless of the number of CAD faces or facet density.
+OUTLINE_SAMPLES=35
+
+
+def outline_frame(mesh,report):
+    """Area-weighted facet directions, including rotated and fragmented parts."""
+    bins={}
+    for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
+        if not i%4096:
+            pulse(report,'전체 외곽의 주 방향 추정',i,mesh['triangles'],'면')
+        normal=cross(delta(v[3:6],v[:3]),delta(v[6:],v[:3]))
+        area=math.sqrt(dot(normal,normal))
+        if area<1.e-12:
             continue
-        lo,hi=bounds_of(project(p,axes) for p in vertices)
-        rows[axis].append(Plane(axis,dot(point,axes[axis]),lo,hi))
-    return rows
+        if normal[max(XYZ,key=lambda a:abs(normal[a]))]<0:
+            normal=scaled(normal,-1.)
+        key=tuple(round(n/area,2) for n in normal)
+        acc=bins.setdefault(key,[0.,0.,0.,0.])
+        acc[0]+=area
+        for j in XYZ:
+            acc[j+1]+=normal[j]
+    if not bins:
+        raise RuntimeError('선택한 바디의 표시 삼각형에 유효 면적이 없습니다.')
+    ranked=sorted(bins.values(),reverse=True)[:60]
+    z=unit(ranked[0][1:])
+    # Prefer an orthogonal family. For inclined walls use the projection of
+    # the largest remaining family into the transverse plane.
+    vectors=[unit(row[1:]) for row in ranked[1:]]
+    x=next((v for v in vectors if abs(dot(z,v))<.015),None)
+    if x is None:
+        x=next((v for v in vectors if abs(dot(z,v))<.85),
+               min(IDENTITY,key=lambda v:abs(dot(v,z))))
+    y=unit(cross(z,x))
+    return unit(cross(y,z)),y,z
 
 
-def overlap(a,b,k):
-    return max(0.,min(a.hi[k],b.hi[k])-max(a.lo[k],b.lo[k]))
+def _outline_bounds(mesh,axes,report):
+    lo=[float('inf')]*3
+    hi=[-float('inf')]*3
+    for i,(x,y,z) in enumerate(struct.iter_unpack('<3f',mesh['data'])):
+        if i%16384==0:
+            pulse(report,'외곽 범위 확인',i,mesh['triangles']*3,'점')
+        for a,(u,v,w) in enumerate(axes):
+            q=u*x+v*y+w*z
+            if q<lo[a]:
+                lo[a]=q
+            if q>hi[a]:
+                hi[a]=q
+    if any(not math.isfinite(h-l) or h-l<=EPS for l,h in zip(lo,hi)):
+        raise RuntimeError('선택한 Box의 3차원 외곽 범위를 확인하세요.')
+    return lo,hi
 
 
-def span(face,k):
-    return face.hi[k]-face.lo[k]
+def _project_triangle(p,q,r,a,lo,step,buffer):
+    """Rasterize a triangle in a local orthographic view, retaining depth."""
+    b,c=(a+1)%3,(a+2)%3
+    u=(p[b]-lo[b])/step[b]-.5
+    v=(p[c]-lo[c])/step[c]-.5
+    s,t=(q[b]-p[b])/step[b],(q[c]-p[c])/step[c]
+    m,n=(r[b]-p[b])/step[b],(r[c]-p[c])/step[c]
+    det=s*n-m*t
+    if abs(det)<1.e-10:
+        return
+    size=OUTLINE_SAMPLES
+    left=max(0,math.ceil(u+min(0,s,m)-1.e-8))
+    right=min(size-1,math.floor(u+max(0,s,m)+1.e-8))
+    bottom=max(0,math.ceil(v+min(0,t,n)-1.e-8))
+    top=min(size-1,math.floor(v+max(0,t,n)+1.e-8))
+    if left>right or bottom>top:
+        return
+    du,dv=q[a]-p[a],r[a]-p[a]
+    for j in range(bottom,top+1):
+        for i in range(left,right+1):
+            x=((i-u)*n-(j-v)*m)/det
+            y=((j-v)*s-(i-u)*t)/det
+            if x>=-1.e-8 and y>=-1.e-8 and x+y<=1.+1.e-8:
+                buffer[size*j+i].append(p[a]+du*x+dv*y)
 
 
-def wall_pair(walls,floor,axis,side):
-    """Match a long inner and outer face on one side of the floor."""
-    other=1-axis
-    width=span(floor,axis)
-    edge=(floor.lo if side<0 else floor.hi)[axis]
-    contacts=[]
-    for face in walls:
-        dist=(face.value-edge)*side
-        if dist<-.12*width or dist>.45*width:
-            continue
-        depth=face.hi[2]-floor.value
-        height=min(span(face,2),depth)
-        across=overlap(face,floor,other)/span(floor,other)
-        if height>EPS and height>=.45*depth and across>=.36:
-            # Prefer faces extending across the housing over short ribs and pad ends.
-            contacts.append((across*height,dist,face))
-    best=None
-    ranked=sorted(contacts,reverse=True)[:16]
-    for wi,di,inner in ranked:
-        for wo,do,outer in ranked:
-            if not EPS<do-di<.4*width or overlap(inner,outer,2)<=EPS:
+def _outline_views(mesh,axes,lo,hi,tol,report):
+    size=OUTLINE_SAMPLES
+    step=[(hi[k]-lo[k])/size for k in XYZ]
+    buffers=[[[] for _ in range(size*size)] for a in XYZ]
+    limits=[{} for a in XYZ]
+    for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
+        if i%2048==0:
+            pulse(report,'정면·측면·평면 외곽 투영',i,mesh['triangles'],'면')
+        p,q,r=(project(v[k:k+3],axes) for k in (0,3,6))
+        for a in XYZ:
+            _project_triangle(p,q,r,a,lo,step,buffers[a])
+            # Track ends of supported planes, not individual face boundaries.
+            if max(p[a],q[a],r[a])-min(p[a],q[a],r[a])<tol*.1:
+                key=round((p[a]+q[a]+r[a])/(3*tol))
+                if key not in limits[a]:
+                    limits[a][key]=[list(p),list(p)]
+                l,h=limits[a][key]
+                for k in XYZ:
+                    l[k]=min(l[k],p[k],q[k],r[k])
+                    h[k]=max(h[k],p[k],q[k],r[k])
+    views=[]
+    for a,buffer in enumerate(buffers):
+        rows=[]
+        for idx,depths in enumerate(buffer):
+            if not depths:
                 continue
-            score=min(wi,wo)/(1.+8.*abs(di)/width)
-            if best is None or score>best[0]:
-                best=(score,inner,outer)
-    return best
+            depths.sort()
+            hits=[depths[0]]
+            for v in depths[1:]:
+                if v-hits[-1]>tol:
+                    hits.append(v)
+            uvw=[0.]*3
+            uvw[(a+1)%3]=(idx%size+.5)/size
+            uvw[(a+2)%3]=(idx//size+.5)/size
+            rows.append((uvw,hits))
+        views.append(rows)
+    return views,limits
 
 
-def shell_candidates(rows,axes):
-    # Try every possible opening direction. An outside bottom has to support
-    # most of the floor, which rules out mounting lugs below a raised housing.
-    horizontal=sorted(rows[2],key=lambda p:span(p,0)*span(p,1),reverse=True)
-    for floor in horizontal[:16]:
-        area=span(floor,0)*span(floor,1)
-        if area<=EPS:
+def _median(values):
+    return sorted(values)[len(values)//2]
+
+
+def _peak(values,tol,ratio=.08,side=0):
+    """Dominant depth of a visible surface. A gentle taper has no single peak."""
+    if not values:
+        return None
+    bins=collections.defaultdict(list)
+    for v in values:
+        bins[round(v/tol)].append(v)
+    group=max(bins.values(),key=lambda items:(len(items),side*items[0]))
+    if len(group)<ratio*len(values):
+        return None
+    return _median(group)
+
+
+def _central(rows,a):
+    return [hits for pos,hits in rows if all(.18<pos[k]<.82 for k in XYZ if k!=a)]
+
+
+def _broad_span(views,lo,hi,a):
+    """Approximate limits of the full-width body, independent of tall feet/ribs."""
+    size=OUTLINE_SAMPLES
+    profile=[0.]*size
+    for k in XYZ:
+        if a==k:
             continue
-        below=[(overlap(p,floor,0)*overlap(p,floor,1),p.value)
-               for p in horizontal if p.value<floor.value-EPS]
-        below=[(support,z) for support,z in below if support>.48*area]
-        if not below:
-            continue
-        pairs=[wall_pair(rows[a],floor,a,side) for a in (0,1) for side in (-1,1)]
-        if not all(pairs):
-            continue
-        extents=[]
-        for low,high in (pairs[:2],pairs[2:]):
-            extents.append((low[2].value,low[1].value,high[1].value,high[2].value))
-        x,y=extents
-        if x[2]<=x[1]+EPS or y[2]<=y[1]+EPS:
-            continue
-        # Common top of the walls. Include a narrow flat rim above a chamfer.
-        rim=sorted(p.hi[2] for pair in pairs for p in pair[1:])[4]
-        depth=rim-floor.value
-        if depth<=EPS:
-            continue
-        heights=[p.value for p in horizontal if rim-EPS<=p.value<=rim+.15*depth
-                 and max(overlap(p,floor,a)/span(floor,a) for a in (0,1))>.65]
-        top=max(heights+[rim])
-        for support,bottom in sorted(below,reverse=True)[:4]:
-            z=(bottom,floor.value,top)
-            score=area*min(p[0] for p in pairs)*min(1.,support/area)
-            yield score,Shell(axes,x,y,z)
+        for pos,hits in views[k]:
+            profile[int(pos[a]*size)]+=(hits[-1]-hits[0])/(hi[k]-lo[k])
+    threshold=.55*max(profile)
+    rows=[i for i,v in enumerate(profile) if v>=threshold]
+    # For a forest of columns only the floor may be continuous. A narrow
+    # band alone is insufficient evidence to trim the rest of the housing.
+    if len(rows)<size/4:
+        return lo[a],hi[a]
+    step=(hi[a]-lo[a])/size
+    return lo[a]+rows[0]*step,lo[a]+(rows[-1]+1)*step
 
 
-def check_cavity(shell,inside):
-    """Probe material at several locations so a hole or internal rib is harmless."""
-    x,y,z=shell.x,shell.y,shell.z
-    def lerp(v,t):
-        return v[1]+t*(v[2]-v[1])
-    def solid(u,v,w):
-        p=tuple(sum(d[i]*k for d,k in zip(shell.axes,(u,v,w))) for i in XYZ)
-        return inside(p)
-    sample=(.21,.47,.76)
-    points=[(lerp(x,u),lerp(y,v)) for u in sample for v in sample]
-    # Probe just inside the rim too. A closed brick or a lid must not become
-    # an open side simply because the inner faces are parallel.
-    if any(sum(solid(u,v,lerp(z,t)) for u,v in points)>3 for t in (.73,.995)):
-        return False
-    for t in (.18,.82):
-        if sum(solid(u,v,z[0]+t*(z[1]-z[0])) for u,v in points)<5:
-            return False
-    # An outer surface is required on the underside. This rejects shallow
-    # pocket bottoms that happen to span a large fraction of the base.
-    if sum(solid(u,v,z[0]-.02*(z[1]-z[0])) for u,v in points)>3:
-        return False
-    for axis,w in enumerate((x,y)):
-        for a,b in ((w[0],w[1]),(w[2],w[3])):
-            for t in (.18,.82):
-                count=0
-                for s in sample:
-                    u,v=lerp(x,s),lerp(y,s)
-                    if axis==0:
-                        u=a+t*(b-a)
-                    else:
-                        v=a+t*(b-a)
-                    count+=solid(u,v,lerp(z,.54))
-                if not count:
-                    return False
-    return True
-
-
-def find_shell(records,inside,report):
-    basis=infer_frame([r[:3] for r in records])
-    options=[]
-    for i in XYZ:
+def _opening(views,lo,hi,spans):
+    # Look for a broad cap at one end and free space at the opposite end.
+    # Holes, bosses and ribs only affect rays passing directly through them.
+    scores=[]
+    for a in XYZ:
+        start,end=spans[a]
+        length=end-start
+        central=_central(views[a],a)
         for sign in (1,-1):
-            z=scaled(basis[i],sign)
-            x=basis[(i+1)%3]
-            axes=(x,unit(cross(z,x)),z)
-            options.extend(shell_candidates(plane_table(records,axes),axes))
-    seen=set()
-    for score,shell in sorted(options,key=lambda r:-r[0]):
-        if shell in seen:
+            gap=0.
+            for hits in central:
+                lower=max(0.,min(1.,(hits[0]-start)/length))
+                upper=max(0.,min(1.,(end-hits[-1])/length))
+                support,air=(lower,upper) if sign>0 else (upper,lower)
+                gap+=max(0.,air-support-.10)
+            scores.append((gap/(OUTLINE_SAMPLES*.64)**2,-length,sign,a))
+    score,_,sign,a=max(scores)
+    if score<.08:
+        # Very dense or capped parts: choose the broadest base, with the
+        # principal axis pointing upwards unless a near-base flange suggests
+        # the other end. Do not refuse an otherwise usable silhouette.
+        a=min(XYZ,key=lambda k:spans[k][1]-spans[k][0])
+        sign=1
+        ends=[0.,0.]
+        for k in XYZ:
+            if k==a:
+                continue
+            for pos,hits in views[k]:
+                if pos[a]<.25 or pos[a]>.75:
+                    ends[int(pos[a]>.75)]+=(hits[-1]-hits[0])/(hi[k]-lo[k])
+        if ends[1]>1.04*ends[0]:
+            sign=-1
+    return a,sign,score
+
+
+def _edge_depths(rows,side,lo,hi,tol):
+    outer=[hits[0] if side<0 else hits[-1] for hits in rows]
+    limit=lo if side<0 else hi
+    width=hi-lo
+    near=[d for d in outer if abs(d-limit)<.43*width]
+    level=_peak(near,tol,side=side)
+    if level is None:
+        level=limit
+    widths=[]
+    for hits in rows:
+        if len(hits)<2:
             continue
-        seen.add(shell)
-        pulse(report,'원본 벽 4면과 바닥 두께 검증',len(seen),unit='후보')
-        if check_cavity(shell,inside):
-            return shell
-    raise RuntimeError('개방된 Box의 안팎 벽 4쌍과 바닥 두께를 확인할 수 없습니다. 일체형 Box 솔리드를 선택하세요.')
+        edge,inner=(hits[0],hits[1]) if side<0 else (hits[-1],hits[-2])
+        if abs(edge-level)<2*tol and tol<abs(edge-inner)<.32*width:
+            widths.append(abs(inner-edge))
+    thick=_peak(widths,tol,.16)
+    if len(widths)<max(3,.035*len(rows)):
+        thick=None
+    return level,thick
+
+
+def rough_shell(mesh,report,wall_mm=0.,floor_mm=0.):
+    """Infer a five-block open housing without requiring any original wall pairs."""
+    if any(t<0 or not math.isfinite(t) for t in (wall_mm,floor_mm)):
+        raise ValueError('벽체·바닥 두께는 0 이상의 유한한 수여야 합니다.')
+    basis=outline_frame(mesh,report)
+    lo,hi=_outline_bounds(mesh,basis,report)
+    tol=max(.005,max(abs(v) for v in lo+hi)*3.e-7)
+    views,limits=_outline_views(mesh,basis,lo,hi,tol,report)
+    spans=[_broad_span(views,lo,hi,a) for a in XYZ]
+    up,sign,score=_opening(views,lo,hi,spans)
+    if score<.08:
+        report.warn('개구부 방향이 불명확해 넓은 면을 바닥으로 가정했습니다. 승인 전 방향을 확인하세요.')
+    # Cyclic permutation and a paired reversal keep the frame right-handed.
+    order=((up+1)%3,(up+2)%3,up)
+    axes=(basis[order[0]],scaled(basis[order[1]],sign),scaled(basis[up],sign))
+    central=_central(views[up],up) or [h for _,h in views[up]]
+    start,end=spans[up]
+    base,bottom=_edge_depths(central,-sign,start,end,tol)
+    base*=sign
+    top=hi[up] if sign>0 else -lo[up]
+    height=top-base
+    if height<2*tol:
+        raise RuntimeError('본체 높이가 외곽 측정 공차보다 작습니다.')
+    # Sample relative to the broad housing; long underside supports and
+    # narrow dividers can extend far beyond its true height.
+    def fraction(pos):
+        coordinate=lo[up]+pos[up]*(hi[up]-lo[up])
+        return ((coordinate-start) if sign>0 else (end-coordinate))/(end-start)
+    sides=[]
+    for a in order[:2]:
+        rows=[hits for pos,hits in views[a] if .33<fraction(pos)<.84]
+        high=[hits for pos,hits in views[a] if .84<=fraction(pos)<.97]
+        pair=[]
+        for s in (-1,1):
+            q,t=_edge_depths(rows,s,lo[a],hi[a],tol)
+            # Wide mounting pads may cover most of a short housing. A
+            # consistent inner wall at the rim separates pads from the wall.
+            if len(high)>=OUTLINE_SAMPLES//2:
+                edge,thin=_edge_depths(high,s,lo[a],hi[a],tol)
+                if (thin and t and (q-edge)*s>tol and
+                        abs((q-s*t)-(edge-s*thin))<=2*tol):
+                    q,t=edge,thin
+            pair.append((q,t))
+        if a==order[1] and sign<0:
+            pair=[(-q,t) for q,t in pair[::-1]]
+        sides.extend(pair)
+    widths=[sides[k+1][0]-sides[k][0] for k in (0,2)]
+    known=[t for q,t in sides if t is not None and t<.4*min(widths)]
+    nominal=min(.03*min(widths),height*.15)
+    # Geometric fallback for unseen faces. Never represent this as a
+    # measured thickness; show the assumption before the user approves FEM.
+    fallback=_median(known) if known else (bottom or nominal)
+    fallback=min(fallback,.22*min(widths))
+    estimates=[]
+    dims=[]
+    wall_ends=[]
+    for k,(pos,thick) in enumerate(sides):
+        if not wall_mm and thick is None:
+            estimates.append('벽%d'%(k+1))
+        t=wall_mm or thick or fallback
+        inside=pos+(t if k%2==0 else -t)
+        dims.extend([pos,inside] if k%2==0 else [inside,pos])
+        a=order[k//2]
+        key=round(inside*(sign if k>=2 else 1)/tol)
+        if key in limits[a]:
+            w=limits[a][key]
+            wall_ends.append(sign*w[int(sign>0)][up])
+    # Keep a raised lip as a separate outline above the main wall height.
+    if score>=.08 and len(wall_ends)>=3:
+        end=_median(wall_ends)
+        if .6*(spans[up][1]-spans[up][0])<end-base<.96*height:
+            top=end
+    if bottom is None and not floor_mm:
+        estimates.append('바닥')
+    z=(base,base+(floor_mm or bottom or min(fallback,.2*(top-base))),top)
+    shell=Shell(axes,tuple(dims[:4]),tuple(dims[4:]),z)
+    if any(b-a<=EPS for levels in shell[1:] for a,b in zip(levels,levels[1:])):
+        raise RuntimeError('벽 또는 바닥 두께가 본체 크기를 초과합니다. 입력값을 줄이거나 0으로 설정하세요.')
+    if estimates:
+        report.warn('두께 추정 적용 · '+', '.join(estimates)+' · 치수를 확인하고 필요하면 직접 입력하세요.')
+    report.row('외곽 판정','개방 방향 점수 %.3f · 직접 입력 벽 %g / 바닥 %g mm'%(score,wall_mm,floor_mm))
+    return shell
 
 
 def shell_blocks(shell):
@@ -2098,7 +2266,7 @@ def patch_blocks(patch,axis,side,level,tol,inside):
 
 
 def foot_blocks(shell,mesh,report,inside):
-    # STL positions are ABS millimetres (single precision); snap to analytic
+    # STL positions are ABS millimetres (single precision); snap to housing
     # housing planes before combining adjacent pads to avoid artificial slivers.
     tol=max(.015,max(abs(v) for v in mesh['bounds'])*3.e-7)
     limits=(shell.x,shell.y,shell.z)
@@ -2111,24 +2279,55 @@ def foot_blocks(shell,mesh,report,inside):
         for group in patches:
             group.add(tri)
     blocks=[]
-    snaps=[list(v) for v in limits]
-    def snap(a,value):
-        nearest=min(snaps[a],key=lambda t:abs(value-t))
-        if abs(nearest-value)<=tol:
-            return nearest
-        snaps[a].append(value)
-        return value
+    # A 0.02 mm difference in pad heights can force millions of sliver
+    # elements through a shared grid. Align nearly equal starts with starts
+    # and ends with ends. Opposite faces across an air gap stay separate.
+    span=max(v[-1]-v[0] for v in limits)
+    thin=min(b-a for v in limits for a,b in zip(v,v[1:]))
+    rough=min(.002*span,.1*thin)
+    snaps=[{} for v in limits]
+    same_end=[[list(v) for v in limits] for _ in range(2)]
+    shifts=[]
+    def snap(a,value,end,length):
+        matched=snaps[a]
+        if value in matched:
+            return matched[value]
+        planes=same_end[end][a]
+        exact=min(limits[a],key=lambda t:abs(value-t))
+        near=min(planes,key=lambda t:abs(value-t))
+        if abs(exact-value)<=tol:
+            result=exact
+        elif abs(near-value)<=max(tol,min(rough,.1*length)):
+            result=near
+        else:
+            result=value
+            planes.append(value)
+        matched[value]=result
+        if abs(result-value)>tol:
+            shifts.append(abs(result-value))
+        return result
     def occupied(p):
         absolute=tuple(sum(shell.axes[j][i]*p[j] for j in XYZ) for i in XYZ)
         pulse(report,'Foot 단면과 돌출 위치 검증')
         return inside(absolute)
     for group in patches:
         for patch in group.groups():
+            if group.axis==2 and group.side>0:
+                # Interior posts and thin dividers can emerge above the rim.
+                # Do not turn those details into a roof or a floating Foot.
+                p,q=bounds_of(itertools.chain.from_iterable(patch))
+                clear=[v[1]-tol<=p[a] and q[a]<=v[2]+tol
+                       for a,v in enumerate(limits[:2])]
+                if all(clear) or any(clear[a] and
+                        q[a]-p[a]<.2*(v[2]-v[1]) for a,v in enumerate(limits[:2])):
+                    continue
             for name,p,q in patch_blocks(patch,group.axis,group.side,group.level,tol,occupied):
-                lo=tuple(snap(a,p[a]) for a in XYZ)
-                hi=tuple(snap(a,q[a]) for a in XYZ)
+                lo=tuple(snap(a,p[a],0,q[a]-p[a]) for a in XYZ)
+                hi=tuple(snap(a,q[a],1,q[a]-p[a]) for a in XYZ)
                 if min(delta(hi,lo))>EPS:
                     blocks.append((name,lo,hi))
+    if shifts:
+        report.warn('Foot의 미세 단차를 단순화했습니다. 최대 위치 차이 %.4g mm'%max(shifts))
     return blocks
 
 
@@ -2217,7 +2416,8 @@ def occurrence_frame(master,uf,occurrence,proto):
 
 class Runner(object):
     """Read one integral housing. Never promote or edit source detail features."""
-    def __init__(self,master,uf,model,solids,report):
+    def __init__(self,master,uf,model,solids,report,wall_mm=0.,floor_mm=0.):
+        self.wall_mm,self.floor_mm=wall_mm,floor_mm
         self.master,self.uf,self.model,self.report=master,uf,model,report
         if len(solids)!=1:
             raise RuntimeError('일체형 Foot이 붙은 Box 솔리드 한 개를 선택하세요.')
@@ -2229,25 +2429,27 @@ class Runner(object):
         part=body.OwningPart
         factor=unit_factor(part)
         frame=occurrence_frame(self.master,self.uf,occ,part)
-        records=analytic_faces(body,self.model,factor,self.report)
         def inside(p):
             code=_tag_value(self.model.AskPointContainment(list(scaled(p,1./factor)),body.Tag))
             if code not in (1,2,3):
                 raise RuntimeError('NX 원본 내부점 판정 실패')
             return code==1
-        shell=find_shell(records,inside,self.report)
         self.report.mesh_label='Box와 Foot 외곽'
         mesh=capture_mesh(part,self.uf,self.report,[body])
         _solid_position(self.uf,body,mesh,factor)
         if _read(occ,'IsOccurrence',False):
             moved=transform_mesh(mesh,frame,self.report,True) if frame is not None else mesh
             _solid_position(self.uf,occ,moved,unit_factor(self.master))
+        shell=rough_shell(mesh,self.report,self.wall_mm,self.floor_mm)
         feet=foot_blocks(shell,mesh,self.report,inside)
-        # Do not silently issue a lid if rounded rim detail hid its inner edges.
-        for _,lo,hi in feet:
-            if (hi[2]>shell.z[2]+EPS and
-                    all(lo[a]<.5*(v[1]+v[2])<hi[a] for a,v in enumerate((shell.x,shell.y)))):
-                raise RuntimeError('상단 돌출부가 Box 개구부를 덮습니다. 원본의 덮개와 테두리를 확인하세요.')
+        # Keep the opening even if a lattice or cover projects as a solid lid.
+        if any(hi[2]>shell.z[2]+EPS and
+               all(lo[a]<.5*(v[1]+v[2])<hi[a] for a,v in enumerate((shell.x,shell.y)))
+               for _,lo,hi in feet):
+            top=max(hi[2] for _,_,hi in feet)
+            shell=shell._replace(z=shell.z[:2]+(top,))
+            feet=foot_blocks(shell,mesh,self.report,inside)
+            self.report.warn('상단 외곽 높이까지 벽을 연장하고 개구부를 비워 두었습니다.')
         if not feet:
             self.report.warn('외벽·바닥 밖의 돌출부를 검출하지 못했습니다. 승인 전 Foot을 확인하세요.')
         placed=positioned_shell(shell,frame)
@@ -2258,7 +2460,7 @@ class Runner(object):
         grid=grid_from_blocks(placed.axes,blocks,True)
         x,y,z=shell.x,shell.y,shell.z
         count=sum(name=='FOOT' for name,_,_ in grid.blocks)
-        info=('중공 Box · 벽 두께 %.4g / %.4g / %.4g / %.4g mm · 바닥 %.4g mm'
+        info=('외곽 근사 · 벽 두께 %.4g / %.4g / %.4g / %.4g mm · 바닥 %.4g mm'
               '\nFoot 등 외부 돌출부 %d블록 · 내부 공간과 돌출부 사이 간격을 확인하세요.'%
               (x[1]-x[0],x[3]-x[2],y[1]-y[0],y[3]-y[2],z[1]-z[0],count))
         return grid,info
@@ -2740,8 +2942,9 @@ def run_module(session,uf,model,src,report):
             file_unchanged(source,initial)
             report.row('선택',selected['label'])
             root_solids=[find_occurrence(session,uf,selected['comp'],b) for b in selected['bodies']]
-            report.stage('본체 벽·바닥과 일체형 Foot 외곽 추출')
-            grid,note=Runner(master,uf,model,root_solids,report).rebuild()
+            report.stage('선택한 Box 전체 외곽과 일체형 Foot 투영')
+            grid,note=Runner(master,uf,model,root_solids,report,
+                             job.get('wall_mm',0.),job.get('floor_mm',0.)).rebuild()
             info=selected['label']+'\n'+note
             report.row('외곽 재구성',note)
             report.stage('CAD 생성 전 공유 절점 메시 검사')
@@ -2841,7 +3044,7 @@ def run_module(session,uf,model,src,report):
             if os.path.isfile(final) and _native_path(_read(fem,'FullPath') or working_fem)==_native_path(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 3.8.0 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 3.8.1 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise

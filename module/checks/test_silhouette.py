@@ -180,9 +180,12 @@ class TestSilhouette(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'기존'):
                 nx.require_shell(incomplete)
 
-    def test_closed_cavity_rejected_in_all_directions(self):
-        with self.assertRaisesRegex(RuntimeError,'바닥 두께'):
-            run_fixture(BASE+FEET+[((0,0,30),(100,60,33))])
+    def test_capped_outline_keeps_total_height_and_open_cavity(self):
+        grid,_=run_fixture(BASE+FEET+[((0,0,30),(100,60,33))])
+        self.assertFalse(in_grid(grid,(50,30,31)))
+        self.assertTrue(in_grid(grid,(1,30,32)))
+        self.assertTrue(in_grid(grid,(-7,12,3)))
+        self.assertFalse(in_grid(grid,(-7,30,3)))
 
     def test_native_block_builder_and_mesh_readback(self):
         grid,_=run_fixture(BASE+FEET)
@@ -310,12 +313,14 @@ class TestSilhouette(unittest.TestCase):
         self.assertEqual(grid.volume(),volume(BASE+FEET))
         self.assertFalse(in_grid(grid,(21,22,9)))
 
-    def test_no_foot_plain_box_and_reject_solid_brick(self):
+    def test_plain_and_solid_outlines_are_both_hollowed(self):
         grid,_=run_fixture(BASE)
         self.assertEqual(len(grid.blocks),5)
         self.assertFalse(in_grid(grid,(35,25,20)))
-        with self.assertRaisesRegex(RuntimeError,'바닥 두께'):
-            run_fixture([((0,0,0),(100,60,30))])
+        grid,_=run_fixture([((0,0,0),(100,60,30))])
+        self.assertEqual(len(grid.blocks),5)
+        self.assertTrue(in_grid(grid,(35,25,1)))
+        self.assertFalse(in_grid(grid,(35,25,20)))
 
     def test_round_lug_tip_without_end_plane(self):
         # Extruded semicircle beyond x=100. There is no flat end face at x=108.
