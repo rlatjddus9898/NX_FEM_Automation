@@ -1,4 +1,4 @@
-"""Exercise 3.7.8 with NX objects standing in for the master, FEM and native PRT."""
+"""Exercise the embedded journal with NX objects standing in for the master, FEM and native PRT."""
 from pathlib import Path
 import sys
 import tempfile
@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from build import FILENAME, journal, packed_source
 
-nx = ModuleType('module_378')
+nx = ModuleType('module_idealized')
 src = journal((ROOT / FILENAME).read_bytes())
 if src != packed_source():
     raise RuntimeError('Build the current journal before testing')

@@ -47,7 +47,7 @@ def build(base):
 def verify():
     data = (ROOT / FILENAME).read_bytes()
     if ((ROOT / ALIAS).read_bytes() != data or journal(data) != packed_source()
-            or FILENAME.encode('utf-16le') not in data or b'NX Module 3.7.8  |  CAD Review' not in data):
+            or FILENAME.encode('utf-16le') not in data or b'NX Module 3.8.0  |  CAD Review' not in data):
         raise ValueError('Release, alias, version or journal mismatch')
     expected = ''.join(sha(data) + '  ' + name + '\n' for name in (FILENAME, ALIAS))
     if (ROOT / 'SHA256SUMS').read_text() != expected:
