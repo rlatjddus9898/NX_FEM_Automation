@@ -1,0 +1,197 @@
+# -*- coding: utf-8 -*-
+"""NX Module 3.9.2 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+
+HERE = Path(__file__).resolve().parent
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.2 호환 파일명
+VERSIONED_EXE = "NX_Module_3.9.2.exe"
+OLD_EXES = {"NX_Module_3.9.1.exe": "NX Module 3.9.1",
+            "NX_Module_3.9.0.exe": "NX Module 3.9.0",
+            "NX_Module_3.8.1.exe": "NX Module 3.8.1",
+            "NX_Module_3.8.0.exe": "NX Module 3.8.0",
+            "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
+EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
+RELEASE_SHA256 = "103f05ed2e6327ac3ba8da6f8727cc0318de1783ee829b48dd1b96a00c8884d5"
+ALLOWED_BUILDS = {
+    RELEASE_SHA256: "NX Module 3.9.2",
+    "d0a52cda0bc6a95b46087f235126fd0db54fd92b08b81d694326056e1be66475": "NX Module 3.9.1",
+    "bce9ebf942a1c7fdb53026d97ef275882d87751d0c40b847819c07cd411ef717": "NX Module 3.9.0",
+    "17f0e94bd08ac8db4cff48685a1c3b828a1fc934d357ca19b253df87d0330cea": "NX Module 3.8.1",
+    "4a6b25e76e39b93b0b027a465917d090b20219dd5f4830634feed5a9b5f29bfb": "NX Module 3.8.0",
+    "b5384ec630fd11bf2fb0075181b01404430c6be7a9df3afc15bfb2fd238bfcca": "NX Module 3.7.8",
+    "056d4d40f86ab0eb383b8efe7473cc79a3a875a50d4acf8c2b348fd48744cd4c": "기존 버전 e3659ab",
+    "a4a73d8aaaf80a519d50a814a88c0218f6e1752d70056382ea9d1da6f276db88": "입력 폴더 우선 참조 버전",
+}
+STAGING = re.compile(
+    r"nxmod_[0-9a-f]{32}(?:(?:_i|_cad)?\.prt(?:\.prt)?|(?:_cad)?\.fem)", re.I
+)
+
+
+def digest(path):
+    sha = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            sha.update(chunk)
+    return sha.hexdigest()
+
+
+def choose(title, pattern):
+    from tkinter import Tk, filedialog
+    root = Tk()
+    root.withdraw()
+    try:
+        name = filedialog.askopenfilename(parent=root, title=title, filetypes=[(pattern, pattern)])
+    finally:
+        root.destroy()
+    if not name:
+        raise SystemExit("선택을 취소했습니다.")
+    return Path(name).absolute()
+
+
+def check_exe(exe):
+    fingerprint = digest(exe)
+    build = ALLOWED_BUILDS.get(fingerprint)
+    alias = exe.name.casefold() == EXE.casefold()
+    current = exe.name.casefold() == VERSIONED_EXE.casefold() and fingerprint == RELEASE_SHA256
+    previous = any(exe.name.casefold() == name.casefold() and build == version
+                   for name, version in OLD_EXES.items())
+    if build is None or not (alias or current or previous):
+        raise ValueError("검사 대상과 파일명 또는 SHA-256이 다릅니다. 실행을 중단했습니다.")
+    result = subprocess.run([str(exe), "--self-test"], cwd=str(exe.parent),
+                            timeout=30, capture_output=True)
+    if result.returncode != 0:
+        raise RuntimeError("EXE 자체 검사 실패 (종료 코드 %d)" % result.returncode)
+    print("EXE 파일 해시와 자체 검사 통과 · " + build)
+    return build
+
+
+def prepare(source):
+    if (source.suffix.lower() != ".prt" or source.stem.lower().endswith("_i")
+            or source.is_symlink() or not source.is_file() or not source.stat().st_size):
+        raise ValueError("내용이 있는 원본 조립품 PRT의 테스트 사본을 선택하세요.")
+    outputs = [source.with_name(source.stem + suffix) for suffix in ("_i.prt", "_i.fem")]
+    names = {p.name.casefold() for p in source.parent.iterdir()}
+    for path in outputs:
+        if path.name.casefold() in names or os.path.lexists(path):
+            raise ValueError("기존 결과가 있습니다. 새 테스트 폴더를 사용하세요. " + str(path))
+    return outputs
+
+
+def staging(folder):
+    return {p.name for p in folder.iterdir() if STAGING.fullmatch(p.name)}
+
+
+def read_state(root, source, outputs):
+    """이번 실행의 작업 중 원본 경로가 일치하는 첫 결과만 확인한다."""
+    for job in root.glob("NX_Module_37_*/job.json"):
+        try:
+            payload = json.loads(job.read_text(encoding="utf-8-sig"))
+            if Path(payload["input"]) != source:
+                continue
+            data = json.loads(job.with_name("job.json.result.json").read_text(encoding="utf-8-sig"))
+            state = data["state"]
+            if state == "ok" and [Path(data["ip"]), Path(data["fem"])] != outputs:
+                return "path_mismatch"
+            return state if state in ("ok", "error", "cancel", "cad", "view") else "unknown"
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
+def launch(exe, source, outputs):
+    # 실행기 종료 시 작업 JSON이 지워질 수 있어 실행 중에 확인한다.
+    # 하위 프로세스에만 임시 폴더를 지정하고 사용자 환경 변수는 유지한다.
+    root = Path(tempfile.mkdtemp(prefix="nxc_")).absolute()
+    env = dict(os.environ, TMP=str(root), TEMP=str(root))
+    state = None
+    try:
+        with subprocess.Popen([str(exe), str(source)], cwd=str(exe.parent), env=env) as app:
+            while app.poll() is None:
+                state = state or read_state(root, source, outputs)
+                try:
+                    app.wait(timeout=0.35 if state else 0.15)
+                except subprocess.TimeoutExpired:
+                    pass
+            return app.returncode, state or read_state(root, source, outputs)
+    finally:
+        try:
+            root.rmdir()  # 비어 있을 때만 제거
+        except OSError:
+            print("실행기 임시 자료가 남은 폴더  ", root)
+
+
+def inspect_run(exe, source):
+    outputs = prepare(source)
+    before = digest(source)
+    old = staging(source.parent)
+    print("입력 및 결과 폴더  ", source.parent)
+    print("대상  ", source.name, " → ", outputs[0].name, " / ", outputs[1].name)
+    print("Box 선택 → 외곽 만들기(이전 버전은 이상화 시작) → 승인 후 FEM 생성 → 완료 메시지 확인 후 프로그램 종료")
+    print("NX 경로를 물으면 NXBIN의 run_journal.exe를 선택하세요.", flush=True)
+    code, state = launch(exe, source, outputs)
+    unchanged = source.is_file() and not source.is_symlink() and digest(source) == before
+    checks = [("EXE 종료 코드 0", code == 0, str(code)),
+              ("저널 성공 및 결과 경로 일치", None if state is None else state == "ok",
+               state or "상태를 읽지 못함. 실행기 완료 메시지 확인 필요"),
+              ("입력 PRT 내용 보존", unchanged, "SHA-256")]
+    seen = [source] if source.is_file() else []
+    for label, path in zip(("동일 폴더에 새 PRT", "동일 폴더에 새 FEM"), outputs):
+        if path.is_symlink() or not path.is_file():
+            checks.append((label, False, "일반 파일 없음"))
+            continue
+        size = path.stat().st_size
+        alias = any(path.samefile(p) for p in seen)
+        checks.append((label, size > 0 and not alias, "중복 파일" if alias else "%d bytes" % size))
+        seen.append(path)
+    new = staging(source.parent) - old
+    checks.append(("새 nxmod 임시 파일 잔여 없음", not new, "%d개" % len(new)))
+    return checks
+
+
+def main():
+    if os.name != "nt" or sys.version_info < (3, 8):
+        raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
+    print("NX Module 3.9.2 및 이전 버전 동일 폴더 검사")
+    exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
+    if exe is None:
+        exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")
+    build = check_exe(exe)
+    print("하위 부품 참조가 연결된 별도 테스트 사본을 선택하면 NX Module이 실행됩니다.")
+    source = choose("새 테스트 폴더의 원본 조립품 사본 선택 · 선택 즉시 실행", "*.prt")
+    checks = inspect_run(exe, source)
+    rows = [(label, "미확인" if ok is None else ("PASS" if ok else "FAIL"), detail)
+            for label, ok, detail in checks]
+    rows.insert(0, ("EXE 해시 및 자체 검사", "PASS", build))
+    for label, state, detail in rows:
+        print("[%s] %s (%s)" % (state, label, detail))
+    print("이 검사는 파일 경로와 상태를 확인합니다. FEM 연결 및 요소 품질은 NX에서 확인하세요.")
+    report = HERE / datetime.now().strftime("folder_check_%Y%m%d_%H%M%S_%f.csv")
+    try:
+        with report.open("x", encoding="utf-8-sig", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(["검사 항목", "결과", "상세"])
+            writer.writerows(rows)
+        print("검사 기록  ", report)
+    except OSError as exc:
+        print("CSV 저장 실패  ", exc)
+    if any(ok is False for _, ok, _ in checks):
+        return 1
+    return 0 if all(ok for _, ok, _ in checks) else 2
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except subprocess.TimeoutExpired:
+        sys.exit("EXE 자체 검사가 30초 내에 끝나지 않았습니다.")
+    except (OSError, ValueError, RuntimeError, ImportError) as exc:
+        sys.exit("검사 중단  " + str(exc))
