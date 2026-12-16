@@ -14,13 +14,12 @@ class ShellSeams(unittest.TestCase):
                    ((-2,0,0),(0,60,2))]
         grid, _ = rebuild(BASE + FEET + details)
         self.assertEqual(len(grid.blocks), 9)
-        # Entire left wall shifts from x=0 to x=-2 at the continuous
-        # flange, but the two left pads end at their original coordinates.
-        body = 102*60*38 - 94*50*(38-2.5)
-        pads = volume(FEET) - 2*(12*5 + 11*4)
+        # The 2 mm flange does not move the mounting plane or trim the pads.
+        body = 100*60*38 - 92*50*(38-2.5)
+        pads = volume(FEET)
         self.assertAlmostEqual(grid.volume(), body + pads)
         self.assertEqual(nx._housing(grid).z[2], 38.)
-        self.check_seams(grid, left=-.5)
+        self.check_seams(grid, left=1.5)
 
     def test_saved_stepped_foot_and_stacked_lip_are_refused(self):
         for extra in ([((-9,5,5),(0,12,8))], [((0,0,30),(3,60,36))]):

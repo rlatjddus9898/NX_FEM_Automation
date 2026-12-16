@@ -1,4 +1,4 @@
-"""The Box follows every non-Foot extreme in the original part's frame."""
+"""Test full Foot reach, highest edge and the outer limits on unmounted sides."""
 import itertools
 import math
 import unittest
@@ -31,14 +31,10 @@ class OutermostBox(unittest.TestCase):
         for wall in grid.blocks[1:5]:
             self.assertAlmostEqual(bounds([wall])[1][2], hi[2], delta=.001)
 
-        # Growing the four walls only trims the covered part of each pad.
-        # Its tip, width, thickness and location must remain unchanged.
+        # Both the tip and root must remain at the original coordinates.
         pads = sorted((bounds([b]) for b in grid.blocks[5:]), key=lambda box: box[0][1])
         for actual, (a, b) in zip(pads, sorted(FEET, key=lambda box: box[0][1])):
-            if a[0] < 0:
-                compare(actual, (a, (lo[0], b[1], b[2])))
-            else:
-                compare(actual, ((hi[0], a[1], a[2]), b))
+            compare(actual, (a,b))
 
         plan = nx.plan_mesh(grid, 8., None)
         owners = check_quad_connectivity(self, plan)
@@ -61,22 +57,22 @@ class OutermostBox(unittest.TestCase):
         self.assertTrue(in_grid(grid, (99, 32, 29.99)))
         self.assertFalse(in_grid(grid, (50, 30, 29.99)))
 
-    def test_upper_fins_and_ledge_extend_all_walls_but_feet_do_not(self):
+    def test_upper_fins_extend_unmounted_sides_and_ledge_sets_every_wall_height(self):
         grid, _ = rebuild(BASE + FINS + LEDGE + FEET)
-        self.check_bounds(grid, tuple, (-4, -3, 0), (106, 64, 31.25))
-        for p in ((-3.99, 17, 31), (105.99, 17, 31), (70, -2.99, 31), (70, 63.99, 31)):
+        self.check_bounds(grid, tuple, (0, -3, 0), (100, 64, 31.25))
+        for p in ((.01, 17, 31), (99.99, 17, 31), (70, -2.99, 31), (70, 63.99, 31)):
             self.assertTrue(in_grid(grid, p))
-        for p in ((-4.01, 30, 1), (106.01, 30, 1), (50, 30, 15)):
+        for p in ((-.01, 30, 1), (100.01, 30, 1), (50, 30, 15)):
             self.assertFalse(in_grid(grid, p))
 
-    def test_overhang_above_a_foot_still_sets_the_outer_wall(self):
+    def test_overhang_above_a_foot_does_not_shorten_it(self):
         # In plan view this entire fin is hidden inside the first pad.
         # The 15 mm vertical gap distinguishes it from a shoulder on that pad.
         overhang = [((-5, 5, 20), (0, 11, 24))]
         grid, _ = rebuild(BASE + FEET + overhang)
-        self.check_bounds(grid, tuple, (-5, 0, 0), (100, 60, 30))
-        self.assertTrue(in_grid(grid, (-4.99, 30, 28)))
-        self.assertFalse(in_grid(grid, (-5.01, 30, 3)))
+        self.check_bounds(grid, tuple, (0, 0, 0), (100, 60, 30))
+        self.assertTrue(in_grid(grid, (.01, 30, 28)))
+        self.assertFalse(in_grid(grid, (-.01, 30, 3)))
 
     def test_rotated_housing_keeps_boss_height_and_foot_tips_with_manual_gauges(self):
         a, b = math.radians(31), math.radians(-26)
@@ -90,9 +86,9 @@ class OutermostBox(unittest.TestCase):
         def local(p):
             return tuple(sum((p[i]-origin[i])*v[i] for i in range(3)) for v in axes)
 
-        self.check_bounds(grid, local, (-4, -3, 0), (106, 64, 38))
-        self.assertTrue(in_grid(grid, world((-1.76, 25, 37.99))))
-        self.assertFalse(in_grid(grid, world((-1.74, 25, 37.99))))
+        self.check_bounds(grid, local, (0, -3, 0), (100, 64, 38))
+        self.assertTrue(in_grid(grid, world((2.24, 25, 37.99))))
+        self.assertFalse(in_grid(grid, world((2.26, 25, 37.99))))
         self.assertFalse(in_grid(grid, world((47, 23, 3))))
         self.assertTrue(in_grid(grid, world((47, 23, 1.74))))
         self.assertFalse(in_grid(grid, world((47, 23, 1.76))))
@@ -128,13 +124,14 @@ class OutermostBox(unittest.TestCase):
         self.assertEqual(len(grid.blocks), 6)
         self.assertTrue(nx.plan_mesh(grid, 8., None)['foot_edges'])
 
-    def test_pad_completely_inside_new_outline_is_not_shifted_outwards(self):
+    def test_fin_longer_than_one_foot_does_not_swallow_it(self):
         report = nx.ModuleLog('', 'short-pad.prt')
         grid, _ = rebuild(BASE + FEET + [((-9, 24, 20), (0, 31, 23))], report=report)
-        self.assertTrue(in_grid(grid, (-8.99, 30, 29)))
-        self.assertFalse(in_grid(grid, (-9.01, 47, 1)))
-        self.assertEqual(len(grid.blocks), 8)
-        self.assertTrue(any('장착부 후보 1개' in w for w in report.warnings))
+        self.check_bounds(grid, tuple, (0, 0, 0), (100, 60, 30))
+        self.assertFalse(in_grid(grid, (-8.99, 30, 29)))
+        self.assertTrue(in_grid(grid, (-7.99, 47, 1)))
+        self.assertFalse(in_grid(grid, (-8.01, 47, 1)))
+        self.assertFalse(any('장착부 후보' in w for w in report.warnings))
         self.assertTrue(nx.plan_mesh(grid, 8., None)['foot_edges'])
 
 

@@ -185,9 +185,9 @@ class TestRoughEnvelope(unittest.TestCase):
                    ((35, -7, 21), (38, 0, 26)), ((42, 60, 18), (47, 65, 23))]
         grid, world = rebuild(BASE + FEET + details)
         self.assertEqual(len(grid.blocks), 9)
-        for point in ((-6.99, 35, 29), (107.99, 35, 29), (50, -6.99, 29), (50, 64.99, 29)):
+        for point in ((.01, 35, 29), (99.99, 35, 29), (50, -6.99, 29), (50, 64.99, 29)):
             self.assertTrue(in_grid(grid, world(point)))
-        for point in ((-7.01, 35, 2), (108.01, 35, 2), (50, -7.01, 2), (50, 65.01, 2)):
+        for point in ((-.01, 35, 2), (100.01, 35, 2), (50, -7.01, 2), (50, 65.01, 2)):
             self.assertFalse(in_grid(grid, world(point)))
         self.assertFalse(in_grid(grid, world((50, 30, 20))))
         plan = nx.plan_mesh(grid, 8., None)

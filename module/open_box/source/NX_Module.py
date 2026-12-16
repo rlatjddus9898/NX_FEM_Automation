@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 3.9.9 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.0.0 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_3.9.9.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.0.0.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -437,7 +437,7 @@ def _by_path(session, path):
 
 def _native_tag_object(session,tag):
     val = _tag_value(tag)
-    for obj in _open_documents(session):
+    for obj in _open_documents(session) if session is not None else ():
         if obj.Tag==val:
             return obj
     for cls,method in ((_read(NXOpen,'TaggedObjectManager'),'GetTaggedObject'),
@@ -730,7 +730,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 3.9.9  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.0.0  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1362,7 +1362,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 3.9.9'
+TITLE = 'NX Module 4.0.0'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1745,6 +1745,61 @@ def _assembly_apis(uf):
             yield api
 
 
+def _instances(api,part):
+    seen=set()
+    tag=0
+    while True:
+        tag=_tag_value(api.CycleInstOfPart(part.Tag,tag))
+        if not tag or tag in seen:
+            return
+        seen.add(tag)
+        yield tag
+
+
+def _assembly_children(uf,part,comp=None):
+    """Use real occurrences from this placement, even in an incomplete NX tree."""
+    root=comp if comp is not None else _read(_read(part,'ComponentAssembly'),'RootComponent')
+    failure=None
+    try:
+        children=list(root.GetChildren()) if root is not None else []
+    except Exception as exc:
+        children=[]
+        failure=exc
+    seen={_read(c,'Tag') for c in children}
+    for api in _assembly_apis(uf):
+        try:
+            parent=_read(root,'Tag')
+            if not parent and comp is None:
+                parent=_tag_value(api.AskRootPartOcc(part.Tag))
+            if not parent:
+                continue
+            try:
+                tags=api.AskPartOccChildren(parent)
+            except Exception:
+                tags=[]
+            # Depending on the NX Python binding, the array is returned
+            # directly or together with the number of child occurrences.
+            if tags:
+                tags=next((v for v in tags if isinstance(v,(tuple,list))),tags)
+            # Map UF instance records through this particular parent. A
+            # prototype may occur several times at different positions.
+            if not tags and not children and callable(_read(api,'AskPartOccOfInst')):
+                tags=(api.AskPartOccOfInst(parent,t) for t in _instances(api,part))
+            for value in tags or ():
+                tag=_tag_value(value)
+                if not tag or tag==parent or tag in seen:
+                    continue
+                child=_native_tag_object(None,tag)
+                if _read(child,'Tag')==tag and callable(_read(child,'GetChildren')):
+                    children.append(child)
+                    seen.add(tag)
+        except Exception:
+            continue
+    if failure and not children:
+        raise failure
+    return children
+
+
 def _uf_filename(api,instance,occurrence=None):
     if instance:
         try:
@@ -1787,9 +1842,8 @@ def _member_name(uf,child):
 
 def _child_files(uf,part,report):
     """Read names while the parent is current, before loading any child."""
-    root=_read(_read(part,'ComponentAssembly'),'RootComponent')
     try:
-        children=list(root.GetChildren()) if root is not None else []
+        children=_assembly_children(uf,part)
     except Exception as exc:
         report.row('조립 구조 진단','GetChildren · '+one_line(exc))
         children=[]
@@ -1817,18 +1871,12 @@ def _child_files(uf,part,report):
                 ignored.add(_tag_value(api.AskInstOfPartOcc(c.Tag)))
             except Exception:
                 pass
-        instances=set()
         found=[]
-        tag=0
         try:
-            while True:
-                tag=_tag_value(cycle(part.Tag,tag))
-                if not tag or tag in instances:
-                    break
-                instances.add(tag)
+            for count,tag in enumerate(_instances(api,part),1):
                 if tag in ignored:
                     continue
-                pulse(report,'UF 인스턴스 참조 확인',len(instances),unit='개')
+                pulse(report,'UF 인스턴스 참조 확인',count,unit='개')
                 try:
                     suppressed=api.AskSuppressState(tag)
                     if (suppressed[0] if isinstance(suppressed,(tuple,list)) else suppressed):
@@ -2038,10 +2086,8 @@ def _preload_members(session,part,folder,index,report,rows):
 
 
 def _reference_tree(part,report):
-    root=_read(_read(part,'ComponentAssembly'),'RootComponent')
-    if root is None:
-        return
-    pending=list(root.GetChildren())
+    uf=_read(report,'uf')
+    pending=_assembly_children(uf,part)
     seen=set()
     while pending:
         c=pending.pop()
@@ -2057,7 +2103,7 @@ def _reference_tree(part,report):
         # Query descendants only when their parent is available. The next
         # traversal can discover another level after its parent is opened.
         if _read(proto,'FullPath') and _read(proto,'IsFullyLoaded',True):
-            pending.extend(c.GetChildren())
+            pending.extend(_assembly_children(uf,proto,c))
 
 
 def _check_references(part,folder,index,report,required):
@@ -2229,20 +2275,71 @@ def _complete_references(session,part,folder,index,report,mode,rows,required):
     _check_references(part,folder,index,report,required)
 
 
+def _open_assembly(session,path,report,display,folder,index,required):
+    """Some NX loaders report one missing child at a time, without a master."""
+    opened={_native_path(path)}
+    parts=session.Parts
+    opener=_read(parts,'OpenBase') or _read(parts,'Open')
+    active=_read(report,'reference_mode')
+    while True:
+        try:
+            part,rows,created=_open_prt(session,path,report,display,True)
+        except Exception as exc:
+            code=_read(exc,'ErrorCode')
+            detail=one_line(exc)
+            if (not active or isinstance(exc,(_RegistrationConflict,StopRequested)) or
+                    not is_missing(code,detail)):
+                raise
+            # A localized NX exception may carry only a quoted filename or
+            # the former Windows path. Never guess from part-name fragments.
+            names=re.findall(r'(?:^|[\\/"“‘\x27]|:\s+)([^\\/:*?"<>|“”‘’\r\n]+?\.prt)(?=$|[\s"”’\x27),;:])',
+                             str(exc),re.I)
+            rows=[(n,code,detail) for n in names if _file_key(n) in index
+                  and _file_key(n)!=_file_key(path)]
+            if not rows:
+                raise
+            part,created=None,False
+        if part is not None or not active or not rows or not callable(opener):
+            return part,rows,created
+        verify_rows([r for r in rows if not is_missing(r[1],r[2])],'원본 ASSY',report)
+        loaded=False
+        for name,code,detail in rows:
+            if not is_missing(code,detail):
+                continue
+            local=_local_reference(name,folder,index)
+            if not local or _native_path(local) in opened:
+                continue
+            opened.add(_native_path(local))
+            report.row('ASSY 열기 전 참조 복구',name+' → '+local)
+            proto,more,_=_open_prt(session,local,report,opener)
+            verify_rows([r for r in more if not is_missing(r[1],r[2])],'참조 PRT',report)
+            if proto is not None:
+                required[_file_key(local)]=local
+                loaded=True
+        if not loaded:
+            return None,rows,False
+
+
 def open_design(session,path,report):
     parts=session.Parts
     folder=_read(report,'reference_dir') or os.path.dirname(os.path.abspath(path))
     paths,index=_read(report,'catalog') or _local_parts(folder,report)
     problem=None
     modes=['검색 폴더','기존 NX 설정','저장 당시 경로']
-    if _read(_enum_group(NXOpen,'LoadOptions','LoadMethod'),'FromDirectory') is not None:
+    same=_read(_enum_group(NXOpen,'LoadOptions','LoadMethod'),'FromDirectory') is not None
+    if same:
         modes.insert(1,'같은 폴더')
     if len(paths)>1:
         modes.insert(1,'하위 폴더 검색')
     active=_read(report,'reference_mode')
     if active:
-        # Keep the outer input folder active even for the last retry.
-        modes=[active]+(['하위 폴더 검색'] if active=='검색 폴더' and len(paths)>1 else [])
+        # Use NX's full assembly loader before attempting structure-only
+        # recovery. FromDirectory uses the directory of this assembly.
+        modes=[active]
+        if same and active!='같은 폴더':
+            modes.append('같은 폴더')
+        if active=='검색 폴더' and len(paths)>1:
+            modes.append('하위 폴더 검색')
         modes.append('현재 입력 폴더')
     required={}
     owned=set()
@@ -2264,7 +2361,8 @@ def open_design(session,path,report):
                         change('UsePartialLoading',False)
                     rows=[]
                     none=_parent_mode(components)
-                    structure=(mode in ('검색 폴더','하위 폴더 검색') and none is not None
+                    structure=((mode=='현재 입력 폴더' if active else mode in ('검색 폴더','하위 폴더 검색'))
+                               and none is not None
                                and _read(report,'uf') is not None
                                and callable(_read(parts,'OpenBaseDisplay')))
                     if structure:
@@ -2279,17 +2377,15 @@ def open_design(session,path,report):
                                 raise MissingPart('조립 구조를 열지 못했습니다. '+path)
                             if created:
                                 owned.add(part.Tag)
-                            for key,local in _preload_members(session,part,folder,index,report,rows).items():
-                                if local or key not in required:
-                                    required[key]=local
                         part=_show_part(session,part,report,rows)
                     else:
+                        display=_read(parts,'OpenDisplay') or _read(parts,'OpenBaseDisplay')
                         try:
-                            part,rows,created=_open_prt(session,path,report,parts.OpenDisplay,True)
+                            part,rows,created=_open_assembly(session,path,report,display,folder,index,required)
                             if part is None:
                                 verify_rows(rows,mode,report)
                         except Exception as exc:
-                            if (none is None or part is not None or isinstance(exc,_RegistrationConflict) or
+                            if (active or none is None or part is not None or isinstance(exc,_RegistrationConflict) or
                                     not (isinstance(exc,MissingPart) or is_missing(_read(exc,'ErrorCode'),one_line(exc)))):
                                 raise
                             if not isinstance(problem,MissingPart):
@@ -2297,13 +2393,17 @@ def open_design(session,path,report):
                             report.row('참조 재시도','조립 구조 우선 · '+one_line(exc))
                             with _temporary_load_options(options,report) as (_,scope):
                                 scope('ComponentsToLoad',none)
-                                part,more,created=_open_prt(session,path,report,parts.OpenDisplay,True)
+                                part,more,created=_open_prt(session,path,report,display,True)
                                 rows.extend(more)
                         if part is None:
                             verify_rows(rows,mode,report)
                             raise MissingPart('원본 어셈블리를 열지 못했습니다. '+path)
                         if created:
                             owned.add(part.Tag)
+                    if structure or active:
+                        for key,local in _preload_members(session,part,folder,index,report,rows).items():
+                            if local or key not in required:
+                                required[key]=local
                     _complete_references(session,part,folder,index,report,mode,rows,required)
                     if not _read(part,'IsFullyLoaded',True):
                         raise RuntimeError('어셈블리가 부분 로드 상태입니다.')
@@ -2330,7 +2430,11 @@ def open_design(session,path,report):
             if not isinstance(exc,(MissingPart,OptionUnavailable)):
                 exc=MissingPart(one_line(exc))
             problem=problem if isinstance(problem,MissingPart) else exc
-    raise RuntimeError('어셈블리 참조 로드 실패 · 검색 시작 '+folder+' · '+str(problem))
+            last=exc
+    detail=str(problem)
+    if str(last)!=detail:
+        detail+=' · 최종 진단 '+str(last)
+    raise RuntimeError('어셈블리 참조 로드 실패 · 검색 시작 '+folder+' · '+detail)
 
 
 def find_occurrence(session,uf,comp,body):
@@ -2380,7 +2484,7 @@ def box_candidates(uf,master,model,report):
                 volume=0.
             title=('Box 후보' if score>0 else '직접 확인')+'   |   '+'  /  '.join(labels)+'   ·   '+bname
             rows.append(dict(label=title,score=score,volume=volume,comp=comp,bodies=[body]))
-        children=direct_components(part) if comp is None else comp.GetChildren()
+        children=_assembly_children(uf,part,comp)
         for i,child in enumerate(children):
             if child.IsSuppressed:
                 continue
@@ -2522,7 +2626,7 @@ class LiveReview(object):
         def collect(part,comp):
             for b in solids_of(part):
                 todo.append((comp,b))
-            for c in (direct_components(part) if comp is None else comp.GetChildren()):
+            for c in _assembly_children(uf,part,comp):
                 if not c.IsSuppressed and c.Prototype is not None:
                     collect(c.Prototype,c)
         collect(master,None)
@@ -3266,7 +3370,10 @@ def _side_rectangles(patch,a,side,level,box,tol,strip_flange=True):
             p,q=bounds_of(poly)
             tip=side*(p[a] if side<0 else q[a])
             if tip-side*level>tol:
-                strips.append((p[b],q[b],tip))
+                # Inset sections separate shoulders. Measure the actual end
+                # of each contributing face all the way to its base edges.
+                full=clip(clip(face,2,bottom,1),2,end,-1)
+                strips.append((p[b],q[b],max(side*x[a] for x in full)))
     intervals=[]
     for l,h,tip in sorted(strips):
         if intervals and l<=intervals[-1][1]+tol:
@@ -3296,7 +3403,10 @@ def _side_rectangles(patch,a,side,level,box,tol,strip_flange=True):
                     continue
         p,q=[0.,0.,lo[2]],[0.,0.,end]
         p[b],q[b]=l,h
-        p[a],q[a]=sorted((level,side*tip))
+        # The hole can cross the low common flange between a strip
+        # and the repeated side wall. Test the whole pad up to that wall.
+        root=(box.x,box.y)[a][0 if side<0 else -1]
+        p[a],q[a]=sorted((root,side*tip))
         if min(delta(q,p))>tol:
             yield tuple(p),tuple(q)
 
@@ -3354,13 +3464,11 @@ def _foot_patches(seed,bores,mesh,report,tol):
                     if side*((lo[a] if side>0 else hi[a])-root)>tol:
                         detached.append((a,side,lo,hi,patch))
                     continue
-                # A continuous low flange is part of the housing. Only the
-                # separate pads extending past its edge qualify as Feet.
-                root=min((q[a] if side<0 else p[a] for p,q in pads),key=lambda x:side*x)
                 sides.extend((p,q,a,side) for p,q in pads)
-                if len(pads)!=len(candidates):
-                    # One shared bridge cannot qualify its other undrilled
-                    # pads. Only erase the strips containing their own bore.
+                # Keep undrilled parts of a common flange or upper bridge
+                # in the raw limits. A hole belongs only to its own strip.
+                if (len(pads)!=len(candidates) or
+                        any(lo[1-a]<p[1-a]-tol or hi[1-a]>q[1-a]+tol for p,q in pads)):
                     bands=[(p[1-a],q[1-a]) for p,q in pads]
             # Suppress the actual patch, including any stepped shoulders.
             # Another protrusion directly above a pad remains independent.
@@ -3433,6 +3541,57 @@ def _body_limits(mesh,axes,masked,masks,tol,report,body,factor):
     return lo,hi
 
 
+def _section_walls(mesh,seed,sides,lo,hi,tol,report):
+    """Check each mounting plane against 61 transverse sections of the solid."""
+    from bisect import bisect_left
+    affected={(a,s) for _,_,a,s in sides}
+    if not affected:
+        return
+    # Each station has one vote, regardless of tessellation density.
+    # Stagger the section planes away from regularly spaced CAD edges.
+    heights=[seed.z[0]+(seed.z[2]-seed.z[0])*(k+.43)/11 for k in range(11)]
+    cuts={}
+    for a in sorted({a for a,s in affected}):
+        span=seed[2-a]
+        pos=[span[0]+(span[-1]-span[0])*(j+.419)/61 for j in range(61)]
+        cuts[a]=(pos,[[[] for _ in heights] for _ in pos])
+    for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
+        if i%2048==0:
+            pulse(report,'Foot 접합 벽 61개 단면 확인',i,mesh['triangles'],'면')
+        tri=[project(v[k:k+3],seed.axes) for k in (0,3,6)]
+        if max(p[2] for p in tri)<heights[0] or min(p[2] for p in tri)>=heights[-1]:
+            continue
+        for a,(pos,rows) in cuts.items():
+            b=1-a
+            p,q,r=sorted(tri,key=lambda pt:pt[b])
+            for j in range(bisect_left(pos,p[b]),bisect_left(pos,r[b])):
+                t=pos[j]
+                # Half-open edge intervals exclude horizontal / parallel edges.
+                u,w=(p,q) if t<q[b] else (q,r)
+                f=(t-p[b])/(r[b]-p[b])
+                g=(t-u[b])/(w[b]-u[b])
+                x=p[a]+f*(r[a]-p[a])
+                z=p[2]+f*(r[2]-p[2])
+                y=u[a]+g*(w[a]-u[a])
+                h=u[2]+g*(w[2]-u[2])
+                start,end=sorted((bisect_left(heights,z),bisect_left(heights,h)))
+                for k in range(start,end):
+                    rows[j][k].append(x+(y-x)*(heights[k]-z)/(h-z))
+    for a,s in sorted(affected):
+        outside,extreme,idx=(lo,min,0) if s<0 else (hi,max,-1)
+        wall=seed[a+1][idx]
+        votes=0
+        for row in cuts[a][1]:
+            visible=[extreme(ray) for ray in row if len(ray)>=2]
+            if len(visible)>=3 and 2*sum(abs(t-wall)<=2*tol for t in visible)>=len(visible):
+                votes+=1
+        raw=outside[a]
+        if votes>=.62*61 and s*(raw-wall)>tol:
+            outside[a]=wall
+        report.row('Foot 접합 벽 %s%s'%('XY'[a],'-' if s<0 else '+'),
+                   '%d/61개 단면 일치 · 외곽 %.6g mm → 적용 %.6g mm'%(votes,raw,outside[a]))
+
+
 def _outer_box(seed,lo,hi,report):
     # Preserve the measured or entered gauges. Only the inner faces move
     # when a gauge changes. Never reduce an exterior dimension to fit it.
@@ -3445,6 +3604,13 @@ def _outer_box(seed,lo,hi,report):
     report.row('Foot 제외 최외곽','X %.6g ~ %.6g / Y %.6g ~ %.6g / Z %.6g ~ %.6g mm'%
                (lo[0],hi[0],lo[1],hi[1],lo[2],hi[2]))
     return shell
+
+
+def _pad_length(levels,lo,hi,tol=EPS):
+    for a,level in enumerate(levels):
+        if abs(hi[a]-level[0])<=tol or abs(lo[a]-level[-1])<=tol:
+            return '%s%s %.6g mm'%('XYZ'[a],'-' if hi[a]<=level[0]+tol else '+',hi[a]-lo[a])
+    return '접합부 확인 필요'
 
 
 def _attached_feet(shell,side_pads,bottom_pads,tol,report):
@@ -3490,6 +3656,12 @@ def _attached_feet(shell,side_pads,bottom_pads,tol,report):
     for i,(p,q) in enumerate(picked):
         lo=tuple(snap(a,p[a],q[a]-p[a],0) for a in XYZ)
         hi=tuple(snap(a,q[a],q[a]-p[a],1) for a in XYZ)
+        # Do not snap the tip of a pad to its slightly shorter neighbour.
+        for a,level in enumerate(levels):
+            if abs(q[a]-level[0])<=tol and p[a]<level[0]-tol:
+                lo=at(lo,a,p[a])
+            if abs(p[a]-level[-1])<=tol and q[a]>level[-1]+tol:
+                hi=at(hi,a,q[a])
         if (min(delta(hi,lo))<=EPS or
                 any(_contact(lo,hi,r,s,EPS) for _,r,s in result) or
                 any(_contact(lo,hi,r,s,EPS) for r,s in picked[i+1:])):
@@ -3500,6 +3672,7 @@ def _attached_feet(shell,side_pads,bottom_pads,tol,report):
                     shifts.append(abs(after[a]-before[a]))
                 snaps[end][a].append(after[a])
         result.append(('FOOT',lo,hi))
+        report.row('Foot %d 돌출 길이'%(i+1),_pad_length(levels,lo,hi,tol))
     if shifts:
         report.warn('Foot의 미세 단차를 단순화했습니다. 최대 위치 차이 %.4g mm'%max(shifts))
     return result
@@ -3523,6 +3696,7 @@ def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=Non
         seed=seed._replace(x=override(seed.x),y=override(seed.y),
                            z=at(seed.z,1,seed.z[0]+floor_mm) if floor_mm else seed.z)
     lo,hi=_body_limits(mesh,seed.axes,masked,masks,tol,report,body,factor)
+    _section_walls(mesh,seed,sides,lo,hi,tol,report)
     shell=_outer_box(seed,lo,hi,report)
     return shell,_attached_feet(shell,sides,under,tol,report)
 
@@ -3640,11 +3814,13 @@ def dimension_info(grid):
     # is smaller than the overall frame height by exactly the floor depth.
     box=_housing(grid)
     x,y,z=box.x,box.y,box.z
+    lengths=[_pad_length(box[1:],lo,hi) for name,lo,hi in grid.blocks if name=='FOOT']
+    note=('\nFoot 돌출 길이 · '+' / '.join(lengths)) if lengths else ''
     return ('Foot 제외 본체 %.6g × %.6g mm · 전체 높이 %.6g mm · Foot %d개'
             '\n바닥 두께 %.6g mm · 바닥 위 벽 높이 %.6g mm'
             '\n벽 두께 X− / X+ / Y− / Y+   %.6g / %.6g / %.6g / %.6g mm'%
             (x[3]-x[0],y[3]-y[0],z[2]-z[0],len(grid.blocks)-5,
-             z[1]-z[0],z[2]-z[1],x[1]-x[0],x[3]-x[2],y[1]-y[0],y[3]-y[2]))
+             z[1]-z[0],z[2]-z[1],x[1]-x[0],x[3]-x[2],y[1]-y[0],y[3]-y[2]))+note
 
 
 def require_shell(bodies):
@@ -4481,6 +4657,8 @@ def _input_references(session,uf,source,report):
         modes=['검색 폴더']
         if os.path.dirname(folder)!=folder:
             modes.append('하위 폴더 검색')
+        if _read(_enum_group(NXOpen,'LoadOptions','LoadMethod'),'FromDirectory') is not None:
+            modes.append('같은 폴더')
         for mode in modes:
             try:
                 stack.enter_context(load_method(session,mode,folder,folder,report,paths[1:]))
@@ -4489,9 +4667,10 @@ def _input_references(session,uf,source,report):
                 if _read(exc,'nx_option_restore_error') or mode==modes[-1]:
                     raise
                 report.row('검색 폴더 등록 재시도',one_line(exc))
-        active=opts.GetSearchDirectories()[0]
-        if not active or _native_path(active[0])!=_native_path(folder):
-            raise RuntimeError('NX 첫 번째 검색 위치에 입력 폴더를 등록하지 못했습니다. '+folder)
+        if mode!='같은 폴더':
+            active=opts.GetSearchDirectories()[0]
+            if not active or _native_path(active[0])!=_native_path(folder):
+                raise RuntimeError('NX 첫 번째 검색 위치에 입력 폴더를 등록하지 못했습니다. '+folder)
         report.row('NX 참조 폴더 확인',folder+' · PRT %d개'%sum(map(len,index.values())))
         report.reference_mode=mode
         try:
@@ -4612,7 +4791,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 3.9.9 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.0.0 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
