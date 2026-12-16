@@ -174,6 +174,31 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.source.read_bytes(), b'master')
         self.assertFalse(list(self.source.parent.glob('nxmod_*')))
 
+    def test_reset_before_generation_does_not_start_a_cad_or_fem_job(self):
+        self.viewer.choose.side_effect=self.nx.ResetRequested
+        self.nx.choose_interactive=Mock(return_value=None)
+        result=self.nx._run_inputs(self.session,self.uf,NS(),str(self.source),self.report)
+        self.assertEqual(result['state'],'cancel')
+        self.viewer.clear.assert_called_once()
+        self.nx.Runner.assert_not_called()
+        self.nx.write_mesh.assert_not_called()
+        self.assertEqual(self.source.read_bytes(),b'master')
+        self.assertFalse(self.ipath.exists())
+        self.assertFalse(self.final.exists())
+
+    def test_reset_at_approval_keeps_cad_and_stops_before_meshing(self):
+        self.viewer.approve.side_effect=self.nx.ResetRequested
+        self.nx.choose_interactive=Mock(return_value=None)
+        result=self.nx._run_inputs(self.session,self.uf,NS(),str(self.source),self.report)
+        self.assertEqual(result['state'],'cancel')
+        self.assertNotIn('ip',result)
+        self.viewer.clear.assert_called_once()
+        self.nx.write_mesh.assert_not_called()
+        self.assertEqual(self.source.read_bytes(),b'master')
+        self.assertEqual(self.ipath.read_bytes(),b'cad')
+        self.assertFalse(self.final.exists())
+        self.assertFalse(list(self.source.parent.glob('nxmod_*')))
+
     def test_prt_only_then_resume_from_saved_blocks(self):
         self.viewer.approve.return_value = False
         self.assertEqual(self.execute(), 'cad')

@@ -111,7 +111,8 @@ class OutermostBox(unittest.TestCase):
 
     def test_extreme_foot_lengths_do_not_enlarge_or_turn_the_housing(self):
         for d in (80, 125, 400):
-            grid, _ = rebuild(BASE + [((-d, 2, 0), (0, 14, 5))])
+            grid, _ = rebuild(BASE + [((-d, 2, 0), (0, 14, 5))],
+                              holes=[(-d+6, 8, 0, 5, 5.5)])
             self.assertEqual(len(grid.blocks), 6)
             self.assertAlmostEqual(max(v[2] for v in nx.plan_mesh(grid, 8., None)['points']), 30.)
             self.assertTrue(in_grid(grid, (-d+.1, 4, 4)))
@@ -119,7 +120,8 @@ class OutermostBox(unittest.TestCase):
             self.assertFalse(in_grid(grid, (-.1, 40, 1)))
 
     def test_foot_wrap_around_corner_does_not_extend_transverse_wall(self):
-        grid, _ = rebuild(BASE + [((-10, 0, 0), (0, 18, 4)), ((-8, -10, 0), (0, 0, 4))])
+        grid, _ = rebuild(BASE + [((-10, 0, 0), (0, 18, 4)), ((-8, -10, 0), (0, 0, 4))],
+                          holes=[(-5, 9, 0, 4, 5.5)])
         self.assertTrue(in_grid(grid, (-7, -9, 3)))
         self.assertFalse(in_grid(grid, (40, -1, 2)))
         self.assertTrue(in_grid(grid, (40, 1, 29)))

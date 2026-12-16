@@ -5,8 +5,8 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-from test_silhouette import (BASE, FEET, contains, edge, in_grid,
-                             mesh_from_polygons, model, nx, surfaces)
+from test_silhouette import (BASE, FEET, bore_faces, contains, drilled, edge, fixture_holes,
+                             in_grid, mesh_from_polygons, model, nx, pad_holes, surfaces)
 
 
 def exterior(blocks):
@@ -35,7 +35,8 @@ def interrupted_box():
 
 
 def rebuild(blocks, planes=False, axes=nx.IDENTITY, origin=(0, 0, 0),
-            report=None, wall_mm=0., floor_mm=0.):
+            report=None, wall_mm=0., floor_mm=0., holes=None):
+    holes = fixture_holes(blocks, holes)
     def rotate(p):
         return tuple(sum(p[i]*axes[i][j] for i in range(3)) for j in range(3))
 
@@ -44,7 +45,7 @@ def rebuild(blocks, planes=False, axes=nx.IDENTITY, origin=(0, 0, 0),
 
     def solid(p, tag):
         local = nx.project(nx.delta(p, origin), axes)
-        return 1 if contains(blocks, local) else 2
+        return 1 if contains(blocks, local) and not drilled(local, holes) else 2
 
     uf_model = model()
     uf_model.AskPointContainment = solid
@@ -56,6 +57,7 @@ def rebuild(blocks, planes=False, axes=nx.IDENTITY, origin=(0, 0, 0),
             uf_model.data[i] = (nx.PLANE, points[0], rotate(normal), (), 0., 0., 1)
             edges = [edge(a, b) for a, b in zip(points, points[1:]+points[:1])]
             faces.append(NS(Tag=i, GetEdges=lambda current=edges: current))
+    faces.extend(bore_faces(uf_model, holes, world))
     part = NS(PartUnits=1)
     body = NS(Tag=501, OwningPart=part, IsSolidBody=True, GetFaces=lambda: faces)
     report = report or nx.ModuleLog('', 'faceted_box.prt')
@@ -147,7 +149,7 @@ class TestRoughEnvelope(unittest.TestCase):
         body = [(lo, (hi[0], hi[1], 12 if hi[2] == 30 else hi[2]))
                 for lo, hi in BASE]
         pads = [((-15, y, 0), (0, y+25, 8)) for y in (1, 34)]
-        grid, _ = rebuild(body + pads + FEET[2:])
+        grid, _ = rebuild(body + pads + FEET[2:], holes=pad_holes(pads + FEET[2:]))
         self.assert_floor_and_opening(grid, 12)
         for y in (12, 46):
             self.assertTrue(in_grid(grid, (-14, y, 7)))
@@ -160,7 +162,9 @@ class TestRoughEnvelope(unittest.TestCase):
             with self.subTest(depth=depth):
                 legs = [((x, y, -depth), (x+15, y+15, 0))
                         for x in (2, 83) for y in (2, 43)]
-                grid, _ = rebuild(BASE + legs)
+                holes = [(x, y, -depth, 2.5, 5.5)
+                         for x, y in itertools.product((10, 90), (10, 50))]
+                grid, _ = rebuild(BASE + legs, holes=holes)
                 self.assert_floor_and_opening(grid, 30)
                 for x, y in itertools.product((10, 90), (10, 50)):
                     self.assertTrue(in_grid(grid, (x, y, 1-depth)))
@@ -194,7 +198,7 @@ class TestRoughEnvelope(unittest.TestCase):
         # The narrower upper shoulder must not introduce a second CAD plate
         # or a thickness boundary inside this Foot's QUAD4 mesh.
         pad = [((-14, 4, 0), (0, 18, 4)), ((-9, 8, 4), (0, 15, 6))]
-        grid, _ = rebuild(BASE + pad)
+        grid, _ = rebuild(BASE + pad, holes=[(-5, 11.5, 0, 6, 5.5)])
         self.assertEqual(sum(tag == 'FOOT' for tag, _, _ in grid.blocks), 1)
         self.assertTrue(in_grid(grid, (-13., 5., 1.)))
         self.assertFalse(in_grid(grid, (-3., 10., 5.)))
@@ -211,7 +215,7 @@ class TestRoughEnvelope(unittest.TestCase):
         for end in (32., 36.):
             with self.subTest(end=end):
                 pads = [((-10, 4, 0), (0, 18, 5)), ((-10, 18.1, 0), (0, end, 5))]
-                grid, _ = rebuild(BASE + pads)
+                grid, _ = rebuild(BASE + pads, holes=pad_holes(pads))
                 self.assertEqual(sum(tag == 'FOOT' for tag, _, _ in grid.blocks), 2)
                 for x in (-9., -5., -.1):
                     self.assertTrue(in_grid(grid, (x, 17.99, 3.)))
@@ -259,8 +263,8 @@ class TestRoughEnvelope(unittest.TestCase):
 
     def test_small_pad_height_variations_do_not_explode_mesh(self):
         report = nx.ModuleLog('', 'pad_heights.prt')
-        grid, world = rebuild(BASE + FEET[:-1] + [((100, 45, 0), (115, 59, 6.02))],
-                              report=report)
+        pads = FEET[:-1] + [((100, 45, 0), (115, 59, 6.02))]
+        grid, world = rebuild(BASE + pads, report=report, holes=pad_holes(pads))
         self.assert_envelope(grid, world)
         plan = nx.plan_mesh(grid, 8., None)
         self.assertLess(len(plan['elements']), 5000)

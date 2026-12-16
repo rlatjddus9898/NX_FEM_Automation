@@ -27,7 +27,7 @@ class ShellSeams(unittest.TestCase):
             blocks = [('SHELL', p, q) for p, q in BASE]
             blocks += [('FOOT', p, q) for p, q in FEET + extra]
             grid = nx.grid_from_blocks(nx.IDENTITY, blocks)
-            with self.assertRaisesRegex(RuntimeError, '단차'):
+            with self.assertRaisesRegex(RuntimeError, '기존 Foot.*접합부'):
                 nx.plan_mesh(grid, 8., None)
 
     def test_point_and_diagonal_contact_cannot_mask_a_detached_foot(self):
@@ -131,9 +131,12 @@ class ShellSeams(unittest.TestCase):
         self.check_seams(grid, local)
 
     def test_four_underside_pads_are_bonded_patches_with_local_thickness(self):
+        # Each footprint overlaps its wall's band while remaining within
+        # the floor midsurface. All four edges must mate to the floor.
         pads = [((x, y, -depth), (x+12, y+12, 0))
-                for (x, y), depth in zip(itertools.product((8, 79), (8, 40)), (3, 4, 5, 6))]
-        grid, _ = rebuild(BASE + pads)
+                for (x, y), depth in zip(itertools.product((2, 84), (8, 40)), (3, 4, 5, 6))]
+        holes = [(x+6, y+6, z, 2.5, 5.5) for (x,y,z), _ in pads]
+        grid, _ = rebuild(BASE + pads, holes=holes)
         plan = nx.plan_mesh(grid, 6., None)
         owners = check_quad_connectivity(self, plan)
         lengths = [0.] * len(pads)
@@ -157,10 +160,13 @@ class ShellSeams(unittest.TestCase):
         # Along the side the 3 mm underside and 5 mm top layers add to 8 mm.
         # Under the floor only 3 mm is added to the original 2.5 mm floor.
         stepped = [((-8, 8, -3), (4, 15, 0)), ((-8, 8, 0), (0, 15, 5)),
-                   ((70, 12, -3), (85, 26, 0))]
-        for pads, expected in ((corner, {5.}), (stepped, {8., 5.5})):
+                   ((81, 12, -3), (96, 26, 0))]
+        corner_holes = [(-5, -5, 0, 5, 5.5)]
+        step_holes = [(-4, 11.5, -3, 5, 5.5), (88, 19, -3, 2.5, 5.5)]
+        for pads, holes, expected in ((corner, corner_holes, {5.}),
+                                      (stepped, step_holes, {8., 5.5})):
             with self.subTest(pads=pads):
-                grid, _ = rebuild(BASE + pads)
+                grid, _ = rebuild(BASE + pads, holes=holes)
                 plan = nx.plan_mesh(grid, 8., None)
                 check_quad_connectivity(self, plan)
                 actual = {t for t, region in zip(plan['thickness'], plan['regions'])

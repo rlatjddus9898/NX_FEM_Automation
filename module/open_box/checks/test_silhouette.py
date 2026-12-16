@@ -21,6 +21,54 @@ FEET = [((-12,2,0),(0,14,5)), ((-8,43,0),(0,54,4)),
         ((100,6,0),(115,18,6)), ((100,45,0),(115,59,6))]
 
 
+def pad_holes(pads, diameter=5.5):
+    """Vertical bore specifications in source millimetres before any transform."""
+    return [((lo[0]+hi[0])/2, (lo[1]+hi[1])/2, lo[2], hi[2], diameter)
+            for lo, hi in pads]
+
+
+def fixture_holes(blocks, holes):
+    # FEET are known drilled test pieces. No other added solid is assumed
+    # drilled. An explicit list (including []) replaces the default.
+    return pad_holes(pad for pad in FEET if pad in blocks) if holes is None else list(holes)
+
+
+def drilled(p, holes):
+    return any(a <= p[2] <= b and math.hypot(p[0]-x,p[1]-y) < d/2
+               for x,y,a,b,d in holes)
+
+
+def bore_faces(m, holes, transform=lambda p:p, units=1):
+    """A mock NX full cylinder with two circular rims and an axial seam.
+
+    The coarse preview omits the small holes. Recognition must use the CAD
+    face information and the CAD unit system rather than the tessellation.
+    """
+    factor = 1. if units == 1 else 25.4
+    def native(p):
+        return nx.scaled(transform(p), 1./factor)
+    faces = []
+    for x,y,z0,z1,d in holes:
+        p, q = native((x,y,z0)), native((x,y,z1))
+        axis = nx.unit(nx.delta(q,p))
+        radius = d/(2*factor)
+        radial = [radius*math.sqrt(max(0.,1-u*u)) for u in axis]
+        bbox = tuple(min(a,b)-r for a,b,r in zip(p,q,radial)) + tuple(
+            max(a,b)+r for a,b,r in zip(p,q,radial))
+        start, end = (native((x+d/2,y,z)) for z in (z0,z1))
+        depth = (z1-z0)/factor
+        rims = [edge(start,start), edge(end,end), edge(start,end)]
+        tag = len(m.data)
+        for j, (e,length) in enumerate(zip(rims, [2*math.pi*radius]*2+[depth])):
+            e.Tag = 1000000 + 3*tag + j
+            e.GetLength = lambda t=length:t
+            e.SolidEdgeType = 'Circular' if j < 2 else 'Linear'
+        m.data[tag] = (16,p,axis,bbox,radius,0.,-1)
+        m.uv[tag] = (0.,2*math.pi,0.,depth)
+        faces.append(NS(Tag=tag,GetEdges=lambda v=rims:v))
+    return faces
+
+
 def contains(blocks,p):
     return any(all(a<=v<=b for a,b,v in zip(lo,hi,p)) for lo,hi in blocks)
 
@@ -100,16 +148,23 @@ def facet_mesh(blocks,convert=lambda p:p):
 
 
 def model():
-    obj=NS(data={})
+    obj=NS(data={},uv={})
     obj.AskFaceData=obj.data.__getitem__
+    obj.AskFaceUvMinmax=obj.uv.__getitem__
     return obj
 
 
-def run_fixture(blocks,units=1,convert=lambda p:p,inverse=lambda p:p,frame=None,mesh=None):
+def run_fixture(blocks,units=1,convert=lambda p:p,inverse=lambda p:p,frame=None,mesh=None,
+                holes=None):
     m=model()
     body=fake_body(m,blocks,units,convert)
+    holes=fixture_holes(blocks,holes)
+    body.GetFaces().extend(bore_faces(m,holes,convert,units))
     factor=1 if units==1 else 25.4
-    m.AskPointContainment=lambda p,t:1 if contains(blocks,inverse(nx.scaled(p,factor))) else 2
+    def containment(p,t):
+        local=inverse(nx.scaled(p,factor))
+        return 1 if contains(blocks,local) and not drilled(local,holes) else 2
+    m.AskPointContainment=containment
     occ=NS(IsOccurrence=True,Prototype=body,OwningComponent=NS(Tag=2)) if frame else body
     uf=NS(Assem=NS(AskTransformOfOcc=lambda tag:frame))
     report=nx.ModuleLog('', 'test.prt')
@@ -150,10 +205,10 @@ class TestSilhouette(unittest.TestCase):
         def material(p):
             x,y,z=p
             return contains(pieces,p) and not (
-                (-8<x<-4 and 6<y<10) or (40<x<44 and 24<y<28 and z<2.5)
+                (-4<x<-2 and 10<y<12) or (40<x<44 and 24<y<28 and z<2.5)
                 or (x>95 and 30<y<34 and 18<z<22))
         levels=[sorted({p[i] for b in pieces for p in b}|extra) for i,extra in
-                enumerate(({-8,-4,40,44},{6,10,24,28,30,34},{18,22}))]
+                enumerate(({-4,-2,40,44},{10,12,24,28,30,34},{18,22}))]
         cells=set()
         for c in itertools.product(*(range(len(a)-1) for a in levels)):
             p=tuple((a[k]+a[k+1])/2 for a,k in zip(levels,c))
@@ -177,13 +232,18 @@ class TestSilhouette(unittest.TestCase):
             m.data[i]=(nx.PLANE,vs[0],n,(),0.,0.,1)
             edges=[edge(a,b) for a,b in zip(vs,vs[1:])]
             faces.append(NS(Tag=i,GetEdges=lambda v=edges:v))
+        holes=pad_holes(FEET)
+        faces.extend(bore_faces(m,holes))
         native=NS(OwningPart=NS(PartUnits=1),Tag=101,GetFaces=lambda:faces)
-        m.AskPointContainment=lambda p,tag:1 if material(p) else 2
+        m.AskPointContainment=lambda p,tag:1 if material(p) and not drilled(p,holes) else 2
         mesh=mesh_from_polygons([vs for n,vs in skin.values()])
         runner=nx.Runner(native.OwningPart,NS(),m,[native],nx.ModuleLog('', 'test.prt'))
         with patch.object(nx,'capture_mesh',return_value=mesh):
             grid,_=runner.rebuild()
         self.assert_pads(grid,FEET)
+        self.assertFalse(material((-3,11,1)))
+        self.assertTrue(in_grid(grid,(-3,11,1)))
+        self.assertTrue(drilled((-6,8,1),holes))
         self.assertTrue(in_grid(grid,(-6,8,1)))
         for p in ((42,26,1),(97,32,20)):
             self.assertFalse(material(p))
@@ -306,17 +366,17 @@ class TestSilhouette(unittest.TestCase):
 
     def test_fused_side_and_underside_pad_becomes_one_rectangle(self):
         blocks=BASE+[((-8,8,-3),(4,15,0)),((-8,8,0),(0,15,5)),
-                     ((70,12,-3),(85,26,0))]
-        grid,_=run_fixture(blocks)
-        self.assert_pads(grid,[((-8,8,-3),(0,15,5)),((70,12,-3),(85,26,0))])
+                     ((81,12,-3),(96,26,0))]
+        grid,_=run_fixture(blocks, holes=[(-4,11.5,-3,5,5.5),(88,19,-3,2.5,5.5)])
+        self.assert_pads(grid,[((-8,8,-3),(0,15,5)),((81,12,-3),(96,26,0))])
         self.assertEqual(sum(nx.product3(nx.delta(q,p)) for k,p,q in grid.blocks),grid.volume())
         self.assertFalse(in_grid(grid,(38,14,-1)))
-        self.assertTrue(in_grid(grid,(80,14,-1)))
+        self.assertTrue(in_grid(grid,(88,14,-1)))
         self.assertFalse(in_grid(grid,(3.5,12,4)))
 
     def test_continuous_lip_must_not_fill_gap_between_lugs(self):
-        pads=[((-5,2,0),(0,14,5)),((-5,43,0),(0,54,5)),((-5,2,5),(0,54,7))]
-        grid,_=run_fixture(BASE+pads)
+        pads=[((-8,2,0),(0,14,5)),((-8,43,0),(0,54,5)),((-8,2,5),(0,54,7))]
+        grid,_=run_fixture(BASE+pads, holes=[(-4,8,0,7,5.5),(-4,48.5,0,7,5.5)])
         self.assertFalse(in_grid(grid,(-4,30,2)))
         self.assertFalse(in_grid(grid,(-4,30,6)))
         self.assert_pads(grid,pads[:2])
@@ -361,7 +421,7 @@ class TestSilhouette(unittest.TestCase):
         upper=[(x,y,5) for x,y in points]
         polys=[v for lo,hi in BASE for _,v in surfaces(lo,hi)]+[lower,upper]
         polys.extend([lower[i],lower[i+1],upper[i+1],upper[i]] for i in range(len(lower)-1))
-        grid,_=run_fixture(BASE,mesh=mesh_from_polygons(polys))
+        grid,_=run_fixture(BASE,mesh=mesh_from_polygons(polys),holes=[(104,25,0,5,5.5)])
         self.assertTrue(in_grid(grid,(107.9,25,3)))
         self.assertFalse(in_grid(grid,(105,36,3)))
         self.assertAlmostEqual(grid.volume(),volume(BASE)+8*16*5)
