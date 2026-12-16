@@ -407,11 +407,14 @@ class TestReferences(unittest.TestCase):
         self.open()
         self.assertEqual(self.parts.seen[0][2], ([str(folder), 'library'], [True, True]))
 
-    def test_unsaved_guard(self):
+    def test_modified_work_part_retained_during_search_retry(self):
         self.parts.Work = NS(Tag=1, FullPath=str(self.src), IsModified=True)
-        with self.assertRaisesRegex(RuntimeError, '저장하지 않은'):
-            self.open()
-        self.assertFalse(self.parts.seen)
+        self.parts.failures['load', 'search'] = 641044
+        self.assertIs(self.open(), self.parts.Work)
+        self.assertEqual([s[:2] for s in self.parts.seen],
+                         [('load', 'search'), ('load', 'original')])
+        self.assertTrue(self.parts.Work.IsModified)
+        self.assertEqual(self.src.read_bytes(), b'fixture')
         self.assertFalse(self.parts.closed)
 
 

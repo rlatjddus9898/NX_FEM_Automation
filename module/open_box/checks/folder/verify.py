@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 3.9.7 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 3.9.8 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,9 +12,10 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.7 호환 파일명
-VERSIONED_EXE = "NX_Module_3.9.7.exe"
-OLD_EXES = {"NX_Module_3.9.6.exe": "NX Module 3.9.6",
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.8 호환 파일명
+VERSIONED_EXE = "NX_Module_3.9.8.exe"
+OLD_EXES = {"NX_Module_3.9.7.exe": "NX Module 3.9.7",
+            "NX_Module_3.9.6.exe": "NX Module 3.9.6",
             "NX_Module_3.9.5.exe": "NX Module 3.9.5",
             "NX_Module_3.9.4.exe": "NX Module 3.9.4",
             "NX_Module_3.9.3.exe": "NX Module 3.9.3",
@@ -25,9 +26,10 @@ OLD_EXES = {"NX_Module_3.9.6.exe": "NX Module 3.9.6",
             "NX_Module_3.8.0.exe": "NX Module 3.8.0",
             "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
 EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
-RELEASE_SHA256 = "b81365b426339d8f41802982f2d4568032472685a21427b6ebf34b6eb685eb33"
+RELEASE_SHA256 = "453ab72669c33581fbba0e144fab1abd9b6a205311998772e26ba3e3d11d823f"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 3.9.7",
+    RELEASE_SHA256: "NX Module 3.9.8",
+    "b81365b426339d8f41802982f2d4568032472685a21427b6ebf34b6eb685eb33": "NX Module 3.9.7",
     "91072326c22e48e90ca7dfb0ea2fc7b3b3f6fee89b8c24f9f7e5347da8ec7f93": "NX Module 3.9.6",
     "12d706e1c0500ec7d73ac20195e2ca84ad29094b1e4fda0970d22a88af6e3d38": "NX Module 3.9.5",
     "4ef52cd1092e1bd969720b1cd7eabe7ddbbc8a0a7ef504478fb767487bb0527b": "NX Module 3.9.4",
@@ -84,7 +86,17 @@ def check_exe(exe):
     return build
 
 
-def prepare(source):
+def output_stamp(path):
+    if not os.path.lexists(path):
+        return None
+    status = path.lstat()
+    if (path.is_symlink() or not path.is_file() or status.st_nlink != 1
+            or getattr(status, "st_file_attributes", 0) & 0x400):
+        raise ValueError("결과 경로가 일반 파일이 아니거나 연결된 파일입니다. " + str(path))
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
+
+
+def prepare(source, replace=False):
     if (source.suffix.lower() != ".prt" or source.stem.lower().endswith("_i")
             or source.is_symlink() or not source.is_file() or not source.stat().st_size):
         raise ValueError("내용이 있는 원본 조립품 PRT의 테스트 사본을 선택하세요.")
@@ -92,7 +104,10 @@ def prepare(source):
     names = {p.name.casefold() for p in source.parent.iterdir()}
     for path in outputs:
         if path.name.casefold() in names or os.path.lexists(path):
-            raise ValueError("기존 결과가 있습니다. 새 테스트 폴더를 사용하세요. " + str(path))
+            if not replace:
+                raise ValueError("이전 버전은 새 테스트 폴더를 사용하세요. " + str(path))
+            if output_stamp(path) is None or path.samefile(source):
+                raise ValueError("원본과 중복되거나 구분할 수 없는 결과 경로입니다. " + str(path))
     return outputs
 
 
@@ -139,8 +154,9 @@ def launch(exe, source, outputs):
             print("실행기 임시 자료가 남은 폴더  ", root)
 
 
-def inspect_run(exe, source):
-    outputs = prepare(source)
+def inspect_run(exe, source, build):
+    outputs = prepare(source, replace=build == ALLOWED_BUILDS[RELEASE_SHA256])
+    prior = {path: output_stamp(path) for path in outputs}
     before = digest(source)
     old = staging(source.parent)
     print("입력 및 결과 폴더  ", source.parent)
@@ -155,10 +171,14 @@ def inspect_run(exe, source):
               ("입력 PRT 내용 보존", unchanged, "SHA-256")]
     seen = [source] if source.is_file() else []
     for label, path in zip(("동일 폴더에 새 PRT", "동일 폴더에 새 FEM"), outputs):
-        if path.is_symlink() or not path.is_file():
+        stamp = output_stamp(path)
+        if stamp is None:
             checks.append((label, False, "일반 파일 없음"))
             continue
-        size = path.stat().st_size
+        if stamp == prior[path]:
+            checks.append((label, False, "이번 실행에서 갱신되지 않은 기존 파일"))
+            continue
+        size = stamp[2]
         alias = any(path.samefile(p) for p in seen)
         checks.append((label, size > 0 and not alias, "중복 파일" if alias else "%d bytes" % size))
         seen.append(path)
@@ -170,14 +190,16 @@ def inspect_run(exe, source):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 3.9.7 및 이전 버전 동일 폴더 검사")
+    print("NX Module 3.9.8 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")
     build = check_exe(exe)
     print("하위 부품 참조가 연결된 별도 테스트 사본을 선택하면 NX Module이 실행됩니다.")
-    source = choose("새 테스트 폴더의 원본 조립품 사본 선택 · 선택 즉시 실행", "*.prt")
-    checks = inspect_run(exe, source)
+    if build == ALLOWED_BUILDS[RELEASE_SHA256]:
+        print("기존 _i.prt는 새로 만들며 FEM 생성 승인 시 _i.fem도 갱신합니다.")
+    source = choose("테스트 폴더의 원본 조립품 사본 선택 · 선택 즉시 실행", "*.prt")
+    checks = inspect_run(exe, source, build)
     rows = [(label, "미확인" if ok is None else ("PASS" if ok else "FAIL"), detail)
             for label, ok, detail in checks]
     rows.insert(0, ("EXE 해시 및 자체 검사", "PASS", build))

@@ -146,19 +146,62 @@ class TestDuplicateOpen(unittest.TestCase):
             self.load()
         self.assertIsNone(self.parts.occ.Prototype)
 
-    def test_modified_document_registered_during_retry_is_protected(self):
+    def mark_master_on_open(self):
         original = self.parts.register_master
 
         def register_changed():
             part = original()
             part.IsModified = True
+            part.Save = part.SaveAs = lambda *args: self.fail('input was saved')
             return part
         self.parts.register_master = register_changed
-        self.parts.initial_error = 641044
-        with self.assertRaisesRegex(RuntimeError, '저장하지 않은'):
-            self.load()
-        self.assertFalse(self.parts.closed or self.parts.loads)
+
+    def test_open_display_returns_modified_master_at_first_open(self):
+        self.mark_master_on_open()
+        self.assert_recovered()
+        self.assertFalse(self.parts.closed)
         self.assertTrue(self.parts.master.IsModified)
+        self.assertTrue(any('미저장 변경 유지' in row and str(self.source) in row
+                            for row in self.report.journal))
+
+    def test_modified_document_registered_during_retry_is_protected(self):
+        self.mark_master_on_open()
+        self.parts.initial_error = 641044
+        self.assert_recovered()
+        self.assertFalse(self.parts.closed)
+        self.assertTrue(self.parts.master.IsModified)
+
+    def test_modified_master_never_closed_on_fatal_load_error(self):
+        self.mark_master_on_open()
+        def damaged(*args):
+            raise RuntimeError('Child geometry invalid')
+        self.parts.EnsurePartsLoadedFully = damaged
+        with self.assertRaisesRegex(RuntimeError, 'Child geometry invalid'):
+            self.load()
+        self.assertTrue(self.parts.master.IsModified)
+        self.assertFalse(self.parts.closed)
+
+    def test_modified_master_and_child_can_supply_current_box_geometry(self):
+        master = self.parts.register_master()
+        master.IsModified = True
+        master.Bodies = []
+        child = self.parts.add(12, self.child, modified=True)
+        child.Bodies = [NS(Tag=31, IsSolidBody=True, Name='BOX')]
+        child.Save = master.Save = child.SaveAs = master.SaveAs = lambda *args: self.fail('input was saved')
+        self.parts.occ.Prototype = child
+        self.report.uf = NS(Assem=NS(AskComponentData=lambda tag: (str(self.child),)))
+        self.parts.OpenBase = lambda *args: self.fail('same child reopened')
+        self.assertIs(self.load(), master)
+        rows = nx.box_candidates(self.report.uf, master, NS(), self.report)
+        self.assertEqual(len(rows), 1)
+        self.assertIs(rows[0]['bodies'][0], child.Bodies[0])
+        self.assertTrue(child.IsModified and master.IsModified)
+        self.assertFalse(self.parts.closed or self.parts.calls)
+        self.assertTrue(any('미저장 변경 유지' in row and str(self.child) in row
+                            for row in self.report.journal))
+        child.IsFullyLoaded = False
+        with self.assertRaisesRegex(RuntimeError, '완전 로드'):
+            nx.box_candidates(self.report.uf, master, NS(), self.report)
 
     def test_only_find_object_sees_the_loaded_part(self):
         part=self.parts.register_master()
@@ -261,11 +304,12 @@ class TestDuplicateOpen(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'Damaged geometry'):
             self.load()
 
-    def test_existing_modified_master_must_not_be_loaded_or_discarded(self):
+    def test_existing_modified_master_reused_without_reopen_or_discard(self):
         self.parts.register_master().IsModified = True
-        with self.assertRaisesRegex(RuntimeError, '저장하지 않은'):
-            self.load()
-        self.assertFalse(self.parts.calls or self.parts.closed or self.parts.loads)
+        self.assertIs(self.load(), self.parts.master)
+        self.assertTrue(self.parts.master.IsModified)
+        self.assertEqual(self.parts.loads, [(11,True)])
+        self.assertFalse(self.parts.calls or self.parts.closed)
 
 
 if __name__ == '__main__':

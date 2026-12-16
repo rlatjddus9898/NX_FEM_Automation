@@ -1,5 +1,6 @@
 """Run the CAD approval and FEM transaction with an in-memory NX session."""
 import importlib.util
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -75,6 +76,7 @@ class Workflow(unittest.TestCase):
         nx.write_mesh = Mock()
         nx.verify_mesh = Mock()
         self.revert_on_reopen = self.revert_on_save = False
+        self.prior_fem = None
 
     def document(self, tag, path):
         part = NS(Tag=tag, FullPath=path, PartUnits=1, IsFullyLoaded=True,
@@ -127,19 +129,20 @@ class Workflow(unittest.TestCase):
     def sync(self, mode, bodies, options):
         self.viewer.approve.assert_called()
         self.assertTrue(self.ipath.is_file())
-        self.assertFalse(self.final.exists())
+        self.assertEqual(self.final.read_bytes() if self.final.exists() else None, self.prior_fem)
         self.assertEqual((mode, bodies), ('selected', self.blocks))
         self.fem.selected = list(bodies)
 
     def reopen(self, path):
         self.assertEqual(Path(path).read_bytes(), b'fem')
-        self.assertFalse(self.final.exists())
+        self.assertEqual(self.final.read_bytes() if self.final.exists() else None, self.prior_fem)
         if self.revert_on_reopen:
             self.fem.selected = [self.original]
         self.parts.SetDisplay(self.fem)
         return self.fem, None
 
     def execute(self):
+        self.prior_fem = self.final.read_bytes() if self.final.exists() else None
         return self.nx.run_module(self.session, self.uf, NS(), str(self.source), self.report)['state']
 
     def test_only_rebuilt_solids_are_approved_and_meshed(self):
@@ -206,7 +209,7 @@ class Workflow(unittest.TestCase):
         self.assertFalse(self.final.exists())
         self.assertFalse(list(self.source.parent.glob('nxmod_*')))
 
-    def test_prt_only_then_resume_from_saved_blocks(self):
+    def test_prt_only_then_fresh_build_from_master(self):
         self.viewer.approve.return_value = False
         self.assertEqual(self.execute(), 'cad')
         self.nx.write_mesh.assert_not_called()
@@ -216,8 +219,11 @@ class Workflow(unittest.TestCase):
         self.viewer.approve.reset_mock()
         self.viewer.approve.return_value = True
         self.assertEqual(self.execute(), 'ok')
-        self.nx.Runner.assert_called_once()
-        self.nx.replace_box.assert_called_once()
+        self.assertEqual(self.nx.Runner.call_count, 2)
+        self.assertEqual(self.nx.replace_box.call_count, 2)
+        self.assertFalse(self.viewer.meta['resume'])
+        self.assertFalse(self.viewer.choose.call_args.args[-1])
+        self.assertFalse(list(self.source.parent.glob('*.bak')))
         self.nx.write_mesh.assert_called_once()
         plan = self.nx.write_mesh.call_args.args[1]
         self.assertEqual({len(e) for e in plan['elements']}, {4})
@@ -227,18 +233,156 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.ipath.read_bytes(), b'cad')
         self.assertEqual(self.source.read_bytes(), b'master')
 
-    def test_resume_rejects_invalid_pad_name_and_preserves_file(self):
+    def test_old_ip_is_never_opened_even_if_invalid_or_empty(self):
+        for content in (b'wrong format', b''):
+            self.ipath.write_bytes(content)
+            self.nx.open_design = Mock(side_effect=self.open_design)
+            self.viewer.approve.return_value = False
+            self.assertEqual(self.execute(), 'cad')
+            self.nx.open_design.assert_called_once_with(self.session, str(self.source), self.report)
+            self.assertEqual(self.ipath.read_bytes(), b'cad')
+            self.assertFalse(self.final.exists())
+            self.assertFalse(list(self.source.parent.glob('*.bak')))
+
+    def seed_pair(self):
+        self.ipath.write_bytes(b'previous CAD')
+        self.final.write_bytes(b'previous FEM')
+
+    def test_replaces_pair_after_approval_and_preserves_old_pair(self):
+        self.seed_pair()
+        self.assertEqual(self.execute(), 'ok')
+        self.assertEqual(self.ipath.read_bytes(), b'cad')
+        self.assertEqual(self.final.read_bytes(), b'fem')
+        saves = list(self.source.parent.glob('*.bak'))
+        self.assertCountEqual([p.read_bytes() for p in saves], [b'previous CAD', b'previous FEM'])
+        self.assertEqual(len({p.name.split('.', 2)[2] for p in saves}), 1)
+        self.assertEqual(self.source.read_bytes(), b'master')
+        self.assertFalse(list(self.source.parent.glob('nxmod_*')))
+        self.assertEqual(self.execute(), 'ok')
+        self.assertEqual(len(list(self.source.parent.glob('*.bak'))), 4)
+        self.assertEqual(self.nx.write_mesh.call_count, 2)
+
+    def test_cad_only_never_changes_fem(self):
+        self.seed_pair()
         self.viewer.approve.return_value = False
         self.assertEqual(self.execute(), 'cad')
-        self.blocks[-1].Name = 'MODULE_FOOT_0009'  # 0006 is the only valid pad here.
-        self.viewer.approve.reset_mock()
-        self.viewer.approve.return_value = True
-        with self.assertRaises(RuntimeError):
-            self.execute()
-        self.viewer.approve.assert_not_called()
-        self.nx.write_mesh.assert_not_called()
-        self.assertFalse(self.final.exists())
         self.assertEqual(self.ipath.read_bytes(), b'cad')
+        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.assertEqual([p.read_bytes() for p in self.source.parent.glob('*.bak')], [b'previous CAD'])
+        self.assertTrue(any('이전 FEM' in w for w in self.report.warnings))
+
+    def test_cancel_before_rebuild_keeps_prior_pair(self):
+        self.seed_pair()
+        self.viewer.choose.side_effect = self.nx.StopRequested
+        with self.assertRaises(self.nx.StopRequested):
+            self.execute()
+        self.assert_pair_restored()
+
+    def assert_pair_restored(self):
+        self.assertEqual(self.source.read_bytes(), b'master')
+        self.assertEqual(self.ipath.read_bytes(), b'previous CAD')
+        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.assertEqual(self.report.saved_ip, '')
+        self.assertFalse(list(self.source.parent.glob('*.bak')))
+        self.assertFalse(list(self.source.parent.glob('nxmod_*')))
+
+    def test_failed_geometry_restores_prior_pair(self):
+        self.seed_pair()
+        self.nx.replace_box.side_effect = RuntimeError('bad geometry')
+        with self.assertRaisesRegex(RuntimeError, 'bad geometry'):
+            self.execute()
+        self.assert_pair_restored()
+
+    def test_failed_readback_restores_prior_pair(self):
+        self.seed_pair()
+        self.nx.read_box.side_effect = [self.grid, RuntimeError('bad saved solid')]
+        with self.assertRaisesRegex(RuntimeError, 'bad saved solid'):
+            self.execute()
+        self.assert_pair_restored()
+
+    def test_another_writer_claims_path_before_saveas(self):
+        self.seed_pair()
+        original_save = self.nx.save_as
+        def collision(session, part, path):
+            self.ipath.write_bytes(b'changed by other process')
+            original_save(session, part, path)
+        self.nx.save_as = collision
+        with self.assertRaises(FileExistsError):
+            self.execute()
+        self.assertEqual(self.ipath.read_bytes(), b'changed by other process')
+        self.assertEqual([p.read_bytes() for p in self.source.parent.glob('*.bak')], [b'previous CAD'])
+        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.assertTrue(any('.bak' in w for w in self.report.warnings))
+
+    def test_failed_saveas_restores_prior_pair_after_partial_write(self):
+        self.seed_pair()
+        save_as = self.nx.save_as
+        def partial(session, part, path):
+            save_as(session, part, path)
+            if Path(path) == self.ipath:
+                raise RuntimeError('partial IP')
+        self.nx.save_as = partial
+        with self.assertRaisesRegex(RuntimeError, 'partial IP'):
+            self.execute()
+        self.assert_pair_restored()
+
+    def test_failed_final_fem_verification_restores_prior_pair(self):
+        self.seed_pair()
+        self.revert_on_save = True
+        with self.assertRaisesRegex(RuntimeError, '동기화 대상'):
+            self.execute()
+        self.assert_pair_restored()
+
+    def test_failed_temp_fem_verification_restores_prior_pair(self):
+        self.seed_pair()
+        self.revert_on_reopen = True
+        with self.assertRaisesRegex(RuntimeError, '동기화 대상'):
+            self.execute()
+        self.assert_pair_restored()
+
+    def test_nx_uses_canonical_ip_name_instead_of_draft(self):
+        self.seed_pair()
+        def create(path, tag, draft, *args):
+            self.assertFalse(self.ipath.exists())
+            result = self.create(path, tag, str(self.ipath), *args)
+            self.ipath.write_bytes(b'NX-generated initial part')
+            self.ip.SaveAs = Mock(side_effect=AssertionError('already on native path'))
+            return result
+        self.uf.Sf.CreateFem = create
+        self.assertEqual(self.execute(), 'ok')
+        self.assertEqual(self.ipath.read_bytes(), b'cad')
+        self.ip.SaveAs.assert_not_called()
+
+    def test_external_write_before_staging_is_not_overwritten(self):
+        self.seed_pair()
+        def select(rows, job, resume):
+            self.ipath.write_bytes(b'user edit during selection')
+            return rows[0]
+        self.viewer.choose.side_effect = select
+        with self.assertRaisesRegex(RuntimeError, '처리 중'):
+            self.execute()
+        self.assertEqual(self.ipath.read_bytes(), b'user edit during selection')
+        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+
+    def test_active_ip_or_actual_member_cannot_be_overwritten(self):
+        self.seed_pair()
+        opened = self.document(50, str(self.ipath))
+        opened.IsModified = True
+        self.parts.append(opened)
+        with self.assertRaisesRegex(RuntimeError, '사용 중'):
+            self.execute()
+        self.assertIn(opened, self.parts)
+        self.parts.remove(opened)
+        self.report.input_paths.add(self.nx._native_path(str(self.ipath)))
+        with self.assertRaisesRegex(RuntimeError, '참조 부품'):
+            self.execute()
+        self.assert_pair_restored()
+
+    def test_link_to_original_is_not_an_output(self):
+        os.link(self.source, self.ipath)
+        with self.assertRaisesRegex(RuntimeError, '일반 결과 파일'):
+            self.execute()
+        self.assertTrue(os.path.samefile(self.source, self.ipath))
         self.assertEqual(self.source.read_bytes(), b'master')
 
     def test_reopened_fem_pointing_at_original_is_not_published(self):
@@ -254,8 +398,9 @@ class Workflow(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '동기화 대상'):
             self.execute()
         self.assertTrue(Path(self.nx._failed_fem(str(self.final))).is_file())
-        with self.assertRaisesRegex(RuntimeError, '검증'):
-            self.execute()
+        self.revert_on_save = False
+        self.assertEqual(self.execute(), 'ok')
+        self.assertEqual(self.final.read_bytes(), b'fem')
         self.assertEqual(self.source.read_bytes(), b'master')
 
 

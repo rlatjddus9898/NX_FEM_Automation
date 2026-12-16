@@ -117,14 +117,56 @@ class TestFolderLifetime(unittest.TestCase):
                            'save IP', 'approve', 'save draft', 'reopen FEM', 'save FEM',
                            'close FEM', 'close IP'))
 
-    def test_resume_reinstalls_input_folder_even_with_no_prior_search_list(self):
+    def test_rebuild_reinstalls_input_folder_even_with_no_prior_search_list(self):
         self.opts.SetSearchDirectories([], [])
         self.approve = False
         self.assertEqual(self.execute(), 'cad')
-        self.assert_scope(('choose', 'CreateFem', 'approve', 'close IP'))
+        self.assert_scope(('choose', 'CreateFem', 'save IP', 'approve', 'close IP'))
+        first_ip = self.job.ip
         self.approve = True
         self.assertEqual(self.execute(), 'ok')
-        self.assert_scope(('open IP', 'choose', 'CreateFem', 'approve', 'reopen FEM', 'close IP'))
+        self.assert_scope(('choose', 'CreateFem', 'save IP', 'approve', 'reopen FEM', 'close IP'))
+        self.assertNotIn('open IP', [event for event, _ in self.events])
+        self.assertIsNot(first_ip, self.job.ip)
+        self.assertEqual(self.job.nx.Runner.call_count, 2)
+
+    def test_open_display_marks_assy_and_selected_child_modified_during_load(self):
+        job = self.job
+        child_path = job.source.parent / '하위' / 'Housing.prt'
+        child_path.parent.mkdir()
+        child_path.write_bytes(b'original child')
+        child = job.document(42, str(child_path))
+        job.original.Tag = 11
+        child.Bodies = [job.original]
+        job.master.Bodies = []
+        occurrence = NS(Tag=10, IsOccurrence=True, Prototype=job.original)
+        comp = NS(Tag=43, DisplayName='Housing', Prototype=child, IsSuppressed=False,
+                  GetChildren=lambda: [], FindOccurrence=lambda body: occurrence)
+        job.master.ComponentAssembly.RootComponent = NS(GetChildren=lambda: [comp])
+        job.ipath.write_bytes(b'previous IP')
+        for doc in (job.master, child):
+            for method in ('Save', 'SaveAs', 'Close'):
+                setattr(doc, method, self.watched('changed input', getattr(doc, method)))
+
+        def open_modified(path):
+            self.assertEqual(Path(path), job.source)
+            master, status = self.open_display(path)
+            job.parts.append(child)
+            master.IsModified = child.IsModified = True
+            return master, status
+
+        job.parts.OpenDisplay = open_modified
+        self.assertEqual(self.execute(), 'ok')
+        self.assert_scope(('open ASSY', 'fully loaded', 'choose', 'save IP', 'save FEM'))
+        self.assertFalse({'open IP', 'changed input'} & {event for event, _ in self.events})
+        self.assertIs(job.nx.Runner.call_args.args[3][0], occurrence)
+        for doc in (job.master, child):
+            self.assertTrue(doc.IsModified)
+            self.assertIn(doc, job.parts)
+        self.assertEqual(job.source.read_bytes(), b'master')
+        self.assertEqual(child_path.read_bytes(), b'original child')
+        self.assertEqual(job.ipath.read_bytes(), b'cad')
+        self.assertEqual(job.final.read_bytes(), b'fem')
 
     def test_reopen_error_keeps_folder_through_cleanup_and_restores_options(self):
         def fail(path):
