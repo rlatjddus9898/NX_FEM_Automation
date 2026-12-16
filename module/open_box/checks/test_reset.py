@@ -27,6 +27,7 @@ class TestReset(unittest.TestCase):
         self.log.viewer=nx.LiveReview(self.log,self.first)
         self.restore=Mock()
         self.log.viewer.controls=self.restore
+        self.log.viewer.input_path(self.first)
 
     def view(self):
         return json.loads(Path(self.file+'.view.json').read_text(encoding='utf8'))
@@ -70,7 +71,7 @@ class TestReset(unittest.TestCase):
             return self.next
         def transaction(session,uf,model,src,report):
             sources.append(src)
-            self.assertEqual(json.loads(Path(self.file).read_text(encoding='utf8')),dict(review=1,input=src))
+            self.assertEqual(json.loads(Path(self.file).read_text(encoding='utf8')),dict(review=1,input=src,reference_dir=str(Path(src).parent)))
             v=report.viewer
             books.append(v.book.path)
             self.assertEqual(v.item['source'],src)

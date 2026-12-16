@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 3.9.5 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 3.9.6 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One saved assembly -> one native Idealized Part -> one native 2D CQUAD4 shell FEM.
-Run NX_Module_3.9.5.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_3.9.6.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -221,7 +221,8 @@ def is_missing(code, desc):
     s = ' '.join(str(desc).lower().split())
     return (str(code) == '641044' or
             'find file using current search options' in s or
-            'file not found' in s or '파일을 찾을 수 없' in s)
+            'file not found' in s or 'unable to find file' in s or 'could not find file' in s or
+            '파일을 찾을 수 없' in s or '파트를 찾을 수 없' in s or '부품을 찾을 수 없' in s)
 
 
 def describe_load(row):
@@ -282,15 +283,22 @@ def _temporary_load_options(options, report):
         else:
             setattr(options, key, value)
 
+    def equivalent(key,left,right):
+        if key!='SearchDirectories':
+            return left==right
+        def canonical(pair):
+            return ([os.path.normcase(os.path.normpath(p)) for p in pair[0]],list(map(bool,pair[1])))
+        return canonical(left)==canonical(right)
+
     def change(key, value):
         prior = read(key)
-        if prior != value:
+        if not equivalent(key,prior,value):
             saved.append((key, prior))
             write(key, value)
         actual = read(key)
         shown = '%d개' % len(actual[0]) if key == 'SearchDirectories' else str(actual)
         report.row('로드 설정', '%s = %s' % (key, shown))
-        if actual != value:
+        if not equivalent(key,actual,value):
             raise RuntimeError(key + ' 설정이 적용되지 않았습니다.')
 
     primary = None
@@ -305,7 +313,7 @@ def _temporary_load_options(options, report):
         for key, old in reversed(saved):
             try:
                 try:
-                    same = read(key) == old
+                    same = equivalent(key,read(key),old)
                 except Exception:
                     same = False
                 if not same:
@@ -314,7 +322,7 @@ def _temporary_load_options(options, report):
                 failures.append(key + ' · ' + one_line(exc))
         for key, old in saved:
             try:
-                if read(key) != old:
+                if not equivalent(key,read(key),old):
                     failures.append(key + ' 값 불일치')
             except Exception as exc:
                 failures.append(key + ' 확인 불가 · ' + one_line(exc))
@@ -366,7 +374,7 @@ def load_method(session, mode, source_dir, requested_dir, report, nested=()):
                         recurse.append(deep)
                 if not paths:
                     raise ValueError('검색 폴더를 지정할 수 없습니다.')
-                report.row('검색 위치', ' / '.join(x for x in (requested_dir, source_dir) if x)
+                report.row('검색 위치', ' / '.join(dict.fromkeys(x for x in (requested_dir, source_dir) if x))
                            + ' · 기존 NX 검색 폴더 %d개' % len(dirs))
                 change('SearchDirectories', (paths, recurse))
                 method = _enum_group(NXOpen,'LoadOptions','LoadMethod').SearchDirectories
@@ -653,7 +661,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 3.9.5  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 3.9.6  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1285,7 +1293,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 3.9.5'
+TITLE = 'NX Module 3.9.6'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1306,6 +1314,8 @@ class ModuleLog(object):
         self.monitor=RunMonitor(self.path,[src]) if self.path else None
         if self.monitor:
             self.monitor.seq=seq
+        self.reference_dir=os.path.dirname(os.path.abspath(src)) if src else ''
+        self.catalog=self.reference_mode=None
         self.source_tags=set()
         self.mesh_label=''
         self.phase = 'NX 시작'
@@ -1626,19 +1636,234 @@ def _local_parts(folder,report):
     return paths,index
 
 
-def _local_reference(name,folder,index):
-    # The original absolute path may refer to a different machine or drive.
-    leaf=_text(name).strip('"').replace(chr(92),'/').rsplit('/',1)[-1]
-    if not leaf:
+def _file_key(name):
+    leaf=_text(name).strip('"').replace('\\','/').rsplit('/',1)[-1].strip().casefold()
+    if not leaf or leaf in ('.','..','(파일명 미제공)'):
+        return ''
+    return leaf if leaf.endswith('.prt') else leaf+'.prt'
+
+
+def _local_reference(name,folder,index,parent='',resolved=None):
+    # Anchor the lookup at the input. A renamed project tree can still
+    # contain two files of the same name, so prefer an explicit parent
+    # directory over an arbitrary enumeration order.
+    key=_file_key(name)
+    choices=index.get(key,())
+    if not choices:
         return None
-    key=leaf.casefold()
-    choices=index.get(key if key.endswith('.prt') else key+'.prt',())
-    direct=[p for p in choices if os.path.dirname(p)==folder]
-    preferred=direct or choices
-    if len(preferred)>1:
+    for base in (folder,parent):
+        if not base:
+            continue
+        direct=[p for p in choices if _native_path(os.path.dirname(p))==_native_path(base)]
+        if direct:
+            choices=direct
+            break
+    if len(choices)>1 and resolved and resolved.get(key) in choices:
+        return resolved[key]
+    if len(choices)>1:
         raise RuntimeError('여러 하위 폴더에 같은 이름의 참조 PRT가 있습니다. 사용할 파일을 입력 폴더에 두세요. '+
-                           ' / '.join(preferred[:3]))
-    return preferred[0] if preferred else None
+                           ' / '.join(choices[:3]))
+    return choices[0]
+
+
+def _assembly_apis(uf):
+    for attr in ('Assem','Assembly'):
+        api=_read(uf,attr)
+        if api is not None:
+            yield api
+
+
+def _uf_filename(api,instance,occurrence=None):
+    if instance:
+        try:
+            name=_text(api.AskPartNameOfChild(instance))
+            if name:
+                return name
+        except Exception:
+            pass
+    for tag in (occurrence,instance):
+        if tag:
+            try:
+                name=_text(api.AskComponentData(tag))
+                if name:
+                    return name
+            except Exception:
+                pass
+    return ''
+
+
+def _member_name(uf,child):
+    # DisplayName is a user editable occurrence label, frequently unrelated
+    # to the prototype filename. Prefer the NX assembly record for unloaded
+    # occurrences. The instance tag is not the same as the occurrence tag.
+    proto=_read(child,'Prototype')
+    path=_text(_read(proto,'FullPath'))
+    if path and os.path.isabs(path) and os.path.isfile(path):
+        return path
+    tag=_read(child,'Tag')
+    if tag:
+        for api in _assembly_apis(uf):
+            try:
+                instance=_tag_value(api.AskInstOfPartOcc(tag))
+            except Exception:
+                instance=None
+            name=_uf_filename(api,instance,tag)
+            if name:
+                return name
+    return path
+
+
+def _child_files(uf,part,report):
+    """Read names while the parent is current, before loading any child."""
+    root=_read(_read(part,'ComponentAssembly'),'RootComponent')
+    try:
+        children=list(root.GetChildren()) if root is not None else []
+    except Exception as exc:
+        report.row('조립 구조 진단','GetChildren · '+one_line(exc))
+        children=[]
+    names=[]
+    suppressed_children=[]
+    for c in children:
+        if _read(c,'IsSuppressed',False):
+            suppressed_children.append(c)
+            continue
+        name=_member_name(uf,c)
+        if name:
+            names.append(name)
+    # Some NX versions return an empty GetChildren() in structure-only
+    # mode. Read the instance records of this prototype directly. Never
+    # zip them to children by list order or use the parent as a child.
+    for api in _assembly_apis(uf):
+        cycle=_read(api,'CycleInstOfPart')
+        if not callable(cycle):
+            continue
+        # A visible sibling does not prove that all other instances
+        # are visible. Supplement even a partially populated tree.
+        ignored=set()
+        for c in suppressed_children:
+            try:
+                ignored.add(_tag_value(api.AskInstOfPartOcc(c.Tag)))
+            except Exception:
+                pass
+        instances=set()
+        found=[]
+        tag=0
+        try:
+            while True:
+                tag=_tag_value(cycle(part.Tag,tag))
+                if not tag or tag in instances:
+                    break
+                instances.add(tag)
+                if tag in ignored:
+                    continue
+                pulse(report,'UF 인스턴스 참조 확인',len(instances),unit='개')
+                try:
+                    suppressed=api.AskSuppressState(tag)
+                    if (suppressed[0] if isinstance(suppressed,(tuple,list)) else suppressed):
+                        continue
+                except Exception:
+                    pass
+                name=_uf_filename(api,tag)
+                if name:
+                    found.append(name)
+        except StopRequested:
+            raise
+        except Exception as exc:
+            report.row('UF 참조 조회 진단',one_line(exc))
+        if found:
+            report.row('UF 인스턴스 참조','%d개'%len(found))
+            return list(dict.fromkeys(names+found))
+    # User-edited display labels cannot establish that a particular
+    # file is required. Use them only for unresolved occurrences later.
+    return names
+
+
+def _parent_mode(components):
+    # Python bindings expose the no-children value under several names.
+    for key in ('NotSet','NoneValue','None','NoneOption','None_','_None'):
+        value=_read(components,key)
+        if value is not None:
+            return value
+    return None
+
+
+def _self_load(part,report):
+    if _read(part,'IsFullyLoaded',True):
+        return []
+    load=_read(part,'LoadThisPartFully')
+    if not callable(load):
+        return []
+    return load_rows(load(),report)
+
+
+def _preload_members(session,part,folder,index,report,rows):
+    """Read one level at a time, then open only referenced local prototypes.
+
+    Like the panel/longeron inventory, no temporary origin geometry is used
+    as an assembly occurrence. Binding and position checks follow this pass.
+    """
+    uf=_read(report,'uf')
+    parts=session.Parts
+    opener=_read(parts,'OpenBase') or _read(parts,'Open')
+    lookup={}
+    seen={_native_path(part.FullPath)}
+    loaded={_native_path(p.FullPath):p for p in _open_documents(session) if _read(p,'FullPath')}
+    pending=collections.deque([(part,rows)])
+    while pending:
+        parent,diagnostics=pending.popleft()
+        parent_dir=os.path.dirname(parent.FullPath)
+        names=_child_files(uf,parent,report)
+        was_partial=not _read(parent,'IsFullyLoaded',True)
+        more=_self_load(parent,report)
+        if was_partial:
+            names.extend(_child_files(uf,parent,report))
+        diagnostics=diagnostics+more
+        verify_rows([r for r in diagnostics if not is_missing(r[1],r[2])],'조립 구조 읽기',report)
+        # Stale-path load messages can describe a grandchild. Resolve real
+        # direct references first, before resorting to a diagnostic name.
+        if not names:
+            names=[r[0] for r in diagnostics if is_missing(r[1],r[2])]
+        for name in dict.fromkeys(names):
+            local=_local_reference(name,folder,index,parent_dir,lookup)
+            if not local:
+                if _file_key(name):
+                    lookup.setdefault(_file_key(name),None)
+                report.row('입력 폴더 밖 참조 확인',str(name))
+                continue
+            key=_file_key(name)
+            if lookup.get(key) and lookup[key]!=local:
+                raise RuntimeError('하위 조립품의 동명 PRT 경로가 다릅니다. '+lookup[key]+' / '+local)
+            if _native_path(local)==_native_path(part.FullPath):
+                continue
+            lookup[key]=local
+            tag=_native_path(local)
+            if tag in seen:
+                continue
+            seen.add(tag)
+            pulse(report,'입력 폴더에서 하위 PRT 읽기 · '+os.path.basename(local),len(seen)-1,unit='개')
+            report.row('하위 PRT 참조',os.path.basename(parent.FullPath)+' → '+local)
+            proto=loaded.get(tag)
+            nested=[]
+            if proto is None:
+                if not callable(opener):
+                    continue
+                try:
+                    proto,status=opener(local)
+                except Exception as exc:
+                    if not is_missing(_read(exc,'ErrorCode'),one_line(exc)):
+                        raise
+                    report.row('부품 연결 재시도',local+' · '+one_line(exc))
+                    continue
+                nested=load_rows(status,report)
+                if proto is None:
+                    verify_rows(nested,'하위 PRT 직접 열기',report)
+                    raise MissingPart('참조 파일을 열지 못했습니다. '+local)
+            if not _read(proto,'FullPath') or _native_path(proto.FullPath)!=tag:
+                raise RuntimeError('하위 PRT 로드 경로 불일치 · '+local+' / '+str(_read(proto,'FullPath')))
+            if _read(proto,'IsModified',False):
+                raise RuntimeError('저장하지 않은 변경이 있는 하위 파트입니다. '+local)
+            pending.append((proto,nested))
+    return lookup
 
 
 def _reference_tree(part,report):
@@ -1664,17 +1889,18 @@ def _reference_tree(part,report):
             pending.extend(c.GetChildren())
 
 
-def _check_references(part,folder,index,report):
+def _check_references(part,folder,index,report,required):
     # An NX session can have a component of the same name already loaded.
     matches=set()
     external=set()
     for c,proto in _reference_tree(part,report):
         actual=_read(proto,'FullPath','')
         if not actual:
-            raise MissingPart('하위 PRT를 찾을 수 없습니다. '+str(_read(c,'DisplayName',''))+' · '+folder)
+            name=_member_name(_read(report,'uf'),c) or _read(c,'DisplayName','')
+            raise MissingPart('하위 PRT를 찾을 수 없습니다. '+str(name)+' · '+folder)
         if not _read(proto,'IsFullyLoaded',True):
             raise MissingPart('참조 PRT가 부분 로드 상태입니다. '+actual)
-        expected=_local_reference(actual,folder,index)
+        expected=_local_reference(actual,folder,index,resolved=required)
         if expected:
             if _native_path(actual)!=_native_path(expected):
                 raise RuntimeError('같은 이름의 다른 PRT가 로드됐습니다. NX에서 해당 조립품을 닫고 다시 실행하세요. '+
@@ -1682,9 +1908,14 @@ def _check_references(part,folder,index,report):
             matches.add(actual)
         else:
             external.add(actual)
+    # A successful OpenBase alone does not prove that the occurrence in
+    # the original assembly now references this file.
+    missing=set(required)-{_file_key(p) for p in matches|external}
+    if missing:
+        raise MissingPart('조립품에 연결되지 않은 필수 PRT · '+', '.join(sorted(missing)[:8])+' · '+folder)
     for path in sorted(matches|external):
         report.row('참조 PRT',path)
-    summary='PRT 자동 참조 · 입력 폴더 및 하위 %d개 · 외부 참조 %d개'%(len(matches),len(external))
+    summary='PRT 자동 참조 · 입력 폴더 및 하위 %d개 · 외부 참조 %d개 · %s'%(len(matches),len(external),folder)
     report.row('ASSY 자동 참조',summary)
     viewer=_read(report,'viewer')
     if viewer is not None:
@@ -1694,7 +1925,7 @@ def _check_references(part,folder,index,report):
                     len(external),' / '.join(sorted(external)[:2])))
 
 
-def _complete_references(session,part,folder,index,report,mode,rows):
+def _complete_references(session,part,folder,index,report,mode,rows,required):
     """Resolve only missing members using exact local paths, then bind occurrences."""
     parts=session.Parts
     open_base=_read(parts,'OpenBase') or _read(parts,'Open')
@@ -1709,7 +1940,10 @@ def _complete_references(session,part,folder,index,report,mode,rows):
         return [r for r in status_rows if is_missing(r[1],r[2])]
     def full():
         try:
-            status=parts.EnsurePartsLoadedFully([part],True)
+            ensure=_read(parts,'EnsurePartsLoadedFully')
+            if not callable(ensure):
+                return missing(_self_load(part,report))
+            status=ensure([part],True)
         except Exception as exc:
             code,detail=_read(exc,'ErrorCode'),one_line(exc)
             if not is_missing(code,detail):
@@ -1719,22 +1953,48 @@ def _complete_references(session,part,folder,index,report,mode,rows):
             return [('(파일명 미제공)',code,detail)]
         return missing(load_rows(status,report))
     rows=missing(rows)
-    if not rows:
+    # An early status may still report the original, no longer valid
+    # paths. Refresh it now that local members are present in NX.
+    if required or not rows:
         rows=full()
     while True:
         partial=[(c,proto) for c,proto in _reference_tree(part,report)
                  if not _read(proto,'FullPath') or not _read(proto,'IsFullyLoaded',True)]
-        if not rows and not partial:
-            break
+        if not partial:
+            if not rows:
+                break
+            # The parent can repeat a load warning for the former path
+            # even after all occurrences have been bound. Accept only if
+            # the named file is present, fully loaded and attached in A.
+            bound={}
+            for child,proto in _reference_tree(part,report):
+                path=_text(_read(proto,'FullPath'))
+                if path and os.path.isfile(path):
+                    bound[_file_key(path)]=_native_path(path)
+            unresolved=[]
+            for row in rows:
+                local=_local_reference(row[0],folder,index,resolved=required)
+                if (local and str(row[1]) in ('641044','0','None')
+                        and bound.get(_file_key(row[0]))==_native_path(local)):
+                    report.row('재연결 확인',str(row[0])+' → '+local)
+                else:
+                    unresolved.append(row)
+            rows=unresolved
+            if not rows:
+                break
         # Prefer NX's actual unloaded part names. Only use a component's
         # display name if no more precise part name is available.
         names=collections.deque(r[0] for r in rows if r[0]!='(파일명 미제공)')
-        if not names:
-            names.extend(_read(p,'FullPath') or _read(c,'DisplayName') for c,p in partial)
+        for c,proto in partial:
+            name=_member_name(_read(report,'uf'),c)
+            if name:
+                names.append(name)
+            elif not rows or all(r[0]=='(파일명 미제공)' for r in rows):
+                names.append(_read(c,'DisplayName'))
         progressed=False
         while names and callable(open_base):
             name=names.popleft()
-            local=_local_reference(name,folder,index)
+            local=_local_reference(name,folder,index,resolved=required)
             if not local:
                 continue
             key=_native_path(local)
@@ -1747,7 +2007,13 @@ def _complete_references(session,part,folder,index,report,mode,rows):
             if proto is None:
                 proto,status=open_base(local)
             else:
-                status=parts.EnsurePartsLoadedFully([proto],False)
+                ensure=_read(parts,'EnsurePartsLoadedFully')
+                if not callable(ensure):
+                    more=missing(_self_load(proto,report))
+                    names.extend(r[0] for r in more)
+                    progressed=True
+                    continue
+                status=ensure([proto],False)
             nested=missing(load_rows(status,report))
             if not _read(proto,'FullPath') or _native_path(proto.FullPath)!=key:
                 raise RuntimeError('참조 PRT 직접 열기 경로 불일치 · '+local)
@@ -1783,22 +2049,29 @@ def _complete_references(session,part,folder,index,report,mode,rows):
             verify_rows(rows,mode,report)
             break
         rows=full()
-    _check_references(part,folder,index,report)
+    _check_references(part,folder,index,report,required)
 
 
 def open_design(session,path,report):
     parts=session.Parts
-    folder=os.path.dirname(os.path.abspath(path))
+    folder=_read(report,'reference_dir') or os.path.dirname(os.path.abspath(path))
     prior=_by_path(session,path)
     if _read(prior,'IsModified',False):
         raise RuntimeError('저장하지 않은 변경이 있는 파트입니다. '+path)
-    paths,index=_local_parts(folder,report)
+    paths,index=_read(report,'catalog') or _local_parts(folder,report)
     problem=None
     modes=['검색 폴더','기존 NX 설정','저장 당시 경로']
     if _read(_enum_group(NXOpen,'LoadOptions','LoadMethod'),'FromDirectory') is not None:
         modes.insert(1,'같은 폴더')
     if len(paths)>1:
         modes.insert(1,'하위 폴더 검색')
+    active=_read(report,'reference_mode')
+    if active:
+        # Do not switch the outer workflow back to AsSaved during an IP
+        # reopen. The second pass asks NX for a complete occurrence tree.
+        modes=[active]+(['하위 폴더 검색'] if active=='검색 폴더' and len(paths)>1 else [])
+        modes.append('기존 NX 설정')
+    required={}
     for mode in modes:
         part=None
         try:
@@ -1818,7 +2091,32 @@ def open_design(session,path,report):
                     elif _read(options,'UsePartialLoading') is not None:
                         change('UsePartialLoading',False)
                     rows=[]
-                    if prior is not None:
+                    none=_parent_mode(components)
+                    structure=(mode in ('검색 폴더','하위 폴더 검색') and none is not None
+                               and _read(report,'uf') is not None
+                               and callable(_read(parts,'OpenBaseDisplay')))
+                    if structure:
+                        # Discover the saved children before automatic recursive
+                        # loading can fail on an obsolete path or cached name.
+                        with _temporary_load_options(options,report) as (_,scope):
+                            try:
+                                scope('ComponentsToLoad',none)
+                            except Exception as exc:
+                                raise OptionUnavailable('조립 구조 먼저 열기 · '+one_line(exc))
+                            if prior is None:
+                                part,status=parts.OpenBaseDisplay(path)
+                                rows=load_rows(status,report)
+                                if part is None:
+                                    verify_rows(rows,mode,report)
+                                    raise MissingPart('조립 구조를 열지 못했습니다. '+path)
+                                part=ensure_copy(session,path)
+                            else:
+                                part=prior
+                            for key,local in _preload_members(session,part,folder,index,report,rows).items():
+                                if local or key not in required:
+                                    required[key]=local
+                        part=_show_part(session,part,report)
+                    elif prior is not None:
                         part=_show_part(session,prior,report)
                     else:
                         try:
@@ -1827,8 +2125,6 @@ def open_design(session,path,report):
                             if part is None:
                                 verify_rows(rows,mode,report)
                         except Exception as exc:
-                            none=next((_read(components,k) for k in ('None','NoneValue','None_','NoneOption')
-                                       if _read(components,k) is not None),None)
                             if (none is None or part is not None or
                                     not (isinstance(exc,MissingPart) or is_missing(_read(exc,'ErrorCode'),one_line(exc)))):
                                 raise
@@ -1843,7 +2139,7 @@ def open_design(session,path,report):
                             verify_rows(rows,mode,report)
                             raise MissingPart('원본 어셈블리를 열지 못했습니다. '+path)
                         part=ensure_copy(session,path)
-                    _complete_references(session,part,folder,index,report,mode,rows)
+                    _complete_references(session,part,folder,index,report,mode,rows,required)
                     if not _read(part,'IsFullyLoaded',True):
                         raise RuntimeError('어셈블리가 부분 로드 상태입니다.')
                     return part
@@ -1853,7 +2149,7 @@ def open_design(session,path,report):
                     close_copy(part)
                 except Exception as close_error:
                     raise RuntimeError(one_line(exc)+' · 조립품 정리 실패 '+one_line(close_error)) from exc
-            if _read(exc,'nx_option_restore_error'):
+            if _read(exc,'nx_option_restore_error') or isinstance(exc,StopRequested):
                 raise
             if not isinstance(exc,(MissingPart,OptionUnavailable)):
                 if not is_missing(_read(exc,'ErrorCode'),one_line(exc)):
@@ -2017,6 +2313,7 @@ class LiveReview(object):
             with io.open(self.jobfile,encoding='utf-8-sig') as fp:
                 job=json.load(fp)
             job['input']=src
+            job['reference_dir']=os.path.dirname(os.path.abspath(src)) if src else ''
             put_json(self.jobfile,job)
     def event(self,stage,wait=False):
         self.sequence+=1
@@ -3819,9 +4116,61 @@ def confirm_cad(job,report,grid,plan,bodies,info):
     return message('\n'.join(lines),0x124,TITLE+'  |  CAD 승인')==6
 
 
+@contextlib.contextmanager
+def _input_references(session,uf,source,report):
+    """Hold the input assembly's search path through preview, CAD and FEM."""
+    folder=os.path.dirname(source)
+    report.uf=uf
+    report.reference_dir=folder
+    report.catalog=_local_parts(folder,report)
+    paths,index=report.catalog
+    opts=_read(session.Parts,'LoadOptions')
+    if opts is None:
+        raise OptionUnavailable('NX 참조 폴더 설정을 읽을 수 없습니다. '+folder)
+    with contextlib.ExitStack() as stack:
+        # Restore the user's options on every exit (including Reset).
+        _,change=stack.enter_context(_temporary_load_options(opts,report))
+        for key in ('AllowSubstitution','AbortOnFailure'):
+            if _read(opts,key) is not None:
+                change(key,False)
+        if _read(opts,'PartLoadOption') is not None:
+            change('PartLoadOption',_enum_group(NXOpen,'LoadOptions','LoadOption').FullyLoad)
+        elif _read(opts,'UsePartialLoading') is not None:
+            change('UsePartialLoading',False)
+        components=_enum_group(NXOpen,'LoadOptions','LoadComponents')
+        change('ComponentsToLoad',components.All)
+        modes=['검색 폴더']
+        if os.path.dirname(folder)!=folder:
+            modes.append('하위 폴더 검색')
+        for mode in modes:
+            try:
+                stack.enter_context(load_method(session,mode,folder,folder,report,paths[1:]))
+                break
+            except OptionUnavailable as exc:
+                if _read(exc,'nx_option_restore_error') or mode==modes[-1]:
+                    raise
+                report.row('검색 폴더 등록 재시도',one_line(exc))
+        active=opts.GetSearchDirectories()[0]
+        if not active or _native_path(active[0])!=_native_path(folder):
+            raise RuntimeError('NX 첫 번째 검색 위치에 입력 폴더를 등록하지 못했습니다. '+folder)
+        report.row('NX 참조 폴더 확인',folder+' · PRT %d개'%sum(map(len,index.values())))
+        report.reference_mode=mode
+        try:
+            yield
+        finally:
+            report.reference_mode=None
+            report.catalog=None
+
+
 def run_module(session,uf,model,src,report):
     source,ipath,final=filenames(src)
-    job=dict(input=source,ip=ipath,fem=final,size=8.)
+    report.stage('입력 ASSY 폴더를 NX 참조 위치로 설정')
+    with _input_references(session,uf,source,report):
+        return _run_design(session,uf,model,source,ipath,final,report)
+
+
+def _run_design(session,uf,model,source,ipath,final,report):
+    job=dict(input=source,reference_dir=report.reference_dir,ip=ipath,fem=final,size=8.)
     folder=os.path.dirname(source)
     token='nxmod_'+uuid.uuid4().hex
     temp=os.path.join(folder,token+'.fem')
@@ -3994,7 +4343,7 @@ def run_module(session,uf,model,src,report):
             if os.path.isfile(final) and _native_path(_read(fem,'FullPath') or working_fem)==_native_path(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 3.9.5 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 3.9.6 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
@@ -4100,6 +4449,7 @@ def main():
         report=ModuleLog(path,src)
         if path and request.get("review")==1:
             report.viewer=LiveReview(report,src)
+            report.viewer.input_path(src)
         import NXOpen
         import NXOpen.UF
         import NXOpen.Features
@@ -4123,7 +4473,7 @@ def main():
         if report.saved_ip:
             result['ip']=report.saved_ip
         result['warnings']=report.warnings
-        if path and (result['state']=='error' or report.warnings):
+        if path and (report.journal or result['state']=='error' or report.warnings):
             try:
                 with io.open(path+'.log','w',encoding='utf-8-sig') as fp:
                     fp.write('\n'.join(report.journal))

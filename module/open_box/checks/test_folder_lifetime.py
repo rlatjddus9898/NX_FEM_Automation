@@ -1,0 +1,142 @@
+"""Exercise the input folder for the entire NX transaction, including FEM reopen."""
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace as NS
+import unittest
+
+import test_workflow
+
+
+class Options:
+    ComponentLoadMethod = 'as-saved'
+    AllowSubstitution = True
+    AbortOnFailure = True
+    ComponentsToLoad = 'structure'
+    PartLoadOption = 'lightweight'
+
+    def __init__(self, folders):
+        self.SetSearchDirectories(*folders)
+
+    def GetSearchDirectories(self):
+        return list(self.paths), list(self.deep)
+
+    def SetSearchDirectories(self, paths, deep):
+        self.paths, self.deep = tuple(paths), tuple(deep)
+
+    def snapshot(self):
+        return (self.ComponentLoadMethod, self.paths, self.deep, self.AllowSubstitution,
+                self.AbortOnFailure, self.ComponentsToLoad, self.PartLoadOption)
+
+
+class TestFolderLifetime(unittest.TestCase):
+    def setUp(self):
+        fixture = self.job = test_workflow.Workflow()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        # Retain the CAD doubles but replace the fixture's stubbed open_design
+        # with the real loader, using the same NX binding as run_module.
+        spec = importlib.util.spec_from_file_location('module_folder', test_workflow.SOURCE)
+        nx = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(nx)
+        for key in ('NXOpen', 'Runner', 'replace_box', 'read_box', 'write_mesh', 'verify_mesh'):
+            setattr(nx, key, getattr(fixture.nx, key))
+        fixture.nx = nx
+        nx.NXOpen.LoadOptions = NS(
+            LoadMethod=NS(SearchDirectories='search', AsSaved='as-saved', FromDirectory='directory'),
+            LoadComponents=NS(All='all'), LoadOption=NS(FullyLoad='full'))
+        self.folder = str(fixture.source.parent)
+        prior = ([self.folder + '_old', self.folder, self.folder + '_library'], [True, False, False])
+        self.opts = fixture.parts.LoadOptions = Options(prior)
+        self.events = []
+        fixture.parts.clear()
+        fixture.parts.SetDisplay(fixture.document(99, str(fixture.source.parent / 'previous.prt')))
+        fixture.parts.OpenDisplay = self.open_display
+        fixture.parts.EnsurePartsLoadedFully = lambda *args: self.record('fully loaded')
+        fixture.parts.OpenBaseDisplay = self.watched('reopen FEM', fixture.reopen)
+        fixture.uf.Sf.CreateFem = self.create_fem
+        fixture.viewer.before.side_effect = lambda *args: self.record('preview')
+        fixture.viewer.choose.side_effect = self.watched('choose', fixture.viewer.choose.side_effect)
+        fixture.viewer.approve.side_effect = self.watched('approve', lambda *args: self.approve)
+        self.approve = True
+
+    def record(self, event):
+        # Observe first, assert after the call. NX cleanup catches exceptions.
+        self.events.append((event, self.opts.snapshot()))
+
+    def watched(self, event, fn):
+        def call(*args):
+            self.record(event)
+            return fn(*args)
+        return call
+
+    def open_display(self, path):
+        self.record('open ASSY' if Path(path) == self.job.source else 'open IP')
+        return self.job.open_design(self.job.session, path, self.job.report), None
+
+    def create_fem(self, *args):
+        self.record('CreateFem')
+        tag = self.job.create(*args)
+        if args[2]:
+            ip = self.job.ip
+            ref, = ip.ComponentAssembly.RootComponent.GetChildren()
+            ref.GetChildren = lambda: []
+            ip.SaveAs = self.watched('save IP', ip.SaveAs)
+            ip.Close = self.watched('close IP', ip.Close)
+        fem = self.job.fem
+        fem.Save = self.watched('save draft', fem.Save)
+        fem.SaveAs = self.watched('save FEM', fem.SaveAs)
+        fem.Close = self.watched('close FEM', fem.Close)
+        return tag
+
+    def execute(self):
+        self.events.clear()
+        prior = self.opts.snapshot()
+        try:
+            return self.job.execute()
+        finally:
+            self.assertEqual(self.opts.snapshot(), prior)
+
+    def assert_scope(self, required):
+        self.assertTrue(set(required) <= {event for event, _ in self.events}, self.events)
+        for event, state in self.events:
+            self.assertEqual((state[0], state[1][:1]), ('search', (self.folder,)), event)
+            self.assertEqual(state[1].count(self.folder), 1, event)
+            self.assertFalse(state[3], event)
+
+    def test_folder_retained_through_approval_save_reopen_and_cleanup(self):
+        self.assertEqual(self.execute(), 'ok')
+        self.assert_scope(('open ASSY', 'fully loaded', 'preview', 'choose', 'CreateFem',
+                           'save IP', 'approve', 'save draft', 'reopen FEM', 'save FEM',
+                           'close FEM', 'close IP'))
+
+    def test_resume_reinstalls_input_folder_even_with_no_prior_search_list(self):
+        self.opts.SetSearchDirectories([], [])
+        self.approve = False
+        self.assertEqual(self.execute(), 'cad')
+        self.assert_scope(('choose', 'CreateFem', 'approve', 'close IP'))
+        self.approve = True
+        self.assertEqual(self.execute(), 'ok')
+        self.assert_scope(('open IP', 'choose', 'CreateFem', 'approve', 'reopen FEM', 'close IP'))
+
+    def test_reopen_error_keeps_folder_through_cleanup_and_restores_options(self):
+        def fail(path):
+            self.record('failed reopen')
+            raise RuntimeError('NX reopen error')
+        self.job.parts.OpenBaseDisplay = fail
+        with self.assertRaisesRegex(RuntimeError, 'NX reopen error'):
+            self.execute()
+        self.assert_scope(('open ASSY', 'choose', 'CreateFem', 'failed reopen', 'close IP'))
+        self.assertFalse(self.job.final.exists())
+
+    def test_reset_at_selection_restores_prior_options(self):
+        def reset(*args):
+            self.record('reset')
+            raise self.job.nx.ResetRequested()
+        self.job.viewer.choose.side_effect = reset
+        with self.assertRaises(self.job.nx.ResetRequested):
+            self.execute()
+        self.assert_scope(('open ASSY', 'preview', 'reset'))
+
+
+if __name__ == '__main__':
+    unittest.main()

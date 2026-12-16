@@ -61,6 +61,13 @@ class Workflow(unittest.TestCase):
         self.report = nx.ModuleLog('', str(self.source))
         self.report.viewer = self.viewer
         nx.open_design = self.open_design
+        nx.NXOpen.LoadOptions = NS(LoadMethod=NS(SearchDirectories='search'),
+                                   LoadComponents=NS(All='all'), LoadOption=NS(FullyLoad='full'))
+        load = self.parts.LoadOptions = NS(AllowSubstitution=True, AbortOnFailure=True,
+                                          ComponentLoadMethod='saved', ComponentsToLoad='last',
+                                          PartLoadOption='partial', folders=([], []))
+        load.GetSearchDirectories = lambda: load.folders
+        load.SetSearchDirectories = lambda paths, flags: setattr(load, 'folders', (paths, flags))
         nx.Runner = Mock()
         nx.Runner.return_value.rebuild.return_value = self.grid, 'Box + Foot'
         nx.replace_box = Mock(side_effect=self.rebuild)
