@@ -43,7 +43,7 @@ static class RecognitionTests {
   return solid;
  }
  public static void Run(Action<bool,string> check){
-  var cfg=new Settings();var log=new Audit{Log=s=>{}};
+  var cfg=new Settings{Flatten=false,StepLimit=5};var log=new Audit{Log=s=>{}};
   var source=JoinedInput(false,false);
   var m=Model.Detect(new List<Solid>{source},s=>{});
   check(m.Joined&&m.FusedCorner&&G.Eq(m.Angle,120)&&G.Eq(m.Vol,source.Vol)&&G.Eq(m.Vol,147511.474383228),

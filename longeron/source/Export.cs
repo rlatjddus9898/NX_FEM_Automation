@@ -113,10 +113,12 @@ static class Report {
     r.WriteLine("</table>");
    }
    if(cfg.Python)r.WriteLine("<p><a href='idealizer.html'>3.7 정리 결과와 원본 대비 체적 변화</a> · 아래의 입력 솔리드는 3.7 정리 후 형상입니다.</p>");
+   if(cfg.Stage>=2&&cfg.Replace&&cfg.Flatten)r.WriteLine("<p>경량화 바닥을 포함해 채운 체적 "+Num(au.AddedVolume)+" mm³ · 전후의 질량 차이를 확인하세요.</p>");
+   if(File.Exists(j.PathOf("split_planes.csv")))r.WriteLine("<p><a href='04_split.step'>분할 솔리드 STEP</a> · <a href='split_planes.csv'>전체 평면과 절단 횟수</a>"+(File.Exists(j.PathOf("reopened_split.csv"))?" · <a href='reopened_split.csv'>분할 PRT 재개방 결과</a>":"")+"</p>");
    if(j.Shell!=null){
-    r.WriteLine("<p>최대 조립 단차 "+Num(cfg.StepLimit)+" mm · 공통 셸 분할 위치 "+j.Shell.Plan.Count+"개 · 4변 셸 면 "+j.Shell.Patches.Count+"개</p>");
+    r.WriteLine("<p>단차 제거 "+cfg.MergeText+" · 공통 셸 분할 위치 "+j.Shell.Plan.Count+"개 · 4변 셸 면 "+j.Shell.Patches.Count+"개</p>");
     r.WriteLine("<p><a href='shell_planes.csv'>분할 평면과 생성 사유</a> · <a href='thickness.csv'>면별 원본 두께와 적용 두께</a></p>");
-    r.WriteLine("<small>원본 두께는 홀·블렌드 정리 후, 단차 변경 전의 값입니다. 조립 단차를 통합한 구간은 통합 후 두께를 적용합니다. Inner 기준은 두께 중심까지 +t/2를 보정합니다.</small>");
+    r.WriteLine("<small>원본 두께는 홀·블렌드 정리 후, 단차 변경 전의 값입니다. 단차를 통합한 구간은 통합 후 두께를 적용합니다. Inner 기준은 두께 중심까지 +t/2를 보정합니다.</small>");
     if(au.KeptSteps.Count>0){
      r.WriteLine("<h2>보존한 영역</h2><table><tr><th>플랜지</th><th>주축 거리 (mm)</th><th>사유</th></tr>");
      foreach(var t in au.KeptSteps)r.WriteLine("<tr><td>F"+(t.Item1+1)+"</td><td>"+Num(t.Item2)+" ~ "+Num(t.Item3)+"</td><td>"+E(t.Item4)+"</td></tr>");

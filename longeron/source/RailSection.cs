@@ -57,11 +57,16 @@ partial class Job {
   }
   return null;
  }
- bool Prismatic(List<Solid> source){
+ bool Prismatic(List<Solid> source,Action publishSplit=null){
   Shell=ConstantSection(source,Cfg);
   if(Shell==null)return false;
+  Export(0,source);
+  var start=Shell.Patches[0].P;
+  V axis=(start[1]-start[0]).Unit;
+  SplitSolids(source,Shell.Plan.OrderBy(k=>k.Key).Select(k=>new CutPlane(start[0]+axis*k.Key,axis,k.Value)),publishSplit);
+  if(Cfg.SolidOnly)return true;
   WriteShellRecords();
-  Export(0,source);Export(3,source);Export(4,Shell.Geometry());
+  Export(4,Shell.Geometry());
   Audit.Log("직선 레일의 일정한 두께와 단면을 확인했습니다.");
   string side=Shell.Patches[0].Inner?"Inner":"Mid";
   if(Cfg.Reference==0&&side=="Mid")Audit.Warn("유일한 내측면이 없어 중앙면을 사용했습니다.");

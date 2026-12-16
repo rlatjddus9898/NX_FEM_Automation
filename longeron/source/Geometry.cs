@@ -135,7 +135,7 @@ class Solid {
 class Span {
  public double A,B,T,U;public string Tag;public Face Src;
  // These are geometry invariants, not user-supplied face classifications.
- // Extending either land to the new shoulder must not make its height editable.
+ // Track lands through rectification so the optional preservation mode can protect them.
  public bool RectifiedLand,RectifiedFloor;
  public Span(double a,double b,double t,double u,string tag="",Face f=null){A=a;B=b;T=t;U=u;Tag=tag;Src=f;}
  public double H(double x){return G.Mix(T,U,(x-A)/(B-A));}

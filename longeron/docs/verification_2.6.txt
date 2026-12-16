@@ -1,0 +1,28 @@
+﻿Longeron 2.6 검증 범위
+
+실행 파일과 모의 NX
+- .NET Framework 4.8 참조 어셈블리로 Windows EXE를 빌드하고 Mono에서 핵심 기능 223건을 확인했습니다.
+- 원본 3.7 저널 검사 11건, 모의 조립품 CLI 83건, 가상 화면 WinForms 69건을 통과했습니다.
+- Bridge.vb는 대체 NXOpen API로 컴파일했습니다. 92건에는 저장 후 바디 손실, 다른 형상,
+  중복 재실행, 엉뚱한 PRT 연결, 회전 시험편의 경계 및 바디 표시 검사 등이 포함됩니다.
+- 위 검사는 실사용 NX 2007에서 PRT와 FEM을 저장하거나 재개방한 시험이 아닙니다.
+
+별도 CAD 커널 검증
+- checks/scripts/validate_split.py는 독립 시험편 6종을 실행 파일에 입력하고 출력 STEP을
+  Open CASCADE로 다시 엽니다. 각 바디의 유효성, 모든 절단면, 참조 형상 대비 누락·중복을 검사합니다.
+- 6종 합계 253개 솔리드, 분할 전후 최대 체적 차이 0.00001704 mm³입니다. checks/split_2.6.csv 참조.
+- checks/scripts/validate_rectified.py는 경량화 보존 옵션으로 이전 직각화 동작을 확인합니다.
+- 추가 90° 및 120° 예제는 각각 265개 솔리드와 61개 셸로 다시 열렸습니다.
+  각 BDF에서 CQUAD4 617개, 절점 684개, 공유 경계 103쌍을 확인했습니다.
+
+실행 방법
+  python tools/build.py build
+  python tools/build.py verify
+  python checks/scripts/validate_split.py
+  python checks/scripts/validate_rectified.py
+  python checks/scripts/validate.py --compare
+  python checks/scripts/test_assembly.py
+
+형상 재개방 검사는 CadQuery와 Open CASCADE, 메시 검사는 pyNastran, 모의 조립품은 Mono가 필요합니다.
+폭 일부에만 있는 홈, 미제거 곡면, 복잡한 단면은 단차 채움이 제한됩니다. 전체 면을 연장하면
+교차 위치에 따라 작은 바디가 다수 생성될 수 있습니다. 별도 Split 피처 이력은 생성하지 않습니다.

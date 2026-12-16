@@ -87,7 +87,7 @@ partial class MainWindow:Form {
  void Section(Control p,string title,int y){TextAt(p,title,16,y,320,27,true,10).ForeColor=teal;}
  TabPage Tab(string s){var t=new TabPage(s){BackColor=Color.White,AutoScroll=true};tabs.TabPages.Add(t);return t;}
  public MainWindow(){
-  Text="Longeron 2.5";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
+  Text="Longeron 2.6";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
   MinimumSize=new Size(1000,685);ClientSize=new Size(1250,820);MaximizeBox=true;
   try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
   top=Add(this,new Panel{BackColor=ink},0,0,Width,66);
@@ -95,14 +95,14 @@ partial class MainWindow:Form {
    for(int i=0;i<3;i++)g.DrawLines(p,new[]{new Point(22+i*6,18+i*3),new Point(22+i*6,38+i*3),new Point(41+i*6,28+i*3)});
   }};
   TextAt(top,"LONGERON",70,6,200,33,true,16).ForeColor=Color.White;
-  TextAt(top,"2.5    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
+  TextAt(top,"2.6    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
   status=TextAt(top,"",600,0,510,64,true,10);status.AutoEllipsis=true;status.ForeColor=Color.FromArgb(139,226,208);status.TextAlign=ContentAlignment.MiddleRight;
   left=Add(this,new Panel{BackColor=Color.White},16,82,389,700);
   tabs=Add(left,new TabControl{SizeMode=TabSizeMode.Fixed,ItemSize=new Size(176,32)},11,10,367,580);
   var a=Tab("작업");var b=Tab("이상화 · FEM 설정");
   SelectionControls(a);
-  Section(b,"이상화",8);
-  Numeric(b,"StepLimit","최대 단차 높이 (mm)",40,0,100000);
+  Section(b,"단차 제거   ·   경량화 영역 포함",8);
+  Numeric(b,"StepLimit","최대 높이 (mm)   ·   0은 제한 없음",40,0,100000);
   TextAt(b,"셸 기준면",16,74,98,28);
   reference=Choice(b,new[]{"Inner Surface","Mid Surface","Auto"},123,74,218,0);
   reference.AccessibleName="셸 기준면";
@@ -153,7 +153,7 @@ partial class MainWindow:Form {
   top.Width=ClientSize.Width;status.Left=top.Width-status.Width-24;
   int h=ClientSize.Height-98;left.Height=h;right.Size=new Size(ClientSize.Width-437,h);
   tabs.Height=h-84;run.Top=fem.Top=h-60;int w=right.Width;
-  ArrangeList();scene.Width=w-291;scene.Left=155;loadReview.Left=w-118;fit.Left=w-85;PlaceViews();
+  ArrangeList();scene.Width=w-291;scene.Left=155;loadReview.Left=w-118;fit.Left=w-18-fit.Width;PlaceViews();
   stats.SetBounds(18,h-255,w-36,26);gestures.SetBounds(18,h-231,w-36,21);
   stop.Top=h-209;open.SetBounds(w-266,h-209,110,34);report.SetBounds(w-144,h-209,126,34);
   foreach(Control l in right.Controls)if(l.Text=="실행 기록")l.Top=h-207;
@@ -263,6 +263,8 @@ partial class MainWindow:Form {
      stats.Text="결과가 없습니다. 실행 기록과 보고서를 확인하세요.";
     }
     status.Text=err!=null?"실행 중단":active.Status;
+    if(mode==Settings.Chain&&err==null&&!fem.Enabled&&active.Parts.Any(HasSplit))
+     status.Text="분할 바디만 저장   ·   셸 생성 결과를 보고서에서 확인하세요";
     if(err!=null)log.AppendText(err+"\r\n");
     if(mode==Settings.Chain&&fem.Enabled)log.AppendText("이상화가 끝났습니다. 대상을 확인하고 [FEM 생성]을 누르세요.\r\n");
    });

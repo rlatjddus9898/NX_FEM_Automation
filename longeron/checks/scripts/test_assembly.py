@@ -15,7 +15,7 @@ import tempfile
 if os.name != 'posix' or not __debug__:
     sys.exit("Run in Linux with Python assertions enabled and Mono installed.")
 root = P(__file__).resolve().parents[2]
-default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.5.exe'
+default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.6.exe'
 exe = P(os.getenv('LONGERON_TEST_EXE',default)).resolve()
 temp = tempfile.TemporaryDirectory(prefix='longeron-assembly-')
 base = P(temp.name)
@@ -34,13 +34,21 @@ def xyz(p):
     return ' '.join(str(v) for v in p)
 
 
-vertices = [[x,y,z] for z in (0,3) for y in (0,40) for x in (0,360)]
-with (base/'strip.poly').open('w') as f:
-    f.write('B|strip\n')
+def box(f,name,xs,ys,zs):
+    vertices = [[x,y,z] for z in zs for y in ys for x in xs]
+    f.write('B|'+name+'\n')
     for face in [[0,1,3,2],[4,5,7,6],[0,1,5,4],[2,3,7,6],[0,4,6,2],[1,5,7,3]]:
         f.write('F|test\n')
         for a,b in zip(face,face[1:]+face[:1]):
             f.write('E|'+xyz(vertices[a])+'|'+xyz(vertices[b])+'\n')
+
+
+with (base/'strip.poly').open('w') as f:
+    box(f,'strip',(0,360),(0,40),(0,3))
+with (base/'boxes.poly').open('w') as f:
+    # No recognized rail section. The upper body's four side planes cut the lower one.
+    box(f,'bottom',(0,360),(0,40),(0,3))
+    box(f,'top',(100,250),(10,30),(12,18))
 
 files = ['lframe_ASSY.prt','중간.prt','품번,A.prt','middle.prt','washer.prt','strip.prt',
          'rib.prt','Longeron-B.prt','other/Longeron-B.prt','part.step',
@@ -132,9 +140,9 @@ def preserved(d):
         assert (d/name).read_text()=='original '+name, name
 
 
-def check_split(path):
+def check_sheets(path):
     obj=json.loads(read(path))
-    assert obj['type']=='split-prt'
+    assert obj['type']=='sheet-prt'
     lines=obj['map'].splitlines()
     assert len(lines)==obj['sheet_faces'] and len(lines)>0
     if path.name.startswith(('품번','Longeron-B')):
@@ -154,7 +162,7 @@ def check_solids(dest,output,expected):
         assert path.parent==output and path.name.endswith('_rectified.prt') and path!=P(r['결과 PRT'])
         body=json.loads(read(path))
         work=dest/'work'/('%05d'%int(r['번호']))
-        assert body['type']=='solid-prt' and 'map' not in body
+        assert body['type']=='rectified-prt' and 'map' not in body
         assert body['poly']==read(work/'rectified.poly')==read(work/'rectified_expected.poly')
         assert body['poly']!=read(work/'source.poly') and (work/'rectify.ok').exists()
         with (work/'reopened_solid.csv').open(encoding='utf-8-sig') as stream:
@@ -165,6 +173,38 @@ def check_solids(dest,output,expected):
             assert abs(float(row['wall_angle_deg'])-90)<.001 and abs(float(row['flange_angle_deg'])-angle)<.001
             assert float(row['start_mm'])<float(row['wall_mm'])<float(row['end_mm'])
             assert abs(float(row['volume_error_mm3']))<=.001
+        paths.append(path)
+    assert len(set(paths))==len(paths)
+    return paths
+
+
+def check_splits(dest,output,expected):
+    """Verify the independent split solid for every selected component, including strips."""
+    reported=[r for r in rows(dest) if r['분할 PRT']]
+    assert len(reported)==len(expected) and {P(r['원본 PRT']) for r in reported}==set(expected),reported
+    paths=[]
+    for r in reported:
+        path=P(r['분할 PRT'])
+        source=P(r['원본 PRT'])
+        assert path.parent==output and path.stem.startswith(source.stem+'_') and path.name.endswith('_split.prt')
+        assert path not in (P(r['결과 PRT']),P(r['직각화 PRT']))
+        body=json.loads(read(path))
+        work=dest/'work'/('%05d'%int(r['번호']))
+        assert body['type']=='split-prt' and 'map' not in body
+        assert body['poly']==read(work/'split.poly') and (work/'split.ok').exists()
+        pieces=body['poly'].split('B|')[1:]
+        assert pieces and sorted(pieces)==sorted(read(work/'split_expected.poly').split('B|')[1:])
+        with (work/'reopened_split.csv').open(encoding='utf-8-sig') as stream:
+            proof,=csv.DictReader(stream)
+        assert int(proof['planned_bodies'])==int(proof['reopened_bodies'])==int(r['분할 바디 수'])==len(pieces)
+        assert abs(float(proof['planned_mm3'])-float(proof['reopened_mm3']))<.001
+        with (work/'split_planes.csv').open(encoding='utf-8-sig') as stream:
+            cuts=sum(int(row['cuts']) for row in csv.DictReader(stream))
+        assert len(pieces)==read(work/'source.poly').count('B|')+cuts
+        if (work/'rectify.ok').exists():
+            assert len(pieces)>read(work/'rectified.poly').count('B|')
+        if r['결과 PRT']:
+            assert check_sheets(P(r['결과 PRT']))['poly']==body['poly']
         paths.append(path)
     assert len(set(paths))==len(paths)
     return paths
@@ -194,17 +234,18 @@ def batch_run(case,d):
     out=d.parent/'별도 결과' if case in ('oldref','same') else None
     dest,modes=invoke(case,source,opts,rc,out)
     output=out or d
-    if out:assert outputs(d)==(set(),set())
+    if out:assert outputs(d)==(set(),set()) and not list(d.glob('*_split.prt'))
     prts,fems=outputs(output)
     assert len(prts)==expected_prt and len(fems)==expected_fem and fems<=prts,(prts,fems)
     assert modes[0]=='idealizer' and modes.count('idealizer')==1
     if expected_prt:
-        assert 'scan' in modes and 'publish' in modes
-        assert modes.index('scan')<modes.index('publish')
+        assert modes.index('scan')<modes.index('split')<modes.index('publish')
+        assert modes.count('split')==modes.count('publish')
     assert modes.count('pair')>=expected_fem
-    for name in prts:check_split(output/(name+'.prt'))
+    for name in prts:check_sheets(output/(name+'.prt'))
     data=rows(dest)
     if case=='same':
+        check_splits(dest,output,[d/'품번,A.prt',d/'Longeron-B.prt',d/'other/Longeron-B.prt',d/'strip.prt'])
         assert any(line.split('|')[2:]==[str(d/'other'),str(d/'other'/'Longeron-B.prt')] for line in read(dest/'scan.txt').splitlines())
         settings=[json.loads(read(p)) for p in (dest/'work').glob('*/settings.json')]
         assert all(s['ReferenceDir']==str(d) for s in settings)
@@ -213,6 +254,7 @@ def batch_run(case,d):
         assert prts==selected,prts
         assert modes.count('rectify')==2
         check_solids(dest,output,[d/'품번,A.prt',d/'Longeron-B.prt'])
+        check_splits(dest,output,[d/'품번,A.prt',d/'Longeron-B.prt',d/'strip.prt'])
         assert any('품번' in a['원본 PRT'] and '형상 우선' in a['선정 이유'] for a in data)
         assert any('strip' in a['원본 PRT'] and '이름 보완' in a['선정 이유'] for a in data)
         assert sum(a['판정']=='중복' for a in data)==2
@@ -245,8 +287,9 @@ def stage_run(case,d):
         assert outputs(d)==(set(),set())
     elif case in ('publish_error','no_prt','empty_prt','no_ack'):
         dest,modes=invoke(case,d/'Longeron-B.prt',['--idealize'],2)
-        assert modes==['idealizer','scan','rectify','publish'],modes
+        assert modes==['idealizer','scan','rectify','split','publish'],modes
         check_solids(dest,d,[d/'Longeron-B.prt'])
+        check_splits(dest,d,[d/'Longeron-B.prt'])
         assert outputs(d)==(set(),set())
     elif case in ('bad_input','wrong_stage','batch_on_ip'):
         source=d/'Longeron-B.prt'
@@ -260,13 +303,13 @@ def stage_run(case,d):
         assert source.read_bytes()==before and not list(d.glob('*.fem'))
     elif case=='separate':
         dest,modes=invoke(case,source)
-        assert [action for action in modes if action!='rectify']==['idealizer','scan']+['publish']*3,modes
+        assert [action for action in modes if action!='rectify']==['idealizer','scan']+['split','publish']*3,modes
         assert modes.count('rectify')==2
         check_solids(dest,d,[d/'품번,A.prt',d/'Longeron-B.prt'])
+        check_splits(dest,d,[d/'품번,A.prt',d/'Longeron-B.prt',d/'strip.prt'])
         assert outputs(d)==(selected,set())
         assert not list(dest.rglob('nx_mesh.txt')) and not list(dest.rglob('*.bdf'))
         assert not list(dest.rglob('mating.txt'))
-        for name in selected:check_split(d/(name+'.prt'))
         # No access to any old intermediate files after moving just the PRT.
         relocated=base/case/'다른 경로'
         relocated.mkdir()
@@ -286,9 +329,9 @@ def stage_run(case,d):
         part.write_bytes(b'previous PRT')
         fem.write_bytes(b'previous FEM')
         _,modes=invoke(case,d/'Longeron-B.prt',['--idealize-only'])
-        assert modes==['idealizer','scan','rectify','publish']
+        assert modes==['idealizer','scan','rectify','split','publish']
         fresh=d/'Longeron-B_2_i.prt'
-        check_split(fresh)
+        check_sheets(fresh)
         first=fresh.with_suffix('.fem')
         first.write_bytes(b'other FEM')
         _,modes=invoke('fem-collision',fresh,['--fem'])
@@ -302,7 +345,7 @@ def stage_run(case,d):
         assert modes==['scan','pair'] and read(part)=='mock:120' and part.with_suffix('.fem').stat().st_size>0
     elif case=='fem_retry':
         _,modes=invoke('prepare-retry',d/'Longeron-B.prt',['--idealize-only'])
-        assert modes==['idealizer','scan','rectify','publish']
+        assert modes==['idealizer','scan','rectify','split','publish']
         part=d/'Longeron-B_i.prt'
         original=part.read_bytes()
         for issue in ('bad_map','bad_corner','missing_map','empty_map','wrong_link','empty_fem','unmated'):
@@ -332,6 +375,15 @@ invalid_cases = ['targets_missing','targets_blank','targets_catalog','targets_id
 solid_faults = ['solid_missing','solid_empty','solid_no_ack','solid_no_boundary',
                 'solid_corrupt','solid_original','solid_shift','solid_reused_file']
 solid_cases = ['solid_only','solid_selected','solid_collision','solid_no_ramp']+solid_faults
+split_faults = [case.replace('solid_','split_') for case in solid_faults]+['split_count','split_retained']
+split_invalid = {'split_conflict':'--no-split','split_batch':'--batch','split_both':'--rectified-only'}
+split_profiles = {
+    'split_only':([], [6,6,6]),
+    'split_preserve':(['--preserve-lightening'], [3,6,3]),
+    'split_no_merge':(['--no-merge'], [3,4,3]),
+    'split_limit':(['--limit','2.5'], [3,6,3]),
+}
+split_cases = ['split_collision','split_strip','split_disabled','split_reordered','split_boxes']+split_faults+list(split_invalid)+list(split_profiles)
 
 
 def node_trace(dest):
@@ -340,7 +392,7 @@ def node_trace(dest):
 
 def solid_run(case,d):
     # A failed readback must stop the standard idealization path too.
-    options=[] if case in solid_faults else ['--solid-only']
+    options=[] if case in solid_faults else ['--rectified-only']
     source=d/'Longeron-B.prt'
     if case in ('solid_selected','solid_no_ramp'):
         source=d/frame
@@ -354,7 +406,8 @@ def solid_run(case,d):
     assert outputs(d)==(set(),set()) and not list(dest.rglob('shell.map'))
     assert not any(list(dest.rglob(name)) for name in ('03_replaced.step','04_split.step','05_sheets.step','nx_mesh.txt'))
     report=rows(dest)
-    assert not any(r['결과 PRT'] or r['결과 FEM'] for r in report)
+    assert not any(r['결과 PRT'] or r['결과 FEM'] or r['분할 PRT'] for r in report)
+    assert not list(d.glob('*_split.prt'))
     if case in ('solid_selected','solid_no_ramp'):
         assert node_trace(dest)==[['idealize',str(selected_part)]]
     if failed:
@@ -367,6 +420,74 @@ def solid_run(case,d):
     else:
         assert saved==d/(target.stem+'_rectified.prt')
         assert list(d.glob('*_rectified.prt'))==[saved]
+
+
+def check_thickness(poly,expected):
+    # On the 90-degree fixture F1 extends along +Y, F2 along +Z.
+    # Intersect the actual split edges with each axial station, away from the miter.
+    def thickness(x,transverse,normal):
+        heights=[]
+        for line in poly.splitlines():
+            if not line.startswith('E|'):continue
+            a,b=(list(map(float,p.split())) for p in line.split('|')[1:])
+            if a[0]>b[0]:a,b=b,a
+            if a[0]<=x<b[0]:
+                fraction=(x-a[0])/(b[0]-a[0])
+                v=[u+(w-u)*fraction for u,w in zip(a,b)]
+                if v[transverse]>10:heights.append(-v[normal])
+        return round(max(heights),5)
+    assert [thickness(x,1,2) for x in (100,245,380)]==expected
+    assert thickness(190,2,1)==5  # Protected thermal interface.
+
+
+def split_run(case,d):
+    if case in split_invalid:
+        invoke(case,d/top,['--solid-only',split_invalid[case]],1)
+        return
+    plain=case in ('split_strip','split_boxes')
+    source=d/({'split_strip':'strip.prt','split_boxes':baseframe}.get(case,top))
+    target=d/frame if case in split_profiles or case=='split_boxes' else source
+    options=['--target',str(source)] if target!=source else []
+    # A split failure must abort normal idealization before any sheet publication.
+    if case=='split_disabled':options+=['--no-split']
+    elif case not in split_faults and case!='split_reordered':options+=['--solid-only']
+    if case in split_profiles:options+=split_profiles[case][0]
+    stale=d/(source.stem+'_split.prt')
+    if case=='split_collision':stale.write_bytes(b'older split')
+    dest,modes=invoke(case,target,options,2 if case in split_faults else 0)
+    expected=['idealizer','scan']
+    if not plain:expected.append('rectify')
+    if case!='split_disabled':expected.append('split')
+    sheets=case in ('split_disabled','split_reordered')
+    if sheets:expected.append('publish')
+    assert modes==expected,modes
+    check_solids(dest,d,[] if plain else [source])
+    assert not list(dest.rglob('nx_mesh.txt')) and not list(dest.rglob('*.bdf'))
+    if sheets:
+        assert outputs(d)==({source.stem+'_i'},set())
+        check_sheets(d/(source.stem+'_i.prt'))
+    else:
+        assert outputs(d)==(set(),set())
+        assert not any(r['결과 PRT'] or r['결과 FEM'] for r in rows(dest))
+        assert not list(dest.rglob('shell.map')) and not list(dest.rglob('05_sheets.step'))
+    if case in split_faults or case=='split_disabled':
+        assert not list(d.glob('*_split.prt')) and not any(r['분할 PRT'] for r in rows(dest))
+        return
+    path,=check_splits(dest,d,[source])
+    if case=='split_collision':
+        assert stale.read_bytes()==b'older split' and path==d/(source.stem+'_2_split.prt')
+    else:assert path==stale
+    if case in split_profiles:
+        assert node_trace(dest)==[['idealize',str(source)]]
+        check_thickness(json.loads(read(path))['poly'],split_profiles[case][1])
+    if case=='split_boxes':
+        # Every projected cross-cut must be a physical boundary on the lower solid.
+        cells=[]
+        for piece in json.loads(read(path))['poly'].split('B|')[1:]:
+            vertices=[tuple(map(float,line.split('|')[1].split())) for line in piece.splitlines() if line.startswith('E|')]
+            cells.append(tuple((min(axis),max(axis)) for axis in zip(*vertices)))
+        expected=[(x,y,(0,3)) for x in [(0,100),(100,250),(250,360)] for y in [(0,10),(10,30),(30,40)]]
+        assert sorted(cells)==sorted(expected+[((100,250),(10,30),(12,18))])
 
 
 def catalog_run(case,d):
@@ -432,10 +553,12 @@ def target_run(case,d):
     expected=['idealizer','scan']
     for path in successful:
         if path.name!=baseframe:expected.append('rectify')
-        expected.append('publish')
+        expected.extend(['split','publish'])
     assert modes==expected,modes
     rectified=check_solids(dest,d,[p for p in successful if p.name!=baseframe])
     assert set(d.glob('*_rectified.prt'))==set(rectified)
+    split=check_splits(dest,d,successful)
+    assert set(d.glob('*_split.prt'))==set(split)
     job=json.loads(read(dest/'job.json'))
     assert job['selection']=='checked' and job['assembly']==str(source)
     assert job['inputs']==list(map(str,chosen))
@@ -449,7 +572,6 @@ def target_run(case,d):
     assert not list(dest.rglob('nx_mesh.txt')) and not list(dest.rglob('*.bdf'))
     for original,cad in zip(successful,published):
         assert cad.parent==d and cad.stem.startswith(original.stem+'_') and cad.stem.endswith('_i')
-        check_split(cad)
     if case=='targets_same':
         assert published[0].read_bytes()!=published[1].read_bytes()
     if case=='targets_pair':
@@ -478,12 +600,13 @@ if sys.argv[1:2]==['--ui']:
     assert sorted(processed)==sorted([d/top,d/st]),processed
     print('PASS UI checked parts only')
 else:
-    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases+solid_cases
+    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases+solid_cases+split_cases
     for case in (sys.argv[1:] or cases):
         if case not in cases:raise ValueError(case)
         d=fixture(base/case)
         if case in batch:batch_run(case,d)
         elif case in solid_cases:solid_run(case,d)
+        elif case in split_cases:split_run(case,d)
         elif case in catalog_cases:catalog_run(case,d)
         elif case in target_cases or case in invalid_cases:target_run(case,d)
         else:stage_run(case,d)

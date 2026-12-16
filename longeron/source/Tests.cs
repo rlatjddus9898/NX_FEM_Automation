@@ -7,7 +7,7 @@ static class Tests {
  static int checks;
  static void Is(bool v,string n){if(!v)throw new Exception(n);checks++;Console.WriteLine("ok "+checks+" "+n);}
  static void ProfileTests(){
-  Action<string> quiet=s=>{};var cfg=new Settings();var log=new Audit{Log=quiet};
+  Action<string> quiet=s=>{};var cfg=new Settings{Flatten=false,StepLimit=5};var log=new Audit{Log=quiet};
   var rail=Model.Fixture(120,true);
   rail.W[0].Widths=new List<Span>{new Span(0,150,60,60),new Span(150,270,60,60),
     new Span(270,315,60,62.5),new Span(315,450,62.5,70),new Span(450,540,70,70)};
@@ -54,10 +54,10 @@ static class Tests {
      "consecutive assembly steps at 5 mm inclusive reach the outermost parallel plane");
   Is(G.Eq(filled.Build().Sum(s=>s.Vol),filled.Vol)&&filled.W[1].Profile.Count==1&&G.Eq(filled.W[1].At(105).T,6),
      "closed extended and trimmed sides without changing the other flange");
-  Is(G.Eq(chain.Merge(new Settings{StepLimit=4},log).Vol,chain.Vol)&&G.Eq(chain.Merge(new Settings{StepLimit=0},log).Vol,chain.Vol),
+  Is(G.Eq(chain.Merge(new Settings{Flatten=false,StepLimit=4},log).Vol,chain.Vol)&&G.Eq(chain.Merge(new Settings{Flatten=false,StepLimit=0},log).Vol,chain.Vol),
      "zero and lowered limit preserve the chain, no cumulative replacement");
   raised.W[0].Profile[1].T=raised.W[0].Profile[1].U=2;
-  Is(G.Eq(raised.Merge(cfg,log).Vol,raised.Vol)&&G.Eq(raised.Merge(new Settings{StepLimit=6},log).Vol,filled.Vol),
+  Is(G.Eq(raised.Merge(cfg,log).Vol,raised.Vol)&&G.Eq(raised.Merge(new Settings{Flatten=false,StepLimit=6},log).Vol,filled.Vol),
      "custom height permits explicit 6 mm drop only when requested");
   raised.W[0].Profile=new List<Span>{new Span(0,100,6,6),new Span(100,110,5,5),
    new Span(110,120,4,4),new Span(120,250,6,6),new Span(250,445,4,4),new Span(445,540,6,6)};
@@ -160,7 +160,7 @@ static class Tests {
   Is(invalid,"reject duplicate split faces");
  }
  static void PrismaticTests(){
-  var cfg=new Settings();var audit=new Audit{Log=s=>{}};
+  var cfg=new Settings{Flatten=false,StepLimit=5};var audit=new Audit{Log=s=>{}};
   foreach(bool channel in new[]{false,true}){
    V[] profile=channel
      ?new[]{new V(0,0,0),new V(0,50,0),new V(0,50,20),new V(0,47,20),
@@ -209,10 +209,10 @@ static class Tests {
  }
  static void Main(){
   ProfileTests();PrismaticTests();SplitTests.Run(Is);ShellTests.Run(Is);
-  RectifyTests.Run(Is);SolidProofTests.Run(Is);RecognitionTests.Run(Is);
+  RectifyTests.Run(Is);SolidProofTests.Run(Is);RecognitionTests.Run(Is);FlattenTests.Run(Is);BodySplitterTests.Run(Is);
   Action<string> quiet=s=>{};
   var audit=new Audit{Log=quiet};
-  var cfg=new Settings();Directory.CreateDirectory("tests");
+  var cfg=new Settings{Flatten=false,StepLimit=5};Directory.CreateDirectory("tests");
   foreach(int deg in new[]{90,120,103,135,75})foreach(bool rotate in new[]{false,true}){
    string label=deg+" deg "+(rotate?"rotated":"axis aligned");
    var fixture=Model.Fixture(deg,rotate);var bodies=fixture.Build();var path="tests/t.poly";Solid.Write(path,bodies);
@@ -231,7 +231,7 @@ static class Tests {
   var sample=Model.Detect(Model.Fixture(90).Build(),quiet);
   var profile=sample.Rectify(cfg,audit);
   var merge=profile.Merge(cfg,audit);
-  var low=profile.Merge(new Settings{StepLimit=1},audit);
+  var low=profile.Merge(new Settings{Flatten=false,StepLimit=1},audit);
   Is(Math.Abs(low.Vol-profile.Vol)<.0001,"maximum step limit applied");
   Is(Math.Abs(profile.Merge(new Settings{Replace=false},audit).Vol-profile.Vol)<.0001,"merge disabled");
   Is(sample.Rectify(new Settings{Square=false},audit).W[0].Profile.Count(x=>!x.Flat)==4,"rectify disabled");

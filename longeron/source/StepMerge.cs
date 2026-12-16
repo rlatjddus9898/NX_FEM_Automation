@@ -16,15 +16,69 @@ partial class Model {
   audit.Review++;
   audit.Warn("F"+(i+1)+" x="+G.F(s.A)+" ~ "+G.F(s.B)+" mm · 단차 유지 · "+reason);
  }
- static void ReplacePlane(Wing wing,Span s,int i,double outer,Audit audit){
-  if(outer-s.T<=G.E)return;
+ static double ReplacePlane(Wing wing,Span s,int i,double outer,Audit audit){
+  if(outer-s.T<=G.E)return 0;
   double delta=wing.Integrate(s.A,s.B,x=>outer)-wing.Integrate(s.A,s.B,s.H);
   audit.Add("replace",i,s,s.A,s.T,outer,delta,"최외곽 평면 · 법선 거리 "+G.F(outer-s.T)+" mm");
-  audit.Merges++;
+  audit.Merges++;audit.AddedVolume+=delta;
   audit.Log("F"+(i+1)+" x="+G.F(s.A)+" ~ "+G.F(s.B)+" mm · 단차 통합 "+G.F(s.T)+" → "+G.F(outer)+" mm");
   // Rebuild both lateral surfaces and trim the end walls at this level
   // in Model.Make. Removing a redundant station removes its step wall.
   s.T=s.U=outer;s.Tag="MERGED";s.Src=null;
+  return delta;
+ }
+ // Each connected strip of parallel outer faces has its own datum.
+ // Transverse webs attach to the unchanged inner planes. Their presence
+ // does not prevent extending the outer skin across a weight relief.
+ static void FlattenSteps(Wing w,int i,Settings cfg,Audit audit){
+  var p=w.Profile;
+  int relief=0,assembly=0,other=0;double added=0;
+  for(int first=0;first<p.Count;){
+   var start=p[first];
+   if(start.Locked||!Landing(w,start)){
+    KeepStep(audit,i,start,start.U,start.Locked?"체결·방열·보강 등 보호면":"평행 기준면을 확정할 수 없는 경사",!start.Locked);
+    first++;continue;
+   }
+   int last=first;double outer=start.T;
+   while(last+1<p.Count&&G.Eq(p[last].B,p[last+1].A)&&!p[last+1].Locked&&Landing(w,p[last+1])){
+    last++;outer=Math.Max(outer,p[last].T);
+   }
+   bool changed=false;
+   for(int k=first;k<=last;k++){
+    var s=p[k];double depth=outer-s.T;
+    if(depth<=G.E)continue;
+    // A positive limit always applies to the final elevation, even when
+    // several smaller steps lead there. Zero means unlimited in this mode.
+    if(cfg.StepLimit>0&&depth>cfg.StepLimit+1e-8){
+     KeepStep(audit,i,s,outer,"법선 거리 "+G.F(depth)+" mm · 한계 "+G.F(cfg.StepLimit)+" mm 초과",true);
+     continue;
+    }
+    // On a tapered flange with a slanted tip the extension must leave
+    // a positive width at both ends and at every intervening width knot.
+    double offset=w.RootOffset+(w.M+w.Tip)*outer;
+    if(offset<0&&w.Widths.Any(v=>v.B>s.A&&v.A<s.B&&
+       Math.Min(v.H(Math.Max(s.A,v.A)),v.H(Math.Min(s.B,v.B)))+offset<=G.E)){
+     KeepStep(audit,i,s,outer,"최외곽 평면까지 확장하면 플랜지 폭이 사라짐",true);continue;
+    }
+    string reason;
+    if(s.RectifiedFloor||s.Protected){relief++;reason="경량화 단차";}
+    else if(s.AssemblyStep){assembly++;reason="조립 단차";}
+    else{other++;reason="일반 단차";}
+    audit.Add("candidate",i,s,s.A,s.T,outer,0,reason+" · 동일 플랜지 최외곽 평면");
+    added+=ReplacePlane(w,s,i,outer,audit);changed=true;
+   }
+   // Retire inferred and named relief boundaries only on the level we
+   // actually merged. Otherwise Join can propagate a deleted floor's tag
+   // over the entire flange and leave artificial split stations behind.
+   if(changed)for(int k=first;k<=last;k++){
+    var s=p[k];if(!G.Eq(s.T,outer))continue;
+    s.RectifiedLand=s.RectifiedFloor=false;
+    if(s.Protected||s.AssemblyStep)s.Tag="MERGED";
+   }
+   first=last+1;
+  }
+  w.Simplify();
+  if(relief+assembly+other>0)audit.Log("F"+(i+1)+" 평탄화 · 경량화 "+relief+"곳 / 조립 "+assembly+"곳 / 일반 "+other+"곳 · 추가 체적 "+G.F(added)+" mm³");
  }
  void EvaluateStep(Wing w,int i,int first,int last,double outer,bool tagged,Settings cfg,Audit audit){
   var p=w.Profile;
@@ -61,7 +115,9 @@ partial class Model {
   var m=Copy();
   for(int i=0;i<m.W.Length;i++){
    var w=m.W[i];w.Simplify();
-   if(!cfg.Replace||cfg.StepLimit==0)continue;
+   if(!cfg.Replace)continue;
+   if(cfg.Flatten){FlattenSteps(w,i,cfg,audit);continue;}
+   if(cfg.StepLimit==0)continue;
    var p=w.Profile;
    // The short, shallow interval left by two squared ramps can otherwise
    // look exactly like an assembly seat. Keep it out of both candidate scans.

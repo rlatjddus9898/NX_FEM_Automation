@@ -34,7 +34,7 @@ static class RectifyTests {
   return true;
  }
  public static void Run(Action<bool,string> check){
-  var cfg=new Settings();var log=Record();
+  var cfg=new Settings{Flatten=false,StepLimit=5};var log=Record();
   var input=Model.Detect(Example().Build(),s=>{});
   check(input.W[0].Profile.Count(s=>!s.Flat&&s.Protected)==2,"detect both named relief ramps in the solid");
   var square=input.Rectify(cfg,log);
@@ -75,7 +75,7 @@ static class RectifyTests {
   }
   p.Add(new Span(previous,180,8,8));p.Add(new Span(180,188,6.5,6.5,"ASM_STEP"));p.Add(new Span(188,200,8,8));
   var raw=Model.Detect(repeated.Build(),s=>{});
-  log=Record();square=raw.Rectify(cfg,log);final=square.Merge(new Settings{StepLimit=50},log);
+  log=Record();square=raw.Rectify(cfg,log);final=square.Merge(new Settings{Flatten=false,StepLimit=50},log);
   check(log.Transitions.Count==8&&VerticalWalls(final,log)&&LocalSolidVolumes(raw,final,log),
    "all eight unlabelled relief transitions retain local solid volume and vertical faces");
   check(log.Merges==1&&G.Eq(final.W[0].At(184).T,8)&&Enumerable.Range(0,4).All(k=>

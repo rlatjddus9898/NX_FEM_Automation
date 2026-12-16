@@ -6,12 +6,12 @@ namespace Longeron {
 class Settings {
  public bool Square=true,Replace=true,Split=true,Mating=true,Prt=false,Fem=false;
  public int Position=0,Reference=0,Stage=5;
- public double StepLimit=5,Size=10,Aspect=5,Skew=45,Jac=.5,Warp=10,VolTol=2,AreaTol=5,SectionTol=50,MinEdge=.1,ThickTol=5,ShellTol=10;
+ public double StepLimit=0,Size=10,Aspect=5,Skew=45,Jac=.5,Warp=10,VolTol=2,AreaTol=5,SectionTol=50,MinEdge=.1,ThickTol=5,ShellTol=10;
  public double Density=2700,K=167,Cp=896,Young=69000,Poisson=.33;
  public string Material="Aluminum_example",Runner="",Cleaner="",Input="demo90",Output="";
  public const int Chain=0, Preview=1, Only=2, Cleaned=3, Legacy=4, FemOnly=5, Batch=6;
  public int CleanupMode=Chain;
- public bool Catalog,SolidOnly;
+ public bool Catalog,SolidOnly,RectifiedOnly,Flatten=true;
  public string[] Targets;
  public bool Promote=true;
  public double Hole=25,Blend=25,Engraving=.6;
@@ -24,6 +24,12 @@ class Settings {
  internal bool Python{get{return Cad&&(CleanupMode<=Only||CleanupMode==Batch);}}
  internal bool StopAfterCleanup{get{return CleanupMode==Preview||CleanupMode==Only;}}
  internal bool AssemblyRun{get{return Cad&&(CleanupMode==Chain||CleanupMode==Batch);}}
+ internal string MergeText{
+  get{
+   if(!Replace||RectifiedOnly||!Flatten&&StepLimit==0)return "사용 안 함";
+   return (Flatten?"경량화 포함":"경량화 유지")+" · "+(StepLimit==0?"높이 제한 없음":G.F(StepLimit)+" mm 이내");
+  }
+ }
  internal Settings Copy(){return (Settings)MemberwiseClone();}
  internal Settings ForFem(string input){
   var s=Copy();
@@ -35,12 +41,12 @@ class Settings {
   var s=Copy();
   s.Targets=null;s.Catalog=false;
   s.assemblyDir=ReferenceDir;s.ComponentDir=componentDir;
-  s.Input=input;s.Output=output;s.Prt=false;s.Fem=false;s.Stage=CleanupMode==FemOnly?5:SolidOnly?1:4;
+  s.Input=input;s.Output=output;s.Prt=false;s.Fem=false;s.Stage=CleanupMode==FemOnly?5:RectifiedOnly?1:SolidOnly?3:4;
   return s;
  }
  public void Validate(){
   G.Require(CleanupMode>=Chain&&CleanupMode<=Batch,"실행 모드 오류");
-  G.Require(!SolidOnly||(Cad&&CleanupMode==Chain&&Square&&!Prt&&!Fem),"직각화 전용은 원본 PRT 또는 STEP을 사용합니다.");
+  G.Require(!SolidOnly||(Cad&&CleanupMode==Chain&&Square&&!Prt&&!Fem&&(RectifiedOnly||Split)),"솔리드 전용은 원본 PRT 또는 STEP에서 실행하며 분할을 켜야 합니다.");
   G.Require(!Catalog||CleanupMode==Preview,"부품 목록은 미리보기 단계에서만 읽을 수 있습니다.");
   if(Targets!=null){
    G.Require(Cad&&CleanupMode==Chain&&Targets.Length>0,"이상화할 부품을 선택하세요.");
@@ -76,6 +82,7 @@ class Audit {
  public Action<string> Log;public List<string> Events=new List<string>{"operation,flange,start_mm,end_mm,station_mm,t_left_mm,t_right_mm,delta_mm3,status"};
  public readonly List<RectifiedTransition> Transitions=new List<RectifiedTransition>();
  public List<Tuple<int,double,double,string>> KeptSteps=new List<Tuple<int,double,double,string>>();
+ public double AddedVolume;
  public int Ramps,Merges,Review;public List<string> Warnings=new List<string>();
  public void Warn(string s){Warnings.Add(s);Log("검토  ·  "+s);}
  public void Add(string op,int i,Span p,double loc,double t,double u,double delta,string status){
@@ -135,7 +142,7 @@ partial class Model {
     var a=j>0?p[j-1]:null;var b=end+1<p.Count?p[end+1]:null;
     bool pair=a!=null&&b!=null&&a.Flat&&b.Flat&&Touches(a,first)&&Touches(last,b)&&
               (a.Src==null||b.Src==null||a.Src.N.Dot(b.Src.N)>.99999);
-    // LIGHT/POCKET prevents filling, not squaring. Explicit contact and
+    // LIGHT/POCKET is a relief label. Filling is decided in Merge. Explicit contact and
     // structural locks still take precedence on the ramp and both lands.
     bool locked=facets.Any(s=>s.Locked)||(a!=null&&a.Locked)||(b!=null&&b.Locked);
     bool monotone=facets.All(s=>(s.U-s.T)*(last.U-first.T)>0);

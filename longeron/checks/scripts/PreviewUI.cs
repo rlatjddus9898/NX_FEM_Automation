@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
 using System.IO;
+using System.Linq;
 class PreviewUI {
  static void Check(bool ok,string caption){
   if(!ok)throw new Exception("FAILED "+caption);
@@ -19,6 +20,8 @@ class PreviewUI {
   Func<string,Button> button=n=>(Button)field(n);
   var view=(Control)field("view");var after=(Control)field("after");
   var modes=(Button[])field("modes");var scene=(ComboBox)field("scene");
+  var split=(Control)field("splitBodies");var quads=(Control)field("quads");
+  var bodies=modes.Single(b=>b.Text=="분할 바디");var quad=modes.Single(b=>b.Text=="QUAD");
   var run=button("run");var pre=button("preview");var fem=button("fem");
   var target=(ComboBox)field("target");var tabs=(TabControl)field("tabs");
   var grid=(DataGridView)field("components");
@@ -41,12 +44,25 @@ class PreviewUI {
   Func<int,bool> chosen=i=>(bool)grid.Rows[i].Cells[0].Value;
   Func<string> label=()=>(string)view.GetType().GetField("Label").GetValue(view);
   Func<string> resultLabel=()=>(string)after.GetType().GetField("Label").GetValue(after);
-  Func<string,bool> pair=name=>view.Visible&&after.Visible&&!((Control)field("quads")).Visible&&modes[0].Enabled&&
+  Func<string,bool> pair=name=>view.Visible&&after.Visible&&!quads.Visible&&!split.Visible&&modes[0].Enabled&&
    label().Contains(name+".prt")&&resultLabel().Contains(name+"_i.prt");
   string input=Path.GetFullPath("입력 자료");
   Func<string,int> count=pattern=>Directory.GetFiles(input,pattern,SearchOption.TopDirectoryOnly).Length;
+  Action<string> inspect=name=>{
+   string filename=name+"_split.prt";
+   // The simulated NX writer stores the reopened polygon records in the test PRT.
+   int n=File.ReadAllText(Path.Combine(input,filename)).Split(new[]{"B|"},StringSplitOptions.None).Length-1;
+   bodies.PerformClick();
+   Check(n>3&&split.Visible&&!view.Visible&&!after.Visible&&!quads.Visible&&
+    split.GetType().GetField("Label").GetValue(split).ToString().Contains(filename)&&
+    ((Label)field("stats")).Text.Contains("솔리드 바디 "+n+"개"),filename+" shows its own verified body count");
+   using(var image=new Bitmap(split.Width,split.Height))split.DrawToBitmap(image,split.ClientRectangle);
+   var ids=(int[])split.GetType().GetField("owners",flags).GetValue(split);
+   Check(ids!=null&&ids.Where(id=>id>0).Distinct().Count()>3,"multiple independent bodies visible in depth buffer");
+  };
   var timer=new Timer{Interval=140};int k=0;bool live=false,draft=false,complete=false;int settle=0;
   Func<int> dots=()=> (int)view.GetType().GetProperty("PinCount").GetValue(view,null);
+  Action<string> seen=stage=>File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("TEST_DATA"),"ui-"+stage+".seen"),"ok");
   Action<string> shot=n=>{
    form.Refresh();
    using(var bmp=new Bitmap(form.ClientSize.Width,form.ClientSize.Height)){
@@ -60,10 +76,10 @@ class PreviewUI {
    try{
     if((bool)field("busy")){
      settle=3;
-     if(k==4){
-      if(view.Visible&&modes[1].Enabled)live=true;
-      if(view.Visible&&dots()==7&&!after.Visible)draft=true;
-      if(view.Visible&&after.Visible)complete=true;
+     if(k==4&&view.Visible&&modes[1].Enabled&&label().Contains("top_rail_b.prt")){
+      if(!live&&dots()==0&&!after.Visible){live=true;seen("input");}
+      if(live&&!draft&&dots()==7&&!after.Visible){draft=true;seen("markers");}
+      if(draft&&!complete&&after.Visible){complete=true;seen("comparison");}
      }
      return;
     }
@@ -71,7 +87,7 @@ class PreviewUI {
     switch(k++){
      case 0:
       Check(tabs.TabPages.Count==2&&tabs.TabPages[0].Text=="작업"&&tabs.TabPages[1].Text=="이상화 · FEM 설정","only work and settings tabs");
-      Check(!pre.Enabled&&!run.Enabled&&!fem.Enabled,"empty input disables execution");
+      Check(!pre.Enabled&&!run.Enabled&&!fem.Enabled&&!bodies.Enabled,"empty input disables execution and split preview");
       shot("finalhome");box("file").Text=Path.Combine(input,"Frame_assy.prt");settle=6;break;
      case 1:
       Check(box("folder").Text==input&&pre.Enabled&&!run.Enabled&&!fem.Enabled,"input folder and no implicit batch");
@@ -102,7 +118,7 @@ class PreviewUI {
      case 2:
       var limit=((System.Collections.Generic.Dictionary<string,NumericUpDown>)field("nums"))["StepLimit"];
       var reference=(ComboBox)field("reference");
-      Check(limit.Value==5&&reference.SelectedIndex==0&&reference.Items.Count==3,"default 5 mm and Inner Surface");
+      Check(limit.Value==0&&reference.SelectedIndex==0&&reference.Items.Count==3,"default unlimited height and Inner Surface");
       shot("settings");
       limit.Value=4.5m;reference.SelectedIndex=2;tabs.SelectedIndex=0;
       cell(2,1);Check(label().Contains("st_longeron.prt")&&modes[1].Enabled&&chosen(0)&&chosen(2),"third preview from cache");
@@ -113,13 +129,15 @@ class PreviewUI {
       var active=field("active");
       var settings=active.GetType().GetField("Cfg").GetValue(active);
       Check((double)settings.GetType().GetField("StepLimit").GetValue(settings)==4.5&&
-       (int)settings.GetType().GetField("Reference").GetValue(settings)==2,"changed limit and Auto reach the batch");
+       (bool)settings.GetType().GetField("Flatten").GetValue(settings)&&
+       (int)settings.GetType().GetField("Reference").GetValue(settings)==2,"flatten, changed limit and Auto reach the batch");
       Check(grid.Rows[0].Cells[2].Value.ToString().StartsWith("보존")&&grid.Rows[1].Cells[2].Value.ToString()=="","kept ranges shown only on checked parts");
       verifyCells();
       Check(grid.Columns[2].Visible&&grid.GetCellDisplayRectangle(2,0,false).Right<=grid.ClientSize.Width&&
-       grid.Rows[0].Cells[2].ToolTipText.Contains("mm"),"kept ranges and reason fit the component column");
-      Check(scene.Items.Count==2&&view.Visible&&after.Visible&&dots()==7&&!modes[3].Enabled,"source and final split result before meshing");
-      Check(count("*_i.prt")==2&&count("*.fem")==0,"idealize saves both split parts without FEM");
+       grid.Rows[0].Cells[2].ToolTipText.Contains("180 ~ 205 mm")&&grid.Rows[0].Cells[2].ToolTipText.Contains("방열"),
+       "protected thermal interface is shown with its range and reason");
+      Check(scene.Items.Count==2&&view.Visible&&after.Visible&&dots()==7&&bodies.Enabled&&!quad.Enabled,"source and final split result before meshing");
+      Check(count("*_i.prt")==2&&count("*_split.prt")==2&&count("*.fem")==0,"idealize saves split solids and sheets without FEM");
       Check(File.Exists(Path.Combine(input,"top_rail_b_i.prt"))&&File.Exists(Path.Combine(input,"st_longeron_i.prt"))&&
        !File.Exists(Path.Combine(input,"baseframe_i.prt")),"only checked PRTs published");
       Check(fem.Enabled&&target.Items.Count==3&&target.SelectedIndex==0,"FEM can process all or one idealized part");
@@ -133,31 +151,39 @@ class PreviewUI {
       button("fit").PerformClick();
       Check((double)eye.GetType().GetField("zoom",flags).GetValue(eye)==1,"fit restores scale");modes[1].PerformClick();break;
      case 5:Check(view.Visible&&!after.Visible,"input alone");modes[2].PerformClick();break;
-     case 6:Check(!view.Visible&&after.Visible,"output alone");shot("split");scene.SelectedIndex=1;break;
+     case 6:Check(!view.Visible&&after.Visible,"output alone");shot("split");
+      inspect("top_rail_b");shot("splitbodies");
+      cell(0,1);Check(pair("top_rail_b"),"row click restores the PRT pair from split body view");
+      scene.SelectedIndex=1;break;
      case 7:Check(modes[1].Enabled&&dots()==0&&modes[2].Enabled&&label().Contains("st_longeron.prt"),"second comparison uses its own source without stale marks");
       cell(1,1);
-      Check(view.Visible&&label().Contains("baseframe.prt")&&!after.Visible&&!modes[2].Enabled&&!chosen(1),"unprocessed row remains previewable without a stale result");
+      Check(view.Visible&&label().Contains("baseframe.prt")&&!after.Visible&&!modes[2].Enabled&&!bodies.Enabled&&!chosen(1),"unprocessed row remains previewable without a stale result");
       cell(0,1);Check(pair("top_rail_b")&&dots()==7,"one row click restores both the original PRT and the matching _i.prt");
       modes[1].PerformClick();cell(0,1);
       Check(pair("top_rail_b"),"reselecting the same row restores both sides from input-only mode");
       modes[2].PerformClick();cell(2,1);
       Check(pair("st_longeron")&&dots()==0&&chosen(0)&&chosen(2),"second left row replaces both sides without changing checks or reusing pins");
       shot("rowpair");
-      cell(3,1);Check(!after.Visible&&!modes[0].Enabled&&!modes[2].Enabled,"unresolved row clears the previous result");
+      inspect("st_longeron");
+      cell(3,1);Check(!after.Visible&&!modes[0].Enabled&&!modes[2].Enabled&&!bodies.Enabled,"unresolved row clears the previous result");
       cell(0,1);((CheckBox)field("pins")).Checked=false;
       form.Size=form.MinimumSize;break;
      case 8:Check(view.Visible&&after.Visible&&!((CheckBox)field("pins")).Checked,"comparison at minimum size");shot("small");
+      Check(quad.Right<=((Control)field("pins")).Left&&((Control)field("pins")).Right<=button("fit").Left,"viewer controls fit at minimum window size");
+      inspect("top_rail_b");
       form.ClientSize=new Size(1250,820);target.SelectedIndex=1;fem.PerformClick();break;
      case 9:
       Check(scene.Items.Count==1&&count("*.fem")==1&&count("*_i.prt")==2,"only selected idealized part was meshed");
-      Check(modes[3].Enabled&&((Control)field("quads")).Visible,"QUAD shown after FEM generation");shot("mesh");
-      cell(0,1);Check(pair("top_rail_b")&&modes[3].Enabled,"left row restores the comparison instead of QUAD after FEM");
-      cell(2,1);Check(pair("st_longeron")&&!modes[3].Enabled,"other successful comparison survives a one-part FEM run");
-      cell(0,1);Check(pair("top_rail_b")&&modes[3].Enabled,"matching mesh remains available after switching rows");
+      Check(quad.Enabled&&quads.Visible,"QUAD shown after FEM generation");shot("mesh");
+      inspect("top_rail_b");
+      cell(0,1);Check(pair("top_rail_b")&&quad.Enabled,"left row restores the comparison after FEM");
+      cell(2,1);Check(pair("st_longeron")&&!quad.Enabled&&bodies.Enabled,"other successful comparison survives a one-part FEM run");
+      cell(0,1);Check(pair("top_rail_b")&&quad.Enabled,"matching mesh remains available after switching rows");
       target.SelectedIndex=0;fem.PerformClick();break;
      case 10:
       Check(scene.Items.Count==2&&count("*.fem")==3,"all parts meshed and earlier FEM preserved");
-      cell(2,1);Check(pair("st_longeron")&&modes[3].Enabled,"comparison survives batch FEM");
+      cell(2,1);Check(pair("st_longeron")&&quad.Enabled,"comparison survives batch FEM");
+      inspect("st_longeron");
       box("file").Text=Path.Combine(input,"top_rail_b_i.prt");break;
      case 11:
       Check(grid.Rows.Count==0&&!run.Enabled&&!pre.Enabled&&fem.Enabled&&target.Items.Count==1,"existing PRT enables direct FEM only");
@@ -168,7 +194,7 @@ class PreviewUI {
      case 13:
       Check(grid.Rows.Count==4&&!chosen(3)&&!run.Enabled&&grid.Rows[3].Cells[2].Value.ToString()=="참조 미해결",
             "assembly reload restores the unresolved status without carrying selections over");
-      cell(2,1);Check(label().Contains("st_longeron.prt")&&!after.Visible&&!modes[2].Enabled&&!modes[3].Enabled,
+      cell(2,1);Check(label().Contains("st_longeron.prt")&&!after.Visible&&!modes[2].Enabled&&!quad.Enabled&&!bodies.Enabled,
             "assembly reload discards all old comparison pairs and meshes");
       verifyCells();
       Check(dataErrors==0,"no grid errors during preview, batch, FEM and input change");

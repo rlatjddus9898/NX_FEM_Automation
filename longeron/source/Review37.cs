@@ -21,7 +21,7 @@ class ReviewScene {
 partial class SceneView {
  class Dot37 {public V P;public int ColorIndex;}
  List<Dot37> marks=new List<Dot37>();
- bool review;
+ bool review,split;
  static double Number37(BinaryReader reader){
   double x=reader.ReadSingle();
   G.Require(Math.Abs(x)<=1e8,"3.7 비교 좌표 오류");return x;
@@ -55,7 +55,7 @@ partial class SceneView {
    }
   }
 
-  review=true;IsMesh=false;polys=faces;marks=points;
+  review=true;split=false;IsMesh=false;polys=faces;marks=points;
   Label=source.Title+(limited?"   ·   처음 5,000개":"");
   a=new V(1,0,0);d=new V(0,1,0);n=new V(0,0,1);
   pivot=V.Avg(polys.SelectMany(t=>t.P));
@@ -64,12 +64,33 @@ partial class SceneView {
  // Per-pixel depth avoids painting the back of a hole over the front wall.
  int[] pixels;
  float[] depth;
+ int[] owners;
+ static readonly Color[] bodyColors={
+  Color.FromArgb(63,192,174),Color.FromArgb(247,178,83),Color.FromArgb(110,158,229),
+  Color.FromArgb(225,132,145),Color.FromArgb(130,194,117),Color.FromArgb(171,137,218),
+  Color.FromArgb(77,184,217),Color.FromArgb(243,149,100),Color.FromArgb(102,157,175),
+  Color.FromArgb(209,182,98),Color.FromArgb(110,131,209)
+ };
+ // Draw boundaries only between visible bodies. Depth-tested ownership
+ // keeps internal split planes and display triangulation out of the seams.
+ void BodyEdges(int w,int h){
+  int edge=Color.FromArgb(22,55,75).ToArgb();
+  for(int y=1;y<h-1;y++)for(int x=1;x<w-1;x++){
+   int i=y*w+x,id=owners[i];
+   if(id!=0&&(id!=owners[i+1]||id!=owners[i+w]||owners[i-1]==0||owners[i-w]==0))pixels[i]=edge;
+  }
+ }
  void Surface(Graphics g,Func<V,PointF> project,V direction,V light){
   int w=Width,h=Height;
   if(pixels==null||pixels.Length!=w*h){pixels=new int[w*h];depth=new float[w*h];}
   else Array.Clear(pixels,0,pixels.Length);
+  if(split){
+   if(owners==null||owners.Length!=w*h)owners=new int[w*h];
+   else Array.Clear(owners,0,owners.Length);
+  }
   for(int i=0;i<depth.Length;i++)depth[i]=float.NegativeInfinity;
   foreach(var face in polys){
+   if(split&&direction.Dot(face.Normal)<=0)continue;
    V u=face.P[0],v=face.P[1],t=face.P[2];
    var p=project(u);var q=project(v);var r=project(t);
    int x0=Math.Max(0,(int)Math.Floor(Math.Min(p.X,Math.Min(q.X,r.X))));
@@ -81,18 +102,25 @@ partial class SceneView {
    if(Math.Abs(det)<1e-9)continue;
    double du=cy/det,dv=-by/det,z=(u-pivot).Dot(direction),zu=(v-u).Dot(direction),zv=(t-u).Dot(direction);
    double brightness=Math.Abs(light.Dot(face.Normal))*.75+Math.Abs(direction.Dot(face.Normal))*.25;
-   int level=Math.Min(26,(int)(brightness*27));
-   int shade=(OutputSide?Color.FromArgb(21+4*level,88+5*level,91+5*level):Color.FromArgb(49+5*level,83+5*level,112+5*level)).ToArgb();
+   int shade;
+   if(split){
+    var c=bodyColors[(face.Group-1)%bodyColors.Length];double f=.65+.35*brightness;
+    shade=Color.FromArgb((int)(f*c.R),(int)(f*c.G),(int)(f*c.B)).ToArgb();
+   }else{
+    int level=Math.Min(26,(int)(brightness*27));
+    shade=(OutputSide?Color.FromArgb(21+4*level,88+5*level,91+5*level):Color.FromArgb(49+5*level,83+5*level,112+5*level)).ToArgb();
+   }
    for(int y=y0;y<=y1;y++){
     double a0=((x0+.5-p.X)*cy-(y+.5-p.Y)*cx)/det;
     double b0=((y+.5-p.Y)*bx-(x0+.5-p.X)*by)/det;
     for(int x=x0;x<=x1;x++,a0+=du,b0+=dv){
      if(a0< -1e-6||b0< -1e-6||a0+b0>1.000001)continue;
      int idx=y*w+x;float here=(float)(z+a0*zu+b0*zv);
-     if(here>depth[idx]){pixels[idx]=shade;depth[idx]=here;}
+     if(here>depth[idx]){pixels[idx]=shade;depth[idx]=here;if(split)owners[idx]=face.Group;}
     }
    }
   }
+  if(split)BodyEdges(w,h);
   var format=System.Drawing.Imaging.PixelFormat.Format32bppArgb;
   using(var bmp=new Bitmap(w,h,format)){
    var bits=bmp.LockBits(new Rectangle(0,0,w,h),System.Drawing.Imaging.ImageLockMode.WriteOnly,format);

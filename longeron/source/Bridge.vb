@@ -317,21 +317,24 @@ Module LongeronJournal
         nodes.Sort(StringComparer.Ordinal)
         Return String.Join(";",nodes.ToArray())
     End Function
-    Private Function SourceNames(Optional ByVal fileName As String="source.poly") As Dictionary(Of String,String)
+    Private Function SourceNames(Optional ByVal fileName As String="source.poly",Optional ByVal expectedSolids As Integer=0) As Dictionary(Of String,String)
         Dim names As New Dictionary(Of String,String)
         Dim nodes As New List(Of String)
         Dim title As String=""
+        Dim count As Integer=0
         For Each line As String In File.ReadLines(Local(fileName))
             Dim a() As String=line.Split("|"c)
             If a(0)="E" Then
                 Dim v() As String=a(1).Split(" "c)
                 nodes.Add(CoordKey(New Point3d(Double.Parse(v(0),ci),Double.Parse(v(1),ci),Double.Parse(v(2),ci))))
             Else
+                If a(0)="B" Then count+=1
                 If title.Length>0 AndAlso nodes.Count>0 Then names(FaceKey(nodes))=title
                 nodes.Clear()
                 title=If(a(0)="F",a(1),"")
             End If
         Next
+        If expectedSolids>0 AndAlso count<>expectedSolids Then Throw New InvalidDataException("STEP solid count differs from " & fileName)
         If title.Length>0 AndAlso nodes.Count>0 Then names(FaceKey(nodes))=title
         Return names
     End Function
@@ -518,32 +521,32 @@ Module LongeronJournal
         Trace("Verified split sheets: " & sheets.Count.ToString(ci) & " faces")
         Return rows
     End Function
-    ' These bodies are imported before step merging or shell splitting. Only the
-    ' closed and reopened PRT supplies coordinates for the host's geometry check.
-    Private Function RectifiedSolids(ByVal doc As Part,ByVal partPath As String,ByVal expected As Integer,ByVal creating As Boolean) As List(Of Body)
-        If Not SameFile(doc.FullPath,partPath) OrElse doc.PartUnits<>BasePart.Units.Millimeters Then Throw New InvalidDataException("Wrong rectified PRT or part units.")
+    ' Both inspection parts must contain only visible, independent solids.
+    Private Function StandaloneSolids(ByVal doc As Part,ByVal partPath As String,ByVal expected As Integer,ByVal creating As Boolean) As List(Of Body)
+        Dim kind As String=Path.GetFileNameWithoutExtension(partPath)
+        If Not SameFile(doc.FullPath,partPath) OrElse doc.PartUnits<>BasePart.Units.Millimeters Then Throw New InvalidDataException("Wrong " & kind & " PRT or part units.")
         If doc.ComponentAssembly IsNot Nothing Then
             Dim tree As Assemblies.Component=doc.ComponentAssembly.RootComponent
-            If tree IsNot Nothing AndAlso tree.GetChildren().Length>0 Then Throw New InvalidDataException("Rectified PRT contains component references.")
+            If tree IsNot Nothing AndAlso tree.GetChildren().Length>0 Then Throw New InvalidDataException(kind & " PRT contains component references.")
         End If
         Dim solids As New List(Of Body)
         Dim layer As Integer=doc.Layers.WorkLayer
         For Each b As Body In doc.Bodies
             If Not b.IsSolidBody OrElse b.IsSheetBody OrElse b.IsOccurrence OrElse b.OwningPart Is Nothing OrElse b.OwningPart.Tag<>doc.Tag Then
-                Throw New InvalidDataException("Expected only local 3D solids in rectified PRT.")
+                Throw New InvalidDataException("Expected only local 3D solids in " & kind & " PRT.")
             End If
             CheckBody(b)
             If creating Then
                 If b.Layer<>layer Then b.Layer=layer
                 If b.IsBlanked Then b.Unblank()
             End If
-            If b.IsBlanked OrElse b.Layer<>layer Then Throw New InvalidDataException("Rectified solid is hidden.")
+            If b.IsBlanked OrElse b.Layer<>layer Then Throw New InvalidDataException(kind & " solid is hidden.")
             solids.Add(b)
         Next
-        If expected<1 OrElse solids.Count<>expected Then Throw New InvalidDataException("Rectified solid count mismatch.")
+        If expected<1 OrElse solids.Count<>expected Then Throw New InvalidDataException(kind & " solid count mismatch. Expected " & expected.ToString(ci) & ", got " & solids.Count.ToString(ci))
         Return solids
     End Function
-    Private Function SolidVolume(ByVal solids As List(Of Body)) As Double
+    Private Function SolidVolume(ByVal solids As List(Of Body),ByVal kind As String) As Double
         Dim tags(solids.Count-1) As Tag
         For i As Integer=0 To solids.Count-1
             tags(i)=solids(i).Tag
@@ -553,27 +556,48 @@ Module LongeronJournal
         ' UF_MODL solid analysis in kg and metres. Convert volume to mm^3.
         uf.Modl.AskMassProps3d(tags,tags.Length,1,4,1.0,1,accuracy,props,stats)
         Dim volume As Double=props(1)*1.0E9
-        If Not (volume>0.0) OrElse Double.IsInfinity(volume) Then Throw New InvalidDataException("Invalid rectified solid volume.")
+        If Not (volume>0.0) OrElse Double.IsInfinity(volume) Then Throw New InvalidDataException("Invalid " & kind & " solid volume.")
         Return volume
     End Function
     Private Sub Rectify()
-        Dim partPath As String=Local("rectified.prt"),poly As String=Local("rectified.poly")
-        If File.Exists(partPath) OrElse File.Exists(poly) OrElse File.Exists(poly & ".part") OrElse File.Exists(Local("rectify.ok")) Then Throw New IOException("Rectified output already exists.")
+        SaveStandalone(False)
+    End Sub
+    Private Sub SplitBodies()
+        SaveStandalone(True)
+    End Sub
+    Private Sub MarkSplitBody(ByVal b As Body,ByVal index As Integer)
+        Dim palette() As Integer={36,70,103,134,186,211,42,156}
+        Try
+            b.SetName("SPLIT_" & (index+1).ToString("D4",ci))
+            b.Color=palette(index Mod palette.Length)
+        Catch ex As NXException
+            Trace("Split body display: " & ex.Message)
+        End Try
+    End Sub
+    ' STEP contains one closed BREP per planned piece. Never sew them together.
+    ' Export the boundaries only from the saved PRT for the host's geometry check.
+    Private Sub SaveStandalone(ByVal splitting As Boolean)
+        Dim kind As String=If(splitting,"split","rectified")
+        Dim geometry As String=If(splitting,"04_split","02_rectified")
+        Dim partPath As String=Local(kind & ".prt"),poly As String=Local(kind & ".poly")
+        Dim marker As String=Local(If(splitting,"split.ok","rectify.ok"))
+        If File.Exists(partPath) OrElse File.Exists(poly) OrElse File.Exists(poly & ".part") OrElse File.Exists(marker) Then Throw New IOException(kind & " output already exists.")
         Dim expected As Integer=0
-        For Each line As String In File.ReadLines(Local("02_rectified.step"))
+        For Each line As String In File.ReadLines(Local(geometry & ".step"))
             If line.StartsWith("#",StringComparison.Ordinal) AndAlso line.Substring(line.IndexOf("="c)+1).StartsWith("MANIFOLD_SOLID_BREP(",StringComparison.Ordinal) Then expected+=1
         Next
-        If expected=0 Then Throw New InvalidDataException("No closed solid in rectification STEP.")
-        Dim names As Dictionary(Of String,String)=SourceNames("rectified_expected.poly")
+        If expected=0 Then Throw New InvalidDataException("No closed solid in " & geometry & ".step")
+        Dim names As Dictionary(Of String,String)=SourceNames(kind & "_expected.poly",If(splitting,expected,0))
         Dim work As Part=sess.Parts.NewDisplay(partPath,Part.Units.Millimeters)
         Dim volume As Double
         Try
-            ImportGeometry("02_rectified",False)
-            Dim bodies As List(Of Body)=RectifiedSolids(work,partPath,expected,True)
-            For Each b As Body In bodies
-                RestoreNames(b,names,True)
+            ImportGeometry(geometry,False)
+            Dim bodies As List(Of Body)=StandaloneSolids(work,partPath,expected,True)
+            For i As Integer=0 To bodies.Count-1
+                RestoreNames(bodies(i),names,True)
+                If splitting Then MarkSplitBody(bodies(i),i)
             Next
-            volume=SolidVolume(bodies)
+            volume=SolidVolume(bodies,kind)
             Try
                 If work.ModelingViews.WorkView IsNot Nothing Then work.ModelingViews.WorkView.Fit()
             Catch ex As NXException
@@ -587,17 +611,17 @@ Module LongeronJournal
         Dim saved As Part=Nothing
         Try
             saved=sess.Parts.OpenDisplay(partPath,status)
-            If status IsNot Nothing AndAlso status.NumberUnloadedParts<>0 Then Throw New InvalidDataException("Incomplete rectified PRT reopen.")
+            If status IsNot Nothing AndAlso status.NumberUnloadedParts<>0 Then Throw New InvalidDataException("Incomplete " & kind & " PRT reopen.")
             LoadFully(saved)
-            Dim bodies As List(Of Body)=RectifiedSolids(saved,partPath,expected,False)
-            Dim reopenedVolume As Double=SolidVolume(bodies)
-            If Math.Abs(reopenedVolume-volume)>Math.Max(0.001,volume*1.0E-7) Then Throw New InvalidDataException("Rectified volume changed after reopen.")
+            Dim bodies As List(Of Body)=StandaloneSolids(saved,partPath,expected,False)
+            Dim reopenedVolume As Double=SolidVolume(bodies,kind)
+            If Math.Abs(reopenedVolume-volume)>Math.Max(0.001,volume*1.0E-7) Then Throw New InvalidDataException(kind & " volume changed after reopen.")
             Using w As New StreamWriter(poly & ".part",False,Encoding.UTF8)
                 For i As Integer=0 To bodies.Count-1
                     WriteSolidBoundary(w,bodies(i),i+1,Nothing,"")
                 Next
             End Using
-            Trace("Reopened rectified PRT: " & partPath & " | solids " & bodies.Count.ToString(ci) & " | volume mm3 " & reopenedVolume.ToString("R",ci))
+            Trace("Reopened " & kind & " PRT: " & partPath & " | solids " & bodies.Count.ToString(ci) & " | volume mm3 " & reopenedVolume.ToString("R",ci))
         Finally
             If status IsNot Nothing Then status.Dispose()
             If saved IsNot Nothing Then saved.Close(BasePart.CloseWholeTree.True,BasePart.CloseModified.CloseModified,Nothing)
@@ -1019,6 +1043,8 @@ Module LongeronJournal
                     ScanAssembly()
                 Case "rectify"
                     WithReferences(Nothing,Nothing,AddressOf Rectify)
+                Case "split"
+                    WithReferences(Nothing,Nothing,AddressOf SplitBodies)
                 Case "publish"
                     WithReferences(Nothing,Nothing,AddressOf Publish)
                 Case "pair"

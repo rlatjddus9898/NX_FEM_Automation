@@ -63,6 +63,7 @@ if mode=='idealizer':
             out.write(json.dumps([phase,str(source)])+'\n')
 
     def key_for(source):
+        if case=='split_boxes' and source.name=='baseframe.prt':return 'boxes'
         return {'품번,A.prt':'90','strip.prt':'strip','Longeron-B.prt':'120','rib.prt':'strip',
                 'baseframe.prt':'strip','st_longeron.prt':'120'}.get(source.name,
                      '120' if source.parent==reference/'other' else '90')
@@ -70,6 +71,16 @@ if mode=='idealizer':
     def sample(ext):
         data=(P(env['PREVIEW_SAMPLE'])/('00000001.'+ext)).read_bytes()
         return dict(data=data,triangles=len(data)//36)
+
+    def wait_for_view(stage):
+        # Hold each intermediate state until PreviewUI has actually observed it.
+        # The production viewer polls less frequently than a fast mock can write.
+        marker=root/('ui-'+stage+'.seen')
+        deadline=time.monotonic()+10
+        while not marker.exists():
+            if time.monotonic()>=deadline:
+                raise RuntimeError('Timed out waiting for UI stage '+stage)
+            time.sleep(.025)
 
     def capture_mesh(part,uf,report):
         source=part.source
@@ -132,14 +143,15 @@ if mode=='idealizer':
                     result='preview' if job['preview'] else 'applied'))
             if not job['preview']:
                 state['book'].draft(report.item)
-                time.sleep(.75)
+                wait_for_view('input')
                 state['book'].draft(report.item,[NS(eligible=True,**v) for v in changes])
-                time.sleep(1.2)
+                wait_for_view('markers')
                 report.item.update(after=sample('b'))
             report.item.update(changes=changes)
             if job['preview']:return 'preview','synthetic sample','',7,0
         if job['preview']:return 'preview','test preview','',1,0
-        if case=='ui':time.sleep(.22)
+        if case=='ui' and name=='st_longeron.prt':
+            wait_for_view('comparison')
         key=key_for(source)
         if key in ('90','120'):
             vol='1.0' if case=='badvol' and key=='90' else '342558.71453' if key=='90' else '334937.24839'
@@ -187,7 +199,7 @@ elif mode=='scan':
         else:
             # Reopen the actual saved mock PRT, independent of the earlier job directory.
             obj=json.loads(content)
-            assert obj['type']=='split-prt'
+            assert obj['type']=='sheet-prt'
             if case=='missing_map':
                 (dest/'extract.error').write_text('no shell metadata')
                 continue
@@ -203,20 +215,32 @@ elif mode=='scan':
             (dest/'shell.map').write_text(text,encoding='utf-8-sig')
         (dest/'extract.ok').write_text('OK')
     P('scan.ok').write_text('OK')
-elif mode=='rectify':
-    # The journal contract is exercised here, not a licensed STEP translation.
-    # Real STEP solids are independently re-opened in validate_rectified.py.
+elif mode in ('rectify','split'):
+    # Simulate a save and reopen. The independent STEP checks use a CAD kernel.
+    splitting=mode=='split'
+    stem='split' if splitting else 'rectified'
+    prefix='split_' if splitting else 'solid_'
+    fault=case[len(prefix):] if case.startswith(prefix) else ''
     assert not any(P(name).exists() for name in (
-        '03_replaced.step','04_split.step','05_sheets.step','shell.map','nx_mesh.txt','06_longeron.bdf'))
-    step=P('02_rectified.step').read_text(encoding='ascii')
-    expected=P('rectified_expected.poly').read_text(encoding='utf-8-sig')
+        '05_sheets.step','shell.map','nx_mesh.txt','06_longeron.bdf',stem+'.poly',mode+'.ok'))
+    if not splitting:
+        assert not P('03_replaced.step').exists() and not P('04_split.step').exists()
+    step=P('04_split.step' if splitting else '02_rectified.step').read_text(encoding='ascii')
+    expected=P(stem+'_expected.poly').read_text(encoding='utf-8-sig')
     bodies=sum(line.startswith('B|') for line in expected.splitlines())
     assert bodies>0 and step.count('MANIFOLD_SOLID_BREP(')==bodies and 'OPEN_SHELL(' not in step
     original=P('source.poly').read_text(encoding='utf-8-sig')
-    assert expected!=original
-    if case=='solid_original':
+    if not splitting:assert expected!=original
+    if fault=='original':
         expected=original
-    elif case=='solid_shift':
+    elif fault=='retained':
+        expected+=original
+    elif fault in ('count','reordered'):
+        # Omit a complete valid body, or just change the NX enumeration order.
+        parts=expected.split('B|')[1:]
+        assert len(parts)==bodies>1
+        expected=''.join('B|'+p for p in (parts[:-1] if fault=='count' else reversed(parts)))
+    elif fault=='shift':
         # Translation preserves topology and volume, but moves every wall.
         def offset(edge):
             if not edge.startswith('E|'):return edge
@@ -226,21 +250,21 @@ elif mode=='rectify':
                 ends.append(' '.join((str(float(x)+1),y,z)))
             return 'E|'+'|'.join(ends)
         expected='\n'.join(map(offset,expected.splitlines()))+'\n'
-    elif case=='solid_corrupt':
+    elif fault=='corrupt':
         expected='B|missing-faces\n'
-    saved=P('rectified.prt')
+    saved=P(stem+'.prt')
     assert not saved.exists()
-    if case!='solid_missing':
-        saved.write_text(json.dumps(dict(type='solid-prt',poly=expected)),encoding='utf-8')
+    if fault!='missing':
+        saved.write_text(json.dumps(dict(type=stem+'-prt',poly=expected)),encoding='utf-8')
         expected=json.loads(saved.read_text(encoding='utf-8'))['poly']
-        if case=='solid_empty':saved.write_bytes(b'')
-        if case=='solid_reused_file':
+        if fault=='empty':saved.write_bytes(b'')
+        if fault=='reused_file':
             # Even a valid-looking readback cannot authorize publishing the original cleanup copy.
             entries=(P.cwd().parents[1]/'scan.txt').read_text(encoding='utf-8-sig').splitlines()
             original,=[P(row.split('|')[1]) for row in entries if int(row.split('|')[0])==int(P.cwd().name)]
             shutil.copyfile(original,saved)
-    if case!='solid_no_boundary':P('rectified.poly').write_text(expected,encoding='utf-8-sig')
-    if case!='solid_no_ack':P('rectify.ok').write_text('OK')
+    if fault!='no_boundary':P(stem+'.poly').write_text(expected,encoding='utf-8-sig')
+    if fault!='no_ack':P(mode+'.ok').write_text('OK')
 elif mode=='publish':
     # Only the final split sheets are passed to the CAD writer. No mesh is needed.
     sheet=P('05_sheets.step').read_text(encoding='ascii')
@@ -255,7 +279,7 @@ elif mode=='publish':
     cad=P('idealized.prt')
     assert not cad.exists()
     if case!='no_prt':
-        body=dict(type='split-prt',map=text,sheet_faces=len(faces))
+        body=dict(type='sheet-prt',map=text,sheet_faces=len(faces))
         if P('split.poly').exists():body['poly']=P('split.poly').read_text(encoding='utf-8-sig')
         cad.write_text('' if case=='empty_prt' else json.dumps(body),encoding='utf-8')
     if case!='no_ack':P('publish.ok').write_text('OK')

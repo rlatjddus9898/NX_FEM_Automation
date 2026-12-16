@@ -15,7 +15,7 @@ class ComparePart {
  public RailPart Rail;
  public bool Draft{get{return State=="working";}}
  public override string ToString(){
-  string status=Draft?"처리 중":Preview?"입력":Rail!=null?(string.IsNullOrWhiteSpace(Rail.Fem)?"이상화":"FEM"):Same?"변경 없음":
+  string status=Draft?"처리 중":Preview?"입력":Rail!=null?(!Rail.Ready?"바디만 저장":string.IsNullOrWhiteSpace(Rail.Fem)?"이상화":"FEM"):Same?"변경 없음":
                 State=="error"?"오류":State=="partial"?"일부 처리":After==null?"입력":"형상 처리";
   return Id.ToString("D3")+"   "+Name+"   ·   "+status;
  }

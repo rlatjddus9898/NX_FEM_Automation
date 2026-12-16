@@ -17,7 +17,7 @@ from tempfile import TemporaryDirectory
 import cadquery as cq
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT = (ROOT / 'dist' if (ROOT / 'dist').is_dir() else ROOT) / 'Longeron_2.5.exe'
+DEFAULT = (ROOT / 'dist' if (ROOT / 'dist').is_dir() else ROOT) / 'Longeron_2.6.exe'
 TOL = 1e-5  # mm or degrees
 VOL = 1e-3  # mm³
 SHEAR = 1 / math.sqrt(3)
@@ -173,7 +173,7 @@ def run(exe, folder, output):
         src = folder / f'{name}.poly'
         write_boundary(src, model, tagged=name == 'constant')
         result = folder / name
-        proc = subprocess.run(command + ['--input', str(src), '--stage', '2', '--out', str(result)],
+        proc = subprocess.run(command + ['--input', str(src), '--stage', '2', '--preserve-lightening', '--out', str(result)],
                               capture_output=True, text=True, errors='replace', timeout=120)
         require(proc.returncode == 0, f'{name} EXE failed. {proc.stdout}\n{proc.stderr}')
         job, = result.glob('Longeron_*')

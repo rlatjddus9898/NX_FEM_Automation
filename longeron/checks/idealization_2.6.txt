@@ -1,0 +1,16 @@
+test_byte_identity (__main__.Offline.test_byte_identity) ... ok
+test_cancel (__main__.Offline.test_cancel) ... ok
+test_exclusion (__main__.Offline.test_exclusion) ... ok
+test_external_cylinder (__main__.Offline.test_external_cylinder) ... ok
+test_hole_and_blend (__main__.Offline.test_hole_and_blend) ... ok
+test_input_folder_first_and_restoration (__main__.Offline.test_input_folder_first_and_restoration) ... ok
+test_job_37 (__main__.Offline.test_job_37) ... ok
+test_only_owning_solid (__main__.Offline.test_only_owning_solid) ... ok
+test_open_slot (__main__.Offline.test_open_slot) ... ok
+test_original_preserved (__main__.Offline.test_original_preserved) ... ok
+test_syntax (__main__.Offline.test_syntax) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.070s
+
+OK

@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 namespace Longeron {
 partial class Job {
- public static readonly string[] Stages={"주축 · 플랜지 인식","경사 직각화","단차 제거","단면 분할","셸 면 분할","QUAD 메시 · 접합 검증"};
+ public static readonly string[] Stages={"주축 · 플랜지 인식","경사 직각화","단차 제거","전체 면 기준 바디 분할","셸 면 분할","QUAD 메시 · 접합 검증"};
  public Settings Cfg;public Model Start,Final,Squared;public Mesh Mesh;public Shell Shell;public CheckReport Check;
  public Audit Audit=new Audit();public string Dir,Status,Phase="입력";public List<string> Steps=new List<string>();
  public List<List<Solid>> Scenes=new List<List<Solid>>();
@@ -20,7 +20,7 @@ partial class Job {
  void Export(int id,List<Solid> bodies){
   string name=new[]{"00_source","02_rectified","03_replaced","04_split","05_sheets"}[id];
   string filename=PathOf(name+".step");new Step().Save(filename+".part",bodies,id==4);File.Move(filename+".part",filename);
-  if(id==3&&Cfg.Stage==4)Solid.Write(PathOf("split.poly"),bodies);
+  if(id==3&&Cfg.Split)Solid.Write(PathOf("split_expected.poly"),bodies);
   Scenes.Add(bodies);Steps.Add(name+"|"+(id==4?"sheet":"solid")+"|"+bodies.Count);
   Log(name+".step   /   "+bodies.Count+(id==4?"개 셸":"개 솔리드"));
  }
@@ -98,7 +98,7 @@ partial class Job {
   Cfg=s;Update=update;Audit.Log=Log;
   bool demo=s.Input=="demo90"||s.Input=="demo120";
   if(!demo)s.Input=Path.GetFullPath(s.Input);
-  if(s.AssemblyRun&&s.CleanupMode==Settings.Chain)s.Stage=s.SolidOnly?1:4;
+  if(s.AssemblyRun&&s.CleanupMode==Settings.Chain)s.Stage=s.RectifiedOnly?1:s.SolidOnly?3:4;
   if(s.Cad&&String.IsNullOrWhiteSpace(s.Runner))s.Runner=GuessRunner();
   s.Validate();
   if(s.Targets!=null)s.Targets=s.Targets.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -128,7 +128,14 @@ partial class Job {
     InvokeNX("extract");
    }else if(Path.GetExtension(s.Input).ToLowerInvariant()==".poly")File.Copy(s.Input,path);
    else throw new InvalidDataException("지원 입력 • .prt, .step, .stp, .poly 또는 내장 시험편");
-   Phase=Stages[0];source=Solid.Read(path);CheckHandoff(source.Sum(x=>x.Vol));Export(0,source);Start=Final=Model.Detect(source,Log);
+   Phase=Stages[0];source=Solid.Read(path);CheckHandoff(source.Sum(x=>x.Vol));Export(0,source);
+   try{Start=Final=Model.Detect(source,Log);}
+   catch(InvalidDataException ex){
+    if(s.Stage!=3||!s.Split||s.Prt||s.Fem)throw;
+    Audit.Warn("단면 미인식 · 단차 변경 없이 기존 평면으로 분할 • "+ex.Message);
+    SplitSolids(source,new CutPlane[0],null);
+    Status="바디 분할 완료 · 단면 검토 필요";Log(Status);return;
+   }
    Compute(s);
   }catch(Exception ex){
    Failed=true;Status="실행 실패";Log(Phase+" 실패 • "+ex.Message);
@@ -138,7 +145,7 @@ partial class Job {
    throw;
   }
  }
- void Compute(Settings s,Action publishSolid=null){
+ void Compute(Settings s,Action publishSolid=null,Action publishSplit=null){
    if(s.Stage>=1){
     Phase=Stages[1];Squared=Final=Start.Rectify(s,Audit);
     var bodies=Final.Build();
@@ -148,19 +155,18 @@ partial class Job {
      var records=SolidProof.Inspect(Start,Squared,Scenes[0],bodies,Audit.Transitions);
      File.WriteAllLines(PathOf("rectification.csv"),records,G.Utf);
      if(publishSolid!=null)publishSolid();
-    }else if(s.SolidOnly)throw new InvalidDataException("직각화 가능한 경사 전이부를 찾지 못했습니다. 보호면 및 인접 평면을 확인하세요.");
+    }else if(s.RectifiedOnly)throw new InvalidDataException("직각화 가능한 경사 전이부를 찾지 못했습니다. 보호면 및 인접 평면을 확인하세요.");
    }
    if(s.Stage>=2){
-    Phase=Stages[2];Final=Squared.Merge(s,Audit);Export(2,Final.Build());
+    Phase=Stages[2];Final=Squared.Merge(s,Audit);
+    G.Require(Math.Abs(Final.Vol-Squared.Vol-Audit.AddedVolume)<=Math.Max(.0001,Final.Vol*1e-7),"단차 채움 체적과 재구성 체적 불일치");
+    Export(2,Final.Build());
    }
-   List<double> cuts=null;
-   if(s.Stage>=3){
-    Phase=Stages[3];cuts=Final.Stations(s,Audit);Export(3,Final.Build(s.Split?cuts:null));
-    File.WriteAllLines(PathOf("stations.csv"),new[]{"station_mm,plane_origin_x_mm,plane_origin_y_mm,plane_origin_z_mm,nx,ny,nz,reason"}.Concat(cuts.Select(x=>{
-     V v=Final.O+Final.A*x;return G.Csv(x,v.X,v.Y,v.Z,Final.A.X,Final.A.Y,Final.A.Z,Final.StationReason(x));
-    })),G.Utf);
-   }
+   if(s.Stage>=3)SplitRail(publishSplit);
    if(s.Stage>=4){
+    var cuts=Final.Stations(s,Audit);
+    if(s.Split&&s.Flatten&&Audit.Merges>0)
+     cuts=G.Dist(cuts.Concat(Squared.W.SelectMany(w=>w.Profile.Skip(1).Select(p=>p.A))));
     Phase=Stages[4];Shell=Shell.Create(Final,cuts,s,Audit);Export(4,Shell.Geometry());
     WriteShellRecords();
    }
@@ -171,7 +177,9 @@ partial class Job {
    if(!Check.Ok)Audit.Warn("물리량 허용값 초과 • report.html에서 항목 확인");
    // Requested step removal can change mass. Keep that comparison visible in the CAD report.
    bool idealizing=(s.Stage==4||s.SolidOnly)&&s.ComponentDir!=null;
-   Failed=(!idealizing&&!Check.Ok)||(Mesh!=null&&!Mesh.Good);
+   bool filled=s.Flatten&&Audit.AddedVolume>0;
+   bool badMesh=Mesh!=null&&(!Mesh.Good||Math.Abs(G.Pct(Final.Vol,Check.ShellVol))>s.ShellTol+G.E);
+   Failed=(!idealizing&&!filled&&!Check.Ok)||badMesh;
    Status=Failed?"검증 실패":Audit.Warnings.Count>0?"검토 필요":"검사 통과";
    Report.Save(this);
    if(s.Prt){File.WriteAllLines(PathOf("steps.txt"),Steps,G.Utf);InvokeNX("steps");}

@@ -45,8 +45,20 @@ partial class SceneView : Control {
   DoubleClick+=(s,e)=>ResetView();
  }
  public void ResetView(){Eye.Reset();UpdateView();}
+ // The plane splitter emits closed convex cells. Triangulate each planar
+ // face for the depth buffer and retain its body id across every triangle.
+ public void LoadSplit(Model model,List<Solid> bodies,string title){
+  LoadScene(model,null,null,title);
+  for(int i=0;i<bodies.Count;i++)foreach(var face in bodies[i].Faces){
+   V normal=face.N;
+   for(int j=2;j<face.P.Count;j++)
+    polys.Add(new Tile{Group=i+1,Normal=normal,P=new[]{face.P[0],face.P[j-1],face.P[j]}});
+  }
+  if(HasData)pivot=V.Avg(polys.SelectMany(p=>p.P));
+  split=true;Invalidate();
+ }
  public void LoadScene(Model m,List<Solid> bodies,Mesh mesh,string label){
-  review=false;marks.Clear();Label=label;polys.Clear();IsMesh=mesh!=null;
+  review=split=false;marks.Clear();Label=label;polys.Clear();IsMesh=mesh!=null;
   Align(m);
   if(mesh!=null){
    int stride=Math.Max(1,(int)Math.Ceiling(mesh.Q.Count/35000.0));
@@ -115,6 +127,7 @@ partial class SceneView : Control {
   }
   double scale=zoom*Math.Min((w-42)/Math.Max(.001,xmax-xmin),(h-88)/Math.Max(.001,ymax-ymin));if(scale<=0)return;
   Func<V,PointF> px=q=>new PointF((float)(w*.5+Eye.dx+((q-origin).Dot(xdir)-(xmax+xmin)/2)*scale),(float)(h*.5+Eye.dy-((q-origin).Dot(ydir)-(ymax+ymin)/2)*scale));
+  if(split){Surface(g,px,front,(front+a*.48+n*.72).Unit);DrawCaption(g);return;}
   if(review){PaintReview(g,px,front,h);return;}
   Color[] palette={Color.FromArgb(84,177,177),Color.FromArgb(104,151,196),Color.FromArgb(245,171,72),Color.FromArgb(168,211,206),Color.FromArgb(152,101,195),Color.FromArgb(222,78,66),Color.FromArgb(47,99,121)};
   Brush[] brushes=palette.Select(c=>new SolidBrush(c)).ToArray();

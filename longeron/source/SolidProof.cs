@@ -56,12 +56,22 @@ static class SolidProof {
   return groups.All(g=>g.Balanced());
  }
  public static void MatchBodies(List<Solid> expected,List<Solid> actual){
-  G.Require(expected.Count>0&&actual.Count==expected.Count,"직각화 PRT의 솔리드 수 불일치");
-  var remaining=new List<Solid>(actual);
+  G.Require(expected.Count>0&&actual.Count==expected.Count,"재개방한 PRT의 솔리드 수 불일치");
+  // NX can reorder hundreds of pieces on import. Index by a projected
+  // extremum that is invariant to face subdivisions and repeated vertices.
+  V direction=new V(1,Math.Sqrt(2),Math.Sqrt(3)).Unit;
+  Func<Solid,long> key=b=>(long)Math.Floor(b.Points.Min(p=>p.Dot(direction))/(4*Tol));
+  var buckets=actual.GroupBy(key).ToDictionary(g=>g.Key,g=>g.ToList());
   foreach(var b in expected){
-   int index=remaining.FindIndex(r=>SameBody(b,r));
-   G.Require(index>=0,"재개방한 솔리드의 면 위치, 경계 또는 체적 불일치 • "+b.Name);
-   remaining.RemoveAt(index);
+   long k=key(b);bool matched=false;
+   for(long j=k-1;j<=k+1;j++){
+    List<Solid> bucket;
+    if(!buckets.TryGetValue(j,out bucket))continue;
+    int index=bucket.FindIndex(r=>SameBody(b,r));
+    if(index<0)continue;
+    bucket.RemoveAt(index);matched=true;break;
+   }
+   G.Require(matched,"재개방한 솔리드의 면 위치, 경계 또는 체적 불일치 • "+b.Name);
   }
  }
  // Integrate the signed tetrahedra after clipping each oriented face triangle

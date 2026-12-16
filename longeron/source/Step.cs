@@ -33,7 +33,7 @@ class Step {
  public void Save(string path,IEnumerable<Solid> solids,bool sheets=false){
   using(file=new StreamWriter(path,false,Encoding.ASCII)){
    file.WriteLine("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('Longeron planar geometry'),'2;1');");
-   file.WriteLine("FILE_NAME('Longeron','"+DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss")+"',('Engineering'),('Longeron'),'Longeron 2.5','Longeron','');");
+   file.WriteLine("FILE_NAME('Longeron','"+DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss")+"',('Engineering'),('Longeron'),'Longeron 2.6','Longeron','');");
    file.WriteLine("FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));\nENDSEC;\nDATA;");
    var app=Add("APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
    Add("APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,"+app+")");

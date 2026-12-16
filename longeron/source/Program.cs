@@ -7,7 +7,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Longeron")]
 [assembly:AssemblyProduct("Longeron CAD & QUAD")]
 [assembly:AssemblyDescription("Planar shell meshing and NX Open journal launcher")]
-[assembly:AssemblyVersion("2.5.0.0")]
+[assembly:AssemblyVersion("2.6.0.0")]
 namespace Longeron {
 static class Program {
  [STAThread] public static int Main(string[] args){
@@ -32,6 +32,7 @@ static class Program {
     case "--no-mating":settings.Mating=false;break;
     case "--no-split":settings.Split=false;break;
     case "--no-square":settings.Square=false;break;
+    case "--preserve-lightening":settings.Flatten=false;if(Array.IndexOf(args,"--limit")<0)settings.StepLimit=5;break;
     case "--no-merge":settings.Replace=false;break;
     case "--nx":settings.Runner=Path.GetFullPath(args[++i]);break;
     case "--prt":settings.Prt=true;break;
@@ -43,7 +44,10 @@ static class Program {
      if(++i>=args.Length||string.IsNullOrWhiteSpace(args[i])||args[i].StartsWith("--",StringComparison.Ordinal))throw new Exception("이상화 대상을 지정하세요.");
      targets.Add(Path.GetFullPath(args[i]));break;
     case "--preview":settings.CleanupMode=Settings.Preview;break;
-    case "--solid-only":settings.SolidOnly=true;break;
+    case "--solid-only":
+    case "--rectified-only":
+     G.Require(!settings.SolidOnly,"솔리드 저장 단계를 하나만 선택하세요.");
+     settings.SolidOnly=true;settings.RectifiedOnly=args[i]=="--rectified-only";break;
     case "--idealize":
     case "--idealize-only":settings.CleanupMode=Settings.Chain;break;
     case "--fem-only":settings.CleanupMode=Settings.FemOnly;break;

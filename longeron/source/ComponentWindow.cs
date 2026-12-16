@@ -126,8 +126,8 @@ partial class MainWindow {
    RailPart rail;
    if(!results.TryGetValue(item.Source,out rail))continue;
    StatusColumn(true);
-   cell.Value=!rail.Ready?"확인 필요":rail.KeptSteps.Count>0?"보존 "+rail.KeptSteps.Count+"곳":"저장 완료";
-   cell.ToolTipText=rail.KeptSteps.Count>0?String.Join(Environment.NewLine,rail.KeptSteps.Take(12).Select(KeptText)):rail.Note;
+   cell.Value=!rail.Ready?(HasSplit(rail)?"바디만 저장":"확인 필요"):rail.KeptSteps.Count>0?"보존 "+rail.KeptSteps.Count+"곳":"저장 완료";
+   cell.ToolTipText=rail.Ready&&rail.KeptSteps.Count>0?String.Join(Environment.NewLine,rail.KeptSteps.Take(12).Select(KeptText)):rail.Note;
   }
  }
  static string KeptText(Tuple<int,double,double,string> item){
