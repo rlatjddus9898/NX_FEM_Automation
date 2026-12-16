@@ -14,6 +14,7 @@ partial class MainWindow {
  Label gestures;
  int mode=1;
  CompareBook live;
+ readonly List<ComparePart> published=new List<ComparePart>();
  bool following,refreshing;
  string selectedSource="";
  string info="",meshInfo="";
@@ -66,7 +67,7 @@ partial class MainWindow {
   try{pane.LoadReview(data);pane.Label=title+(pane.Label.Contains("5,000")?"   ·   5,000개 표시":"");}
   catch(Exception e){log.AppendText(title+"  "+e.Message+"\r\n");}
  }
- void ShowScene(){
+ void ShowScene(bool compare=false){
   int i=scene.SelectedIndex;if(i<0||refreshing)return;
   var item=scene.SelectedItem as ComparePart;
   var part=item==null?scene.SelectedItem as RailPart:item.Rail;
@@ -87,6 +88,15 @@ partial class MainWindow {
    }
   }
   if(part!=null){
+   var meshPart=part;
+   // FEM reads the saved _i.prt and does not own the original orientation or protected-face marks.
+   if(!string.IsNullOrWhiteSpace(part.Fem))
+    part=ReadyParts().FirstOrDefault(p=>ComparePart.Matches(p.Prt,meshPart.Prt))??part;
+   if(item!=null&&!view.HasData){
+    var original=choices.FirstOrDefault(c=>c.Available&&ComparePart.Matches(c.Source,item.Source));
+    if(original!=null&&original.Preview!=null&&original.Preview.Before!=item.Before)
+     ShowAsset(view,original.Preview.Before,"입력 형상   ·   "+original.Name);
+   }
    // The 3.7 preview precedes step removal and splitting. Show the final shell here.
    if(part.Idealized!=null&&part.Idealized.Count>0){
     after.LoadScene(part.Orientation,part.Idealized,null,"이상화   ·   "+Path.GetFileName(part.Prt));
@@ -98,26 +108,30 @@ partial class MainWindow {
     info="분할 형상 표시 자료 없음   ·   "+part.Note;
    }
    view.Align(part.Orientation);after.Align(part.Orientation);
-   if(!string.IsNullOrWhiteSpace(part.Fem))try{
-    quads.LoadScene(part.Orientation,null,part.Display(),"QUAD   ·   "+Path.GetFileName(part.Fem));
-    meshInfo=part.Note+"   /   "+part.Reason;
+   if(!string.IsNullOrWhiteSpace(meshPart.Fem))try{
+    quads.LoadScene(part.Orientation,null,meshPart.Display(),"QUAD   ·   "+Path.GetFileName(meshPart.Fem));
+    meshInfo=meshPart.Note+"   /   "+meshPart.Reason;
    }catch(Exception ex){log.AppendText(ex.Message+"\r\n");}
   }
   if(!view.HasData&&!after.HasData&&!quads.HasData)view.LoadScene(null,null,null,"비교 파일을 확인하세요");
-  Mode(quads.HasData?3:0);
+  Mode(quads.HasData&&!compare?3:0);
  }
  void FillResults(){
   bool femResult=active.Cfg!=null&&active.Cfg.CleanupMode==Settings.FemOnly;
   var entries=new List<ComparePart>();
-  try{entries=CompareBook.Final(femResult&&idealized!=null?idealized.ReviewIndex:active.ReviewIndex);}
+  try{if(!femResult)entries=CompareBook.Final(active.ReviewIndex);}
   catch(Exception e){log.AppendText("비교 목록 오류 • "+e.Message+"\r\n");}
   var rows=new List<object>();
   foreach(var part in active.Parts.Where(p=>p.Ready)){
-   // FEM jobs receive the generated PRT, whereas the preview index uses the original input path.
-   var prior=femResult?ReadyParts().FirstOrDefault(p=>ComparePart.Matches(p.Prt,part.Prt)):null;
-   string source=prior==null?part.Master:prior.Master;
-   var match=entries.FirstOrDefault(c=>c.Rail==null&&ComparePart.Matches(c.Source,source));
-   if(match!=null){match.Rail=part;rows.Add(match);}else rows.Add(part);
+   if(femResult){
+    var pair=published.FirstOrDefault(c=>ComparePart.Matches(c.Rail.Prt,part.Prt));
+    if(pair==null)rows.Add(part);
+    else{pair.Rail=part;rows.Add(pair);}
+    continue;
+   }
+   var match=entries.FirstOrDefault(c=>c.Rail==null&&ComparePart.Matches(c.Source,part.Master));
+   if(match==null)match=new ComparePart{Id=part.Id,Name=Path.GetFileName(part.Master),Source=part.Master};
+   match.Rail=part;published.Add(match);rows.Add(match);
   }
   if(!femResult)rows.AddRange(entries.Where(c=>c.Rail==null));
   int chosen=0;
@@ -127,7 +141,7 @@ partial class MainWindow {
   }
   ReplaceScenes(rows,chosen);
  }
- void ReplaceScenes(IEnumerable<object> rows,int chosen){
+ void ReplaceScenes(IEnumerable<object> rows,int chosen,bool compare=false){
   refreshing=true;scene.BeginUpdate();
   try{
    scene.Items.Clear();
@@ -135,7 +149,7 @@ partial class MainWindow {
    if(scene.Items.Count>0)scene.SelectedIndex=Math.Min(chosen,scene.Items.Count-1);
   }finally{scene.EndUpdate();refreshing=false;}
   scene.Enabled=scene.Visible=scene.Items.Count>0;
-  if(scene.Enabled)ShowScene();else ClearViews("");
+  if(scene.Enabled)ShowScene(compare);else ClearViews("");
  }
  void LivePreview(){
   if(active==null||string.IsNullOrEmpty(active.Dir))return;

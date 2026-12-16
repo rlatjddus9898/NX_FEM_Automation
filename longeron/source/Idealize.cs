@@ -11,7 +11,7 @@ class Settings {
  public string Material="Aluminum_example",Runner="",Cleaner="",Input="demo90",Output="";
  public const int Chain=0, Preview=1, Only=2, Cleaned=3, Legacy=4, FemOnly=5, Batch=6;
  public int CleanupMode=Chain;
- public bool Catalog;
+ public bool Catalog,SolidOnly;
  public string[] Targets;
  public bool Promote=true;
  public double Hole=25,Blend=25,Engraving=.6;
@@ -35,11 +35,12 @@ class Settings {
   var s=Copy();
   s.Targets=null;s.Catalog=false;
   s.assemblyDir=ReferenceDir;s.ComponentDir=componentDir;
-  s.Input=input;s.Output=output;s.Prt=false;s.Fem=false;s.Stage=CleanupMode==FemOnly?5:4;
+  s.Input=input;s.Output=output;s.Prt=false;s.Fem=false;s.Stage=CleanupMode==FemOnly?5:SolidOnly?1:4;
   return s;
  }
  public void Validate(){
   G.Require(CleanupMode>=Chain&&CleanupMode<=Batch,"실행 모드 오류");
+  G.Require(!SolidOnly||(Cad&&CleanupMode==Chain&&Square&&!Prt&&!Fem),"직각화 전용은 원본 PRT 또는 STEP을 사용합니다.");
   G.Require(!Catalog||CleanupMode==Preview,"부품 목록은 미리보기 단계에서만 읽을 수 있습니다.");
   if(Targets!=null){
    G.Require(Cad&&CleanupMode==Chain&&Targets.Length>0,"이상화할 부품을 선택하세요.");
@@ -67,8 +68,13 @@ class Settings {
   G.Require(Material.Length>0&&Material.All(c=>char.IsLetterOrDigit(c)||c=='_'||c=='-'||c==' '||c=='.'),"재질 이름은 문자, 숫자, 공백, 마침표, _ 또는 -만 사용하세요.");
  }
 }
+sealed class RectifiedTransition {
+ public int Wing;
+ public double Start,End,X,Left,Right,Before,After;
+}
 class Audit {
  public Action<string> Log;public List<string> Events=new List<string>{"operation,flange,start_mm,end_mm,station_mm,t_left_mm,t_right_mm,delta_mm3,status"};
+ public readonly List<RectifiedTransition> Transitions=new List<RectifiedTransition>();
  public List<Tuple<int,double,double,string>> KeptSteps=new List<Tuple<int,double,double,string>>();
  public int Ramps,Merges,Review;public List<string> Warnings=new List<string>();
  public void Warn(string s){Warnings.Add(s);Log("검토  ·  "+s);}
@@ -82,6 +88,41 @@ partial class Model {
  static bool Touches(Span a,Span b){
   return G.Eq(a.B,b.A)&&G.Eq(a.U,b.T)&&(a.Src==null||b.Src==null||a.Src.Adj(b.Src));
  }
+ // A land can consist of several coplanar CAD faces (e.g. at a width
+ // change). Retain the complete connected land, including unlabelled faces.
+ static void MarkLand(List<Span> profile,int index,int direction,bool floor){
+  while(true){
+   Span s=profile[index];
+   s.RectifiedLand=true;s.RectifiedFloor|=floor;
+   int next=index+direction;
+   if(next<0||next>=profile.Count||!profile[next].Flat||!G.Eq(profile[next].T,s.T))return;
+   if(direction<0?!Touches(profile[next],s):!Touches(s,profile[next]))return;
+   index=next;
+  }
+ }
+ static RectifiedTransition LocateWall(Wing wing,int i,List<Span> facets,double left,double right,int position){
+  var t=new RectifiedTransition{Wing=i,Start=facets[0].A,End=facets.Last().B,Left=left,Right=right,
+   Before=facets.Sum(s=>wing.Integrate(s.A,s.B,s.H))};
+  Func<double,double> volume=x=>wing.Integrate(t.Start,x,q=>left)+wing.Integrate(x,t.End,q=>right);
+  double lo=t.Start,hi=t.End;
+  t.X=(lo+hi)*.5;
+  // A straight ramp with constant effective width balances at its midpoint.
+  // For mitered ends, varying widths and compound ramps, solve locally so
+  // opposite signed errors on different ramps can never cancel one another.
+  if(position==0){
+   for(int k=0;k<60;k++){
+    double residual=volume(t.X)-t.Before;
+    if(Math.Abs(residual)<=Math.Max(1e-10,t.Before*1e-13))break;
+    if(residual*(left-right)<0)lo=t.X;else hi=t.X;
+    t.X=(lo+hi)*.5;
+   }
+  }else if(position==2)t.X=lo;else if(position==3)t.X=hi;
+  t.After=volume(t.X);
+  if(position==0)G.Require(t.X>t.Start&&t.X<t.End&&
+    Math.Abs(t.After-t.Before)<=Math.Max(1e-6,t.Before*1e-9),
+    "F"+(i+1)+" 경사 직각화 체적 불일치 @ "+G.F(t.Start)+" ~ "+G.F(t.End)+" mm");
+  return t;
+ }
  public Model Rectify(Settings cfg,Audit audit){
   var m=Copy();
   for(int i=0;i<2;i++){
@@ -94,8 +135,9 @@ partial class Model {
     var a=j>0?p[j-1]:null;var b=end+1<p.Count?p[end+1]:null;
     bool pair=a!=null&&b!=null&&a.Flat&&b.Flat&&Touches(a,first)&&Touches(last,b)&&
               (a.Src==null||b.Src==null||a.Src.N.Dot(b.Src.N)>.99999);
-    // Keep explicitly named contact boundaries at their measured stations.
-    bool locked=facets.Any(s=>s.Protected)||(a!=null&&a.Locked)||(b!=null&&b.Locked);
+    // LIGHT/POCKET prevents filling, not squaring. Explicit contact and
+    // structural locks still take precedence on the ramp and both lands.
+    bool locked=facets.Any(s=>s.Locked)||(a!=null&&a.Locked)||(b!=null&&b.Locked);
     bool monotone=facets.All(s=>(s.U-s.T)*(last.U-first.T)>0);
     var bevel=new Span(first.A,last.B,first.T,last.U);
     if(!cfg.Square||locked||!pair||!monotone){
@@ -105,16 +147,13 @@ partial class Model {
      if(cfg.Square&&!locked&&!pocket)audit.Warn("F"+(i+1)+" 경사 유지 @ "+G.F(first.A)+" mm");
      j=end;continue;
     }
-    double orig=facets.Sum(s=>w.Integrate(s.A,s.B,s.H)),x=(first.A+last.B)*.5;
-    Func<double,double> calc=k=>w.Integrate(first.A,k,q=>first.T)+w.Integrate(k,last.B,q=>last.U);
-    if(cfg.Position==0){
-     double lo=first.A,hi=last.B;
-     for(int k=0;k<48;k++){double mid=(lo+hi)*.5;if((calc(mid)-orig)*(first.T-last.U)<0)lo=mid;else hi=mid;}
-     x=(lo+hi)*.5;
-    }else if(cfg.Position==2)x=first.A;else if(cfg.Position==3)x=last.B;
-    audit.Ramps++;audit.Add("rectify",i,bevel,x,first.T,last.U,calc(x)-orig,"90 deg");
-    audit.Log("F"+(i+1)+"  경사 "+facets.Count+"면 → 90°   x = "+x.ToString("0.###")+" mm");
-    a.B=x;b.A=x;p.RemoveRange(j,facets.Count);j--;
+    var wall=LocateWall(w,i,facets,a.U,b.T,cfg.Position);
+    MarkLand(p,j-1,-1,wall.Left<wall.Right);
+    MarkLand(p,end+1,1,wall.Right<wall.Left);
+    a.B=wall.X;b.A=wall.X;p.RemoveRange(j,facets.Count);j--;
+    audit.Transitions.Add(wall);audit.Ramps++;
+    audit.Add("rectify",i,bevel,wall.X,wall.Left,wall.Right,wall.After-wall.Before,"90 deg");
+    audit.Log("F"+(i+1)+"  경사 "+facets.Count+"면 → 90°   x = "+wall.X.ToString("0.###")+" mm");
    }
    w.Simplify();
   }

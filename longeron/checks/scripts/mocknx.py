@@ -203,6 +203,44 @@ elif mode=='scan':
             (dest/'shell.map').write_text(text,encoding='utf-8-sig')
         (dest/'extract.ok').write_text('OK')
     P('scan.ok').write_text('OK')
+elif mode=='rectify':
+    # The journal contract is exercised here, not a licensed STEP translation.
+    # Real STEP solids are independently re-opened in validate_rectified.py.
+    assert not any(P(name).exists() for name in (
+        '03_replaced.step','04_split.step','05_sheets.step','shell.map','nx_mesh.txt','06_longeron.bdf'))
+    step=P('02_rectified.step').read_text(encoding='ascii')
+    expected=P('rectified_expected.poly').read_text(encoding='utf-8-sig')
+    bodies=sum(line.startswith('B|') for line in expected.splitlines())
+    assert bodies>0 and step.count('MANIFOLD_SOLID_BREP(')==bodies and 'OPEN_SHELL(' not in step
+    original=P('source.poly').read_text(encoding='utf-8-sig')
+    assert expected!=original
+    if case=='solid_original':
+        expected=original
+    elif case=='solid_shift':
+        # Translation preserves topology and volume, but moves every wall.
+        def offset(edge):
+            if not edge.startswith('E|'):return edge
+            ends=[]
+            for p in edge.split('|')[1:]:
+                x,y,z=p.split()
+                ends.append(' '.join((str(float(x)+1),y,z)))
+            return 'E|'+'|'.join(ends)
+        expected='\n'.join(map(offset,expected.splitlines()))+'\n'
+    elif case=='solid_corrupt':
+        expected='B|missing-faces\n'
+    saved=P('rectified.prt')
+    assert not saved.exists()
+    if case!='solid_missing':
+        saved.write_text(json.dumps(dict(type='solid-prt',poly=expected)),encoding='utf-8')
+        expected=json.loads(saved.read_text(encoding='utf-8'))['poly']
+        if case=='solid_empty':saved.write_bytes(b'')
+        if case=='solid_reused_file':
+            # Even a valid-looking readback cannot authorize publishing the original cleanup copy.
+            entries=(P.cwd().parents[1]/'scan.txt').read_text(encoding='utf-8-sig').splitlines()
+            original,=[P(row.split('|')[1]) for row in entries if int(row.split('|')[0])==int(P.cwd().name)]
+            shutil.copyfile(original,saved)
+    if case!='solid_no_boundary':P('rectified.poly').write_text(expected,encoding='utf-8-sig')
+    if case!='solid_no_ack':P('rectify.ok').write_text('OK')
 elif mode=='publish':
     # Only the final split sheets are passed to the CAD writer. No mesh is needed.
     sheet=P('05_sheets.step').read_text(encoding='ascii')

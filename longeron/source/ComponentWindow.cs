@@ -54,14 +54,14 @@ partial class MainWindow {
   components.CellClick+=(sender,e)=>{
    if(e.RowIndex<0||e.ColumnIndex<0)return;
    if(e.ColumnIndex==0)Flip(e.RowIndex);
-   ShowOriginal(e.RowIndex);
+   ShowComponent(e.RowIndex);
   };
   components.KeyDown+=(sender,e)=>{
    if(components.CurrentCell==null)return;
    int i=components.CurrentCell.RowIndex;
    if(e.KeyCode==Keys.Space)Flip(i);
    else if(e.KeyCode!=Keys.Enter)return;
-   e.SuppressKeyPress=true;ShowOriginal(i);
+   e.SuppressKeyPress=true;ShowComponent(i);
   };
   empty=TextAt(page,"",16,147,325,220);
   empty.BackColor=components.BackgroundColor;empty.TextAlign=ContentAlignment.MiddleCenter;
@@ -155,20 +155,23 @@ partial class MainWindow {
   }
   SelectionState();
  }
- void ShowOriginal(int index){
+ void ShowComponent(int index){
   if(index<0||index>=choices.Count)return;
   var c=choices[index];following=false;
   if(components.CurrentCell==null||components.CurrentCell.RowIndex!=index)
    components.CurrentCell=components.Rows[index].Cells[1];
-  // Keep the latest result list intact so a user can return to split faces or QUAD.
-  int result=-1;
-  for(int i=0;i<scene.Items.Count;i++){
-   var item=scene.Items[i] as ComparePart;
-   if(item!=null&&item.Rail!=null&&ComparePart.Matches(item.Source,c.Source)){result=i;break;}
-  }
+  // A single-part FEM run or an external review may have replaced the dropdown.
+  // Restore the original/idealized pair by its full source path, not by row number.
+  int result=c.Available?published.FindIndex(p=>ComparePart.Matches(p.Source,c.Source)):-1;
   if(result>=0){
-   refreshing=true;scene.SelectedIndex=result;refreshing=false;
-   ShowScene();if(view.HasData){Mode(1);return;}
+   int selected=scene.Items.IndexOf(published[result]);
+   if(selected<0)ReplaceScenes(published,result,true);
+   else{
+    refreshing=true;
+    try{scene.SelectedIndex=selected;}finally{refreshing=false;}
+    ShowScene(true);
+   }
+   return;
   }
   scene.SelectedIndex=-1;
   selectedSource=c.Source;view.ResetView();
@@ -186,7 +189,7 @@ partial class MainWindow {
    AddItem(new ComponentChoice(item.Source,"",item));
   }
   SelectionState();
-  if(choices.Count>0&&selectedSource=="")ShowOriginal(0);
+  if(choices.Count>0&&selectedSource=="")ShowComponent(0);
  }
  void FinishCatalog(string problem,ComponentChoice original){
   var keep=new HashSet<string>(choices.Where(c=>c.Chosen).Select(c=>c.Source),StringComparer.OrdinalIgnoreCase);
@@ -208,7 +211,7 @@ partial class MainWindow {
    rootFile=original;
    int current=choices.FindIndex(c=>ComparePart.Matches(c.Source,selectedSource));
    if(current<0)current=choices.FindIndex(c=>c.Preview!=null&&c.Available);
-   if(choices.Count>0)ShowOriginal(Math.Max(0,current));
+   if(choices.Count>0)ShowComponent(Math.Max(0,current));
    else ClearViews("표시할 부품이 없습니다");
    int n=choices.Count(c=>c.Available);
    if(n==0)status.Text="이상화할 부품이 없습니다";

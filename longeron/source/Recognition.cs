@@ -34,6 +34,101 @@ partial class Model {
   }
   G.Require(best>0,"길이 방향을 찾을 수 없습니다.");return axis;
  }
+ // Within the open interval between two vertex stations, every projected
+ // boundary is linear. Sweep it at both ends, preserving even diagonal seams
+ // or tessellated planar faces. Accept only an unbroken, single-height strip.
+ class SliceEdge {
+  public double Left,Right;
+  public double Mid{get{return (Left+Right)*.5;}}
+ }
+ class SkinPiece {
+  public Span Segment;
+  public double RootA,RootB;
+ }
+ static List<SkinPiece> ScanSkin(List<Face> faces,Wing w,int i,Func<V,double> X,Func<V,double> Y,Func<V,double> T){
+  string name="F"+(i+1);
+  var outer=faces.Where(f=>f.N.Dot(w.N)>G.E&&Math.Abs(f.N.Dot(w.D))<=G.E&&f.P.Min(T)>G.E)
+   .Select(f=>new{Face=f,Min=f.P.Min(X),Max=f.P.Max(X),Edges=f.Edges().ToArray()}).ToList();
+  var xs=G.Dist(outer.SelectMany(f=>f.Face.P.Select(X)).Concat(w.Widths.Select(p=>p.A)).Concat(new[]{w.Widths.Last().B}));
+  var pieces=new List<SkinPiece>();var tips=new List<double>();
+  for(int j=1;j<xs.Count;j++){
+   double a=xs[j-1],b=xs[j];
+   var strips=new List<Tuple<SliceEdge,SliceEdge>>();
+   var names=new HashSet<string>(StringComparer.Ordinal);
+   double t=0,u=0;
+   bool assembly=false,unmarked=false;
+   foreach(var part in outer){
+    if(part.Min>a+G.E||part.Max<b-G.E)continue;
+    var edges=new List<SliceEdge>();
+    foreach(var edge in part.Edges){
+     V p=edge.Item1,q=edge.Item2;
+     double l=X(p),r=X(q);
+     if(G.Eq(l,r)||Math.Min(l,r)>a+G.E||Math.Max(l,r)<b-G.E)continue;
+     V left=p+(q-p)*((a-l)/(r-l)),right=p+(q-p)*((b-l)/(r-l));
+     if(edges.Count==0&&strips.Count==0){t=T(left);u=T(right);}
+     G.Require(G.Eq(t,T(left))&&G.Eq(u,T(right)),name+" • 폭 일부의 두께가 다릅니다. x="+G.F(a));
+     edges.Add(new SliceEdge{Left=Y(left),Right=Y(right)});
+    }
+    G.Require(edges.Count>0&&edges.Count%2==0,name+" • 외측 면 폭 경계가 열려 있습니다. x="+G.F(a));
+    edges.Sort((x,y)=>x.Mid.CompareTo(y.Mid));
+    for(int k=0;k<edges.Count;k+=2)strips.Add(Tuple.Create(edges[k],edges[k+1]));
+    var label=part.Face.Name??"";
+    if(label.Length>0)names.Add(label);
+    if(new Span(a,b,t,u,label).AssemblyStep)assembly=true;else unmarked=true;
+   }
+   G.Require(strips.Count>0,name+" • 두께 구간 누락 @ "+G.F(a));
+   strips.Sort((x,y)=>x.Item1.Mid.CompareTo(y.Item1.Mid));
+   var root=strips[0].Item1;var tip=root;
+   foreach(var strip in strips){
+    G.Require(G.Eq(tip.Left,strip.Item1.Left)&&G.Eq(tip.Right,strip.Item1.Right)&&
+      strip.Item2.Left>=strip.Item1.Left-G.E&&strip.Item2.Right>=strip.Item1.Right-G.E,
+      name+" • 폭 방향 두께 면의 틈 또는 중첩 @ "+G.F(a));
+    tip=strip.Item2;
+   }
+   G.Require(tip.Left-root.Left>G.E&&tip.Right-root.Right>G.E&&t>G.E&&u>G.E,
+     name+" • 외측 면 폭 또는 높이 오류 @ "+G.F(a));
+   // Do not turn a partial assembly marking into permission to fill the full width.
+   if(assembly&&unmarked)names.Add("KEEP");
+   string role=string.Join(" ",names.OrderBy(n=>n,StringComparer.Ordinal));
+   var section=new Span(a,b,t,u,role);
+   pieces.Add(new SkinPiece{Segment=section,RootA=root.Left,RootB=root.Right});
+   w.Profile.Add(section);
+   tips.Add((tip.Left-w.W(a))/t);tips.Add((tip.Right-w.W(b))/u);
+  }
+  G.Require(pieces.Count>0&&Range(tips)<.0001,name+" • 불규칙한 단부입니다. 재구성을 중단했습니다.");
+  w.Tip=tips.Average();
+  return pieces;
+ }
+
+ void FitRoots(List<SkinPiece>[] skins,bool joined){
+  Joined=joined;
+  // The outside corner of a single extruded L may be the intersection of
+  // two actual skin planes, rather than a fixed miter plane through the hinge.
+  // At local thickness t its coordinate is -(tOther + t*cos(angle))/sin(angle).
+  double sin=W[0].D.Cross(W[1].D).Len,cos=W[0].D.Dot(W[1].D);
+  int fixedSide=Array.FindIndex(W,w=>w.Profile.All(s=>s.Flat&&G.Eq(s.T,w.Profile[0].T)));
+  bool intersection=joined&&fixedSide>=0;
+  for(int i=0;intersection&&i<2;i++)foreach(var p in skins[i]){
+   var s=p.Segment;var other=W[1-i].At((s.A+s.B)*.5);
+   if(!G.Eq(p.RootA,-(other.H(s.A)+cos*s.T)/sin)||!G.Eq(p.RootB,-(other.H(s.B)+cos*s.U)/sin)){
+    intersection=false;break;
+   }
+  }
+  if(intersection){
+   FusedCorner=true;
+   W[0].M=W[1].M=cos/sin;
+   // Assign the cross-term t0*t1/sin exactly once, to the changing side.
+   W[1-fixedSide].RootOffset=W[fixedSide].Profile[0].T/sin;
+   return;
+  }
+  for(int i=0;i<2;i++){
+   var ratios=skins[i].SelectMany(p=>new[]{-p.RootA/p.Segment.T,-p.RootB/p.Segment.U}).ToList();
+   G.Require(Range(ratios)<.0001,"F"+(i+1)+" • 불규칙한 코너입니다. 재구성을 중단했습니다.");
+   W[i].M=ratios.Average();
+  }
+  if(joined)G.Require((W[0].N-W[0].D*W[0].M).Unit.Near((W[1].N-W[1].D*W[1].M).Unit),
+    "두 플랜지의 코너 연결을 재구성할 수 없습니다.");
+ }
  public static Model Detect(List<Solid> ss,Action<string> log){
   var m=new Model();V axis=Dominant(ss);var points=ss.SelectMany(s=>s.Points).ToArray();
   double len=Range(points.Select(p=>p.Dot(axis)));
@@ -60,6 +155,7 @@ partial class Model {
   }
   G.Require(picked!=null,"길이 전체를 잇는 두 플랜지의 내측 교선을 찾을 수 없습니다. 평면 L 단면과 정리된 단일 부품을 확인하세요.");
   Func<V,double> X=p=>(p-m.O).Dot(m.A);
+  var skins=new List<SkinPiece>[2];
   for(int i=0;i<2;i++){
    var w=m.W[i];Plane pl=picked[i];w.N=-pl.N;w.D=m.A.Cross(w.N).Unit;
    if(w.D.Dot(picked[1-i].N)<0)w.D=-w.D;
@@ -74,23 +170,7 @@ partial class Model {
     var last=w.Widths.LastOrDefault();
     if(last!=null&&G.Eq(last.H(r),b)){last.B=r;last.U=b;}else w.Widths.Add(new Span(l,r,a,b));
    }
-   List<double> tip=new List<double>(),mit=new List<double>();
-   foreach(var f in fs){
-    if(f.N.Dot(w.N)<.01||Math.Abs(f.N.Dot(w.D))>G.E)continue;
-    double l=f.P.Min(X),r=f.P.Max(X);if(r-l<G.E)continue;
-    var a=f.P.Where(p=>G.Eq(X(p),l)).ToArray();var b=f.P.Where(p=>G.Eq(X(p),r)).ToArray();
-    if(a.Length<2||b.Length<2||a.Max(Y)<.5*w.W(l)||b.Max(Y)<.5*w.W(r))continue;
-    double t=a.Average(T),u=b.Average(T);if(t<=G.E||u<=G.E)continue;
-    if(a.Min(Y)>G.E||b.Min(Y)>G.E)continue;
-    w.Profile.Add(new Span(l,r,t,u,f.Name,f));
-    mit.Add(-a.Min(Y)/t);mit.Add(-b.Min(Y)/u);tip.Add((a.Max(Y)-w.W(l))/t);tip.Add((b.Max(Y)-w.W(r))/u);
-   }
-   w.Profile=w.Profile.OrderBy(q=>q.A).ToList();
-   G.Require(w.Profile.Count>0,"F"+(i+1)+" • 대응하는 외측 면 없음");
-   w.M=mit.Average();w.Tip=tip.Average();
-   G.Require(Range(mit)<.0001&&Range(tip)<.0001,"F"+(i+1)+" • 불규칙한 코너 또는 단부입니다. 재구성을 중단했습니다.");
-   double x0=0;foreach(var s in w.Profile){G.Require(G.Eq(x0,s.A),"F"+(i+1)+" • 두께 구간 누락 또는 중첩 @ "+G.F(x0));s.A=x0;x0=s.B;}
-   G.Require(G.Eq(x0,len),"플랜지 끝단 불일치");
+   skins[i]=ScanSkin(fs,w,i,X,Y,T);
    // A constraint on the matching inner face also protects the outer
    // section. Include a labelled transverse shoulder touching this wing.
    foreach(var f in pl.F.Concat(fs.Where(f=>Math.Abs(f.N.Dot(m.A))>.999999&&
@@ -103,6 +183,7 @@ partial class Model {
    }
    log("F"+(i+1)+"  폭 "+G.F(xs.Min(envelope))+" ~ "+G.F(xs.Max(envelope))+" mm   |   두께 구간 "+w.Profile.Count);
   }
+  m.FitRoots(skins,wings.Count==1);
   log("주축 [ "+m.A+" ]   /   L = "+G.F(len)+" mm   /   단면 "+G.F(m.Angle)+"°");
   var ribs=ss.Except(wings).ToList();
   var sides=fs.Where(f=>Math.Abs(f.N.Dot(m.A))>.9999999&&f.P.Count>=3&&f.P.Count<=4&&
@@ -128,7 +209,7 @@ partial class Model {
    G.Require(rib.Y>G.E&&rib.Z>G.E&&rib.Y<=m.W[0].W(rib.X)+G.E&&rib.Z<=m.W[1].W(rib.X)+G.E&&
     ends.All(e=>e.P.Count==(rib.Tri?3:4)&&e.P.All(p=>(G.Eq(y(p),0)||G.Eq(y(p),rib.Y))&&(G.Eq(z(p),0)||G.Eq(z(p),rib.Z)))&&e.P.Any(p=>G.Eq(y(p),0)&&G.Eq(z(p),0)))&&
     Math.Abs(s.Vol-rib.Y*rib.Z*sin*rib.T*(rib.Tri?.5:1))<.001,"보강재는 두 내측면에 접한 삼각형 또는 평행사변형 판여야 합니다.");
-   G.Require(!m.Ribs.Any(o=>Math.Abs(o.X-rib.X)<(o.T+rib.T)*.5-G.E),"보강재가 겹칩니다.");m.Ribs.Add(rib);log("수직 보강재 • x = "+G.F(rib.X)+" mm   /   t = "+G.F(rib.T));
+   G.Require(!m.Ribs.Any(o=>Math.Abs(o.X-rib.X)<(o.T+rib.T)*.5-G.E),"보강재가 겹칩니다.");m.Ribs.Add(rib);if(m.Joined&&!ss.Contains(s))m.attached.Add(rib);log("수직 보강재 • x = "+G.F(rib.X)+" mm   /   t = "+G.F(rib.T));
   }
   double original=ss.Sum(s=>s.Vol);
   G.Require(Math.Abs(m.Vol-original)<Math.Max(.001,original*1e-6),"원본 체적과 인식 모델이 일치하지 않습니다. 생략된 형상이 있어 작업을 중단합니다. ΔV = "+G.F(m.Vol-original));

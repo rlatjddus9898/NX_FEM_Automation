@@ -1,16 +1,33 @@
-# Longeron 2.4.1
+# Longeron 2.5
 
-[Longeron_2.4.1.exe](dist/Longeron_2.4.1.exe) · [Longeron_2.4.1_Windows.zip](dist/Longeron_2.4.1_Windows.zip) · [실행 파일·소스·예제·검사 기록](dist/Longeron_TestKit.zip)
-
-**2.4.1 수정 사항**  참조가 끊긴 부품이 섞여 있을 때 발생하던 부품 목록의 셀 형식 오류를 수정했습니다. 해당 행에는 부품명과 상태를 표시합니다. 전체 선택과 일괄 이상화에서는 제외합니다.
+[Longeron_2.5.exe](dist/Longeron_2.5.exe) · [Longeron_2.5_Windows.zip](dist/Longeron_2.5_Windows.zip) · [실행 파일·소스·예제·검사 기록](dist/Longeron_TestKit.zip)
 
 1. **Frame_assy.prt**를 열면 왼쪽에 조립품의 하위 부품 목록이 나타납니다. 참조 폴더와 기본 저장 위치는 입력 파일이 있는 폴더입니다.
 2. **파일명을 한 번 클릭**하면 오른쪽에 해당 PRT의 입력 형상이 나옵니다. 미리보기를 바꿔도 체크 상태는 유지됩니다.
 3. 필요한 부품만 체크하고 **일괄 이상화 실행**을 누릅니다. 예를 들어 `top_rail_b.prt`와 `st_longeron.prt`만 체크하면 두 부품의 `*_i.prt`를 저장합니다. `baseframe.prt`는 그대로 둡니다.
-4. 전후 비교에서 보라색 보존 면을 확인하고 **FEM 생성**을 누릅니다. 전체 또는 한 부품을 골라 `*_i.fem`을 만들 수 있습니다. 기존 `*_i.prt`를 열면 바로 FEM을 만들 수 있습니다.
+4. 이상화가 끝나면 왼쪽에서 부품명을 다시 클릭합니다. 왼쪽에는 원본 PRT, 오른쪽에는 그 부품의 `_i.prt`가 함께 표시됩니다. 미처리 부품을 선택하면 이전 결과를 지웁니다.
+5. 필요한 부품을 골라 **FEM 생성**을 누릅니다. 기존 `*_i.prt`를 열어 바로 FEM을 만들 수도 있습니다.
 
-[부품 선택 화면](checks/selection_2.4.1.png) · [설정 화면](checks/settings_2.4.png) · [이상화 전후 비교](checks/result_2.4.png)
-화면은 예시 파일명을 적용한 모의 조립품과 합성 형상으로 촬영했습니다.
+[이상화 후 부품명 클릭 화면](checks/comparison_2.5.png) · [설정 화면](checks/settings_2.4.png)
+화면은 모의 조립품과 합성 형상으로 촬영했습니다.
+
+## 3D 솔리드 직각화
+
+축 방향 경사를 사이에 둔 두 평행면을 각각 연장합니다. 경사 구간마다 재료를 더한 체적과 깎은 체적이 같아지는 위치에 주축과 수직인 면을 만들고 측면을 다시 연결합니다. 실제 폭이 변하는 단면은 각 구간의 체적을 적분해 위치를 계산합니다. 경량화 보호는 경사 직각화를 허용하고, 후속 조립 단차 통합에서는 새 바닥면을 보호합니다.
+
+| 결과 파일 | 확인할 내용 |
+|---|---|
+| `*_rectified.prt` | 직각화한 구간이 있을 때 생성하는 독립 솔리드. 조립 단차 통합과 분할 전에 NX에서 저장·재개방하고 면 경계와 체적을 검사합니다. |
+| `*_i.prt` | 조립 단차 처리 및 분할 후의 이상화 결과. 왼쪽 목록에서 다시 클릭했을 때 오른쪽에 나오는 형상입니다. |
+| `*_i.fem` | FEM 생성을 눌러 만든 QUAD 메시 |
+
+기본 작업만으로 해당 솔리드를 따로 저장합니다. 명령행에서 솔리드만 만들려면 `Longeron_2.5.exe --input "D:\CAD\Frame_assy.prt" --target "D:\CAD\top_rail_b.prt" --solid-only`를 사용합니다. 후속 분할에 실패해도 재개방 검사를 통과한 솔리드는 남습니다.
+
+### 120° 예제
+
+[직각화 전 STEP](checks/solid_2.5/00_source.step) · [직각화 후 STEP](checks/solid_2.5/02_rectified.step) · [조립 단차 처리 후 STEP](checks/solid_2.5/03_replaced.step) · [전이부별 실측 기록](checks/rectification_2.5.csv)
+
+길이 200 mm, 폭 60 mm인 시험편에서 두께 8 → 4 → 8 mm를 유지하고 50 mm와 150 mm에 수직면을 생성했습니다. Open CASCADE에서 각 STEP을 단일 솔리드로 다시 열어 검사했습니다. 실제 NX의 PRT 저장 및 재개방은 이 시험에 포함되지 않았습니다.
 
 ## 단차, 분할과 셸
 
@@ -21,12 +38,12 @@
 
 ## 적용 범위
 
-두 평면 플랜지로 이루어진 긴 부재와 지원되는 직사각형·삼각형 수직 보강재를 대상으로 합니다. 표시 없는 면의 용도는 형상으로 추정합니다. 중요 면은 [보호 지정 방법](docs/guide.txt)을 확인하세요. 형상은 계산한 경계로 재구성하고 접합은 공통 절점으로 구현합니다. NX 트리에 Replace Face, Split 또는 Mesh Mating 조건을 따로 남기지 않습니다.
+두 평면 플랜지와 직사각형·삼각형 수직 보강재를 대상으로 합니다. 폭 전체에 걸친 평면 전이를 지원합니다. 두 외측면이 직접 교차하는 일체형 코너는 한쪽 플랜지의 두께가 일정해야 합니다. 표시 없는 면의 용도는 형상으로 추정합니다. 중요 면은 [보호 지정 방법](docs/guide.txt)을 확인하세요. 형상은 계산한 경계로 재구성하고 접합은 공통 절점으로 구현합니다. NX 트리에 Replace Face, Split 또는 Mesh Mating 조건을 따로 남기지 않습니다.
 
 Windows, .NET Framework 4.8, NX의 CAD·CAE 및 Python·VB 저널 실행 환경이 필요합니다. 물성 기본값은 예시입니다. 실제 해석 전 단위와 물성, 두께·오프셋, 변경 체적, 접합과 경계조건을 확인하세요.
 
-[사용 안내](docs/guide.txt) · [검증 범위와 한계](docs/verification_2.4.1.txt) · [소스](source) · [빌드 도구](tools/build.py) · [SHA256SUMS](dist/SHA256SUMS) · [빌드 정보](dist/build.json)
+[사용 안내](docs/guide.txt) · [검증 범위와 한계](docs/verification_2.5.txt) · [소스](source) · [빌드 도구](tools/build.py) · [SHA256SUMS](dist/SHA256SUMS) · [빌드 정보](dist/build.json)
 
 독립 형상·메시 검사 및 모의 NX 실행을 수행했습니다. 실사용 조립품과 Windows NX에서의 저장·재개방 및 해석은 미검증입니다.
 
-[Longeron.exe](dist/Longeron.exe)는 같은 2.4.1 버전입니다. 이전 버전 [2.4](dist/Longeron_2.4_Windows.zip) · [2.3](dist/Longeron_2.3_Windows.zip) · [2.2](dist/Longeron_2.2_Windows.zip) · [2.1](dist/Longeron_2.1_Windows.zip)
+[Longeron.exe](dist/Longeron.exe)는 같은 2.5 버전입니다. 이전 버전 [2.4.1](dist/Longeron_2.4.1_Windows.zip) · [2.4](dist/Longeron_2.4_Windows.zip) · [2.3](dist/Longeron_2.3_Windows.zip) · [2.2](dist/Longeron_2.2_Windows.zip) · [2.1](dist/Longeron_2.1_Windows.zip)

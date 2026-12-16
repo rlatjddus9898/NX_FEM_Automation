@@ -104,7 +104,8 @@ Module LongeronJournal
     ' A face can be marked by name or by the non-array string attribute LONGERON_ROLE.
     ' A whole-body protection is valid, but assembly-step authorization is face-local.
     Private Const RoleKey As String="LONGERON_ROLE"
-    Private ReadOnly Protect As New System.Text.RegularExpressions.Regex("(^|[^A-Z])(KEEP|CONTACT|THERM|BOLT|RIB|WEB|FASTENER|INTERFACE|STIFFENER|COOLING|MOUNTING|VERTICAL[ _-]*FLANGE|REINFORCEMENT|LIGHT(ENING|[ _-]*WEIGHT(ING)?)?([^A-Z]|$)|WEIGHT[ _-]*(REDUCTION|RELIEF|DEPENDENT)|POCKET)|방열|열전달|접촉|체결|보강|수직[ ]*플랜지|유지|경량",System.Text.RegularExpressions.RegexOptions.IgnoreCase Or System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+    Private ReadOnly FixedArea As New System.Text.RegularExpressions.Regex("(^|[^A-Z])(KEEP|CONTACT|THERM|BOLT|RIB|WEB|FASTENER|INTERFACE|STIFFENER|COOLING|MOUNTING|VERTICAL[ _-]*FLANGE|REINFORCEMENT)|방열|열전달|접촉|체결|보강|수직[ ]*플랜지|유지",System.Text.RegularExpressions.RegexOptions.IgnoreCase Or System.Text.RegularExpressions.RegexOptions.CultureInvariant)
+    Private ReadOnly Relief As New System.Text.RegularExpressions.Regex("(^|[^A-Z])(LIGHT(ENING|[ _-]*WEIGHT(ING)?)?|WEIGHT[ _-]*(REDUCTION|RELIEF|DEPENDENT)|POCKET)([^A-Z]|$)|경량",System.Text.RegularExpressions.RegexOptions.IgnoreCase Or System.Text.RegularExpressions.RegexOptions.CultureInvariant)
     Private ReadOnly AssemblyStep As New System.Text.RegularExpressions.Regex("(^|[^A-Z])(ASM|ASSY|ASSEMBLY)[ _-]*STEP([^A-Z]|$)|조립(용)?[ ]*단차",System.Text.RegularExpressions.RegexOptions.IgnoreCase Or System.Text.RegularExpressions.RegexOptions.CultureInvariant)
     Private Sub RoleWarning(ByVal message As String)
         Trace(message)
@@ -116,7 +117,7 @@ Module LongeronJournal
     Private Function Role(ByVal obj As NXObject, ByVal isBody As Boolean) As String
         If Not obj.HasUserAttribute(RoleKey,NXObject.AttributeType.[String],-1) Then Return ""
         Dim value As String=SafeTitle(obj.GetStringUserAttribute(RoleKey,-1))
-        If Protect.IsMatch(value) Then Return value
+        If FixedArea.IsMatch(value) OrElse Relief.IsMatch(value) Then Return value
         If AssemblyStep.IsMatch(value) Then Return If(isBody,"","ASM_STEP")
         RoleWarning("알 수 없는 LONGERON_ROLE 값으로 해당 영역을 유지합니다. " & value)
         Return "KEEP"
@@ -138,7 +139,7 @@ Module LongeronJournal
         If segments.Count<3 Then Return ""
         Return FaceKey(segments)
     End Function
-    Private Function MasterRoles(ByVal src As Part,ByVal masterPath As String) As Dictionary(Of Tag,String)
+    Private Function MasterRoles(ByVal src As Part,ByVal masterPath As String,ByRef fallback As String) As Dictionary(Of Tag,String)
         Dim matched As New Dictionary(Of Tag,String)
         If String.IsNullOrEmpty(masterPath) Then Return matched
         Dim master As Part=Nothing
@@ -168,13 +169,17 @@ Module LongeronJournal
             Return matched
         End If
         Dim labels As New Dictionary(Of String,String)
-        Dim ambiguous As Boolean=False
+        Dim ambiguous As Boolean=False,reliefOnly As Boolean=True
         For Each b As Body In master.Bodies
             If Not b.IsSolidBody OrElse b.IsOccurrence OrElse (b.OwningPart IsNot Nothing AndAlso b.OwningPart.Tag<>master.Tag) Then Continue For
             Dim bodyRole As String=Role(b,True)
             For Each f As Face In b.GetFaces()
                 Dim title As String=FaceTitle(f,bodyRole)
-                If Not Protect.IsMatch(title) AndAlso Not AssemblyStep.IsMatch(title) Then Continue For
+                If FixedArea.IsMatch(title) OrElse AssemblyStep.IsMatch(title) Then
+                    reliefOnly=False
+                ElseIf Not Relief.IsMatch(title) Then
+                    Continue For
+                End If
                 Dim key As String=If(f.SolidFaceType=Face.FaceType.Planar,BoundaryKey(f.GetEdges()),"")
                 If key="" OrElse labels.ContainsKey(key) Then
                     ambiguous=True
@@ -195,7 +200,10 @@ Module LongeronJournal
             Next
         Next
         If ambiguous OrElse seen.Count<>labels.Count Then
-            RoleWarning("원본에서 지정한 면과 처리한 면이 일대일로 일치하지 않아 이 부품의 단차를 유지합니다.")
+            ' An uncertain relief boundary prevents filling depressions, but is not a
+            ' contact constraint. A mixed or fixed role remains a full protection.
+            fallback=If(reliefOnly,"LIGHT_WEIGHTING","KEEP")
+            RoleWarning("원본의 지정 면을 일대일로 대응할 수 없습니다. " & If(reliefOnly,"단차 통합만 끄고 경량화 전이부 직각화를 검사합니다.","해당 부품의 단차와 경사면을 유지합니다."))
             Return Nothing
         End If
         Trace("Matched master face roles: " & matched.Count.ToString(ci))
@@ -223,7 +231,8 @@ Module LongeronJournal
             Next
             If Not hasSolids Then Return
         End If
-        Dim inherited As Dictionary(Of Tag,String)=MasterRoles(src,masterPath)
+        Dim fallback As String="KEEP"
+        Dim inherited As Dictionary(Of Tag,String)=MasterRoles(src,masterPath,fallback)
         Dim chosen As New List(Of Body)
         Using w As New StreamWriter(Local("source.poly"),False,Encoding.UTF8)
             For Each b As Body In src.Bodies
@@ -231,24 +240,7 @@ Module LongeronJournal
                 If b.OwningPart IsNot Nothing AndAlso b.OwningPart.Tag <> src.Tag Then Continue For
                 CheckBody(b)
                 chosen.Add(b)
-                w.WriteLine("B|B" & chosen.Count.ToString())
-                Dim bodyRole As String=Role(b,True)
-                For Each f As Face In b.GetFaces()
-                    If f.SolidFaceType <> Face.FaceType.Planar Then Throw New Exception("Non-planar face " & f.Tag.ToString() & ". Run cleanup first.")
-                    Dim title As String=FaceTitle(f,bodyRole)
-                    If inherited Is Nothing Then
-                        title="KEEP " & title
-                    ElseIf inherited.ContainsKey(f.Tag) AndAlso title<>inherited(f.Tag) Then
-                        title=(title & " " & inherited(f.Tag)).Trim()
-                    End If
-                    w.WriteLine("F|" & title)
-                    For Each e As Edge In f.GetEdges()
-                        If e.SolidEdgeType <> Edge.EdgeType.Linear Then Throw New Exception("Nonlinear edge " & e.Tag.ToString())
-                        Dim a As Point3d, z As Point3d
-                        e.GetVertices(a,z)
-                        w.WriteLine("E|" & PointText(a) & "|" & PointText(z))
-                    Next
-                Next
+                WriteSolidBoundary(w,b,chosen.Count,inherited,fallback)
             Next
         End Using
         If chosen.Count=0 Then Throw New Exception("No solid bodies in work part.")
@@ -269,6 +261,26 @@ Module LongeronJournal
         Next
         SaveChecked(ideal)
         Trace("Promoted " & chosen.Count.ToString())
+    End Sub
+    Private Sub WriteSolidBoundary(ByVal w As StreamWriter,ByVal b As Body,ByVal number As Integer,ByVal inherited As Dictionary(Of Tag,String),ByVal fallback As String)
+        w.WriteLine("B|B" & number.ToString(ci))
+        Dim bodyRole As String=Role(b,True)
+        For Each f As Face In b.GetFaces()
+            If f.SolidFaceType <> Face.FaceType.Planar Then Throw New Exception("Non-planar face " & f.Tag.ToString() & ". Run cleanup first.")
+            Dim title As String=FaceTitle(f,bodyRole)
+            If inherited Is Nothing Then
+                title=(fallback & " " & title).Trim()
+            ElseIf inherited.ContainsKey(f.Tag) AndAlso title<>inherited(f.Tag) Then
+                title=(title & " " & inherited(f.Tag)).Trim()
+            End If
+            w.WriteLine("F|" & title)
+            For Each e As Edge In f.GetEdges()
+                If e.SolidEdgeType <> Edge.EdgeType.Linear Then Throw New Exception("Nonlinear edge " & e.Tag.ToString())
+                Dim a As Point3d, z As Point3d
+                e.GetVertices(a,z)
+                w.WriteLine("E|" & PointText(a) & "|" & PointText(z))
+            Next
+        Next
     End Sub
     ' Only run in the dedicated batch process. The 3.7 originals are never saved.
     Private Sub ScanAssembly()
@@ -305,11 +317,11 @@ Module LongeronJournal
         nodes.Sort(StringComparer.Ordinal)
         Return String.Join(";",nodes.ToArray())
     End Function
-    Private Function SourceNames() As Dictionary(Of String,String)
+    Private Function SourceNames(Optional ByVal fileName As String="source.poly") As Dictionary(Of String,String)
         Dim names As New Dictionary(Of String,String)
         Dim nodes As New List(Of String)
         Dim title As String=""
-        For Each line As String In File.ReadAllLines(Local("source.poly"))
+        For Each line As String In File.ReadLines(Local(fileName))
             Dim a() As String=line.Split("|"c)
             If a(0)="E" Then
                 Dim v() As String=a(1).Split(" "c)
@@ -323,7 +335,7 @@ Module LongeronJournal
         If title.Length>0 AndAlso nodes.Count>0 Then names(FaceKey(nodes))=title
         Return names
     End Function
-    Private Sub RestoreNames(ByVal b As Body, ByVal names As Dictionary(Of String,String))
+    Private Sub RestoreNames(ByVal b As Body, ByVal names As Dictionary(Of String,String),Optional ByVal stampRoles As Boolean=False)
         For Each f As Face In b.GetFaces()
             Dim nodes As New List(Of String)
             For Each e As Edge In f.GetEdges()
@@ -334,11 +346,16 @@ Module LongeronJournal
             Next
             Dim keyName As String=FaceKey(nodes)
             If names.ContainsKey(keyName) Then
+                Dim title As String=names(keyName)
                 Try
-                    f.SetName(names(keyName))
+                    f.SetName(title)
                 Catch ex As NXException
                     Trace("Face name: " & ex.Message)
                 End Try
+                If stampRoles Then
+                    Dim tagValue As String=If(FixedArea.IsMatch(title),"KEEP",If(Relief.IsMatch(title),"LIGHT_WEIGHTING",If(AssemblyStep.IsMatch(title),"ASM_STEP","")))
+                    If tagValue<>"" Then f.SetUserAttribute(RoleKey,-1,tagValue,NXOpen.Update.Option.Now)
+                End If
             End If
         Next
     End Sub
@@ -501,6 +518,92 @@ Module LongeronJournal
         Trace("Verified split sheets: " & sheets.Count.ToString(ci) & " faces")
         Return rows
     End Function
+    ' These bodies are imported before step merging or shell splitting. Only the
+    ' closed and reopened PRT supplies coordinates for the host's geometry check.
+    Private Function RectifiedSolids(ByVal doc As Part,ByVal partPath As String,ByVal expected As Integer,ByVal creating As Boolean) As List(Of Body)
+        If Not SameFile(doc.FullPath,partPath) OrElse doc.PartUnits<>BasePart.Units.Millimeters Then Throw New InvalidDataException("Wrong rectified PRT or part units.")
+        If doc.ComponentAssembly IsNot Nothing Then
+            Dim tree As Assemblies.Component=doc.ComponentAssembly.RootComponent
+            If tree IsNot Nothing AndAlso tree.GetChildren().Length>0 Then Throw New InvalidDataException("Rectified PRT contains component references.")
+        End If
+        Dim solids As New List(Of Body)
+        Dim layer As Integer=doc.Layers.WorkLayer
+        For Each b As Body In doc.Bodies
+            If Not b.IsSolidBody OrElse b.IsSheetBody OrElse b.IsOccurrence OrElse b.OwningPart Is Nothing OrElse b.OwningPart.Tag<>doc.Tag Then
+                Throw New InvalidDataException("Expected only local 3D solids in rectified PRT.")
+            End If
+            CheckBody(b)
+            If creating Then
+                If b.Layer<>layer Then b.Layer=layer
+                If b.IsBlanked Then b.Unblank()
+            End If
+            If b.IsBlanked OrElse b.Layer<>layer Then Throw New InvalidDataException("Rectified solid is hidden.")
+            solids.Add(b)
+        Next
+        If expected<1 OrElse solids.Count<>expected Then Throw New InvalidDataException("Rectified solid count mismatch.")
+        Return solids
+    End Function
+    Private Function SolidVolume(ByVal solids As List(Of Body)) As Double
+        Dim tags(solids.Count-1) As Tag
+        For i As Integer=0 To solids.Count-1
+            tags(i)=solids(i).Tag
+        Next
+        Dim accuracy(10) As Double,props(46) As Double,stats(12) As Double
+        accuracy(0)=0.99999
+        ' UF_MODL solid analysis in kg and metres. Convert volume to mm^3.
+        uf.Modl.AskMassProps3d(tags,tags.Length,1,4,1.0,1,accuracy,props,stats)
+        Dim volume As Double=props(1)*1.0E9
+        If Not (volume>0.0) OrElse Double.IsInfinity(volume) Then Throw New InvalidDataException("Invalid rectified solid volume.")
+        Return volume
+    End Function
+    Private Sub Rectify()
+        Dim partPath As String=Local("rectified.prt"),poly As String=Local("rectified.poly")
+        If File.Exists(partPath) OrElse File.Exists(poly) OrElse File.Exists(poly & ".part") OrElse File.Exists(Local("rectify.ok")) Then Throw New IOException("Rectified output already exists.")
+        Dim expected As Integer=0
+        For Each line As String In File.ReadLines(Local("02_rectified.step"))
+            If line.StartsWith("#",StringComparison.Ordinal) AndAlso line.Substring(line.IndexOf("="c)+1).StartsWith("MANIFOLD_SOLID_BREP(",StringComparison.Ordinal) Then expected+=1
+        Next
+        If expected=0 Then Throw New InvalidDataException("No closed solid in rectification STEP.")
+        Dim names As Dictionary(Of String,String)=SourceNames("rectified_expected.poly")
+        Dim work As Part=sess.Parts.NewDisplay(partPath,Part.Units.Millimeters)
+        Dim volume As Double
+        Try
+            ImportGeometry("02_rectified",False)
+            Dim bodies As List(Of Body)=RectifiedSolids(work,partPath,expected,True)
+            For Each b As Body In bodies
+                RestoreNames(b,names,True)
+            Next
+            volume=SolidVolume(bodies)
+            Try
+                If work.ModelingViews.WorkView IsNot Nothing Then work.ModelingViews.WorkView.Fit()
+            Catch ex As NXException
+                Trace("View fit: " & ex.Message)
+            End Try
+            SaveChecked(work)
+        Finally
+            work.Close(BasePart.CloseWholeTree.True,BasePart.CloseModified.CloseModified,Nothing)
+        End Try
+        Dim status As PartLoadStatus=Nothing
+        Dim saved As Part=Nothing
+        Try
+            saved=sess.Parts.OpenDisplay(partPath,status)
+            If status IsNot Nothing AndAlso status.NumberUnloadedParts<>0 Then Throw New InvalidDataException("Incomplete rectified PRT reopen.")
+            LoadFully(saved)
+            Dim bodies As List(Of Body)=RectifiedSolids(saved,partPath,expected,False)
+            Dim reopenedVolume As Double=SolidVolume(bodies)
+            If Math.Abs(reopenedVolume-volume)>Math.Max(0.001,volume*1.0E-7) Then Throw New InvalidDataException("Rectified volume changed after reopen.")
+            Using w As New StreamWriter(poly & ".part",False,Encoding.UTF8)
+                For i As Integer=0 To bodies.Count-1
+                    WriteSolidBoundary(w,bodies(i),i+1,Nothing,"")
+                Next
+            End Using
+            Trace("Reopened rectified PRT: " & partPath & " | solids " & bodies.Count.ToString(ci) & " | volume mm3 " & reopenedVolume.ToString("R",ci))
+        Finally
+            If status IsNot Nothing Then status.Dispose()
+            If saved IsNot Nothing Then saved.Close(BasePart.CloseWholeTree.True,BasePart.CloseModified.CloseModified,Nothing)
+        End Try
+        File.Move(poly & ".part",poly)
+    End Sub
     Private Sub Publish()
         Dim pathName As String=Local("idealized.prt")
         If File.Exists(pathName) Then Throw New IOException("Refusing to overwrite idealized.prt.")
@@ -914,6 +1017,8 @@ Module LongeronJournal
                     WithReferences(Nothing,Nothing,Sub() Fem(False))
                 Case "scan"
                     ScanAssembly()
+                Case "rectify"
+                    WithReferences(Nothing,Nothing,AddressOf Rectify)
                 Case "publish"
                     WithReferences(Nothing,Nothing,AddressOf Publish)
                 Case "pair"

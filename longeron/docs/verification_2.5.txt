@@ -1,0 +1,53 @@
+Longeron 2.5 검증 범위
+
+배포 파일은 .NET Framework 4.8 참조 어셈블리와 Mono로 빌드한 Windows EXE 2.5.0.0이다.
+원본 NX_Assy_37.py의 SHA-256은 48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03이다.
+홀, 블렌드·필렛, 미세 각인을 처리하는 기존 저널을 변경하지 않았다.
+
+실제 3D 솔리드 검사
+  checks/scripts/validate_rectified.py가 Open CASCADE에서 독립적으로 만든 120° 단면 솔리드의
+  선형 모서리와 면 경계를 EXE에 입력한다. 각 시험편의 원본, 직각화 직후, 조립 단차 통합 후 STEP을
+  Open CASCADE로 다시 읽는다. 재봉이나 추가 결합 없이 유효한 단일 솔리드인지 검사한다.
+  두 플랜지의 내측 평면 법선, 경사 잔존 여부, 직각 벽과 인접 평면의 공유 모서리, 벽의 면적과 두께를 검사한다.
+  솔리드 차집합을 원래 경사 구간으로 각각 잘라 추가·제거 체적을 구한다. 판정 허용값은 0.001 mm³이다.
+  전이부 밖의 형상 변화도 차집합과 구간별 체적 합계로 검사한다.
+
+  constant    유효 폭 60 mm, 길이 200 mm, 8 → 4 → 8 mm. 원본 경사 위치 40~60, 140~160 mm.
+              직각 벽 50, 150 mm. 기존 경사 구간의 각 플랜지 체적 7,200 mm³ 유지.
+              각 구간에서 체적 약 600 mm³를 더하고 같은 양을 제거했다.
+  tapered     유효 폭 44 → 64 mm. 수직면 위치는 약 50.0340, 150.0282 mm이다.
+  repeated    8 → 6.5 → 8 mm 무표식 경량화 홈 네 곳. 전이부 8개, 일체형 수직 보강재 한 개를 확인했다.
+  direct      외측 두 평면이 직접 만나는 코너. 두께에 따라 유효 폭이 바뀌어 50.0585, 149.9415 mm에 벽이 생긴다.
+
+  STEP 12개를 재개방했다. 직각화한 14개 전이부를 단차 통합 전후에 각각 측정했다.
+  checks/rectification_2.5.csv에 저장한 각 위치의 체적 차이는 절댓값 기준 최대 0.00000022 mm³이다.
+  checks/solid_2.5 폴더에는 constant의 입력 경계와 세 단계 STEP이 있다.
+
+코드 및 모의 환경 검사
+  checks/test.txt                 C# 검사 200건. 회전, 연속 경사, 경량화 보호, 단일 솔리드, 재개방 경계 대조 등
+  checks/idealization_2.5.txt     기존 Python 저널 11건
+  checks/bridge_2.5.txt           VB 11 컴파일 및 NX API 대역 검사 58건. 독립 PRT, 경계 추출, 오류 처리 등
+  checks/assembly_2.5.txt         EXE와 모의 NX 프로세스 61건. 미저장, 결함, 원본 재사용, 이동된 솔리드 거부 등
+  checks/ui_2.5.txt               Mono WinForms와 모의 NX 화면 57건. 부품명 클릭, 쌍 전환, 미처리 부품, FEM 후 비교 등
+  checks/cad_check.csv            별도 예제 90°와 120°의 STEP 10개 유효성, 면 및 체적 검사
+  checks/independent_check.txt    예제 BDF 2개. 절점, 속성, 오프셋, 품질과 접합 경계 대조
+
+재현 명령은 longeron에서 실행한다. Linux에서 Mono와 해당 .NET 참조 어셈블리를 사용하거나
+Windows에서 source 폴더의 Build.cmd test로 개별 빌드한다. test_assembly.py는 Linux와 Mono 전용이다.
+  python tools/build.py build
+  python tools/build.py verify
+  python checks/scripts/test_idealize.py
+  python checks/scripts/test_assembly.py
+  python checks/scripts/validate_rectified.py --out solids
+  python checks/scripts/validate.py --compare
+STEP과 BDF 검증에는 CadQuery와 pyNastran을 사용한다. 화면 검사는 PreviewUI.cs를 컴파일하고 표시 환경에서
+test_assembly.py --ui <PreviewUI.exe 경로> <화면 저장 폴더>로 실행한다.
+
+범위와 한계
+  실제 NX 2007의 PRT 저장·재개방 및 실제 Frame_assy.prt는 미검증이다. 모의 PRT는 유효성 증거로 사용하지 않는다.
+  NX 환경에서는 Bridge.vb가 독립 솔리드 PRT를 만든 후 닫았다가 다시 열고 숨김 여부, 솔리드 상태와 체적을 검사한다.
+  재개방한 면과 모서리를 다시 추출하여 계획한 솔리드의 모든 평면 경계와 대조한다. 단차별 수직면과 양쪽 평면을 확인하고
+  전이 구간을 잘라 국부 체적을 재계산한다. NX 경로의 체적 허용값은 0.001 mm³ 또는 기준 체적의 1 ppm 중 큰 값이다.
+  이 검사를 통과한 결과만 *_rectified.prt로 저장한다. 조립 단차 통합과 셸 저장은 그 이후 단계다.
+  지원 형상은 폭 전체가 같은 두께로 바뀌는 평면 L 단면이다. 두 외측면이 직접 만나는 코너는 한 플랜지 두께가
+  일정해야 한다. 부분 폭 포켓, 임의 곡면, 설계 의도 미표시 또는 보호 경계가 겹치는 경우에는 결과를 별도 검토해야 한다.

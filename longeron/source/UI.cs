@@ -87,7 +87,7 @@ partial class MainWindow:Form {
  void Section(Control p,string title,int y){TextAt(p,title,16,y,320,27,true,10).ForeColor=teal;}
  TabPage Tab(string s){var t=new TabPage(s){BackColor=Color.White,AutoScroll=true};tabs.TabPages.Add(t);return t;}
  public MainWindow(){
-  Text="Longeron 2.4.1";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
+  Text="Longeron 2.5";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
   MinimumSize=new Size(1000,685);ClientSize=new Size(1250,820);MaximizeBox=true;
   try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
   top=Add(this,new Panel{BackColor=ink},0,0,Width,66);
@@ -95,7 +95,7 @@ partial class MainWindow:Form {
    for(int i=0;i<3;i++)g.DrawLines(p,new[]{new Point(22+i*6,18+i*3),new Point(22+i*6,38+i*3),new Point(41+i*6,28+i*3)});
   }};
   TextAt(top,"LONGERON",70,6,200,33,true,16).ForeColor=Color.White;
-  TextAt(top,"2.4.1    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
+  TextAt(top,"2.5    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
   status=TextAt(top,"",600,0,510,64,true,10);status.AutoEllipsis=true;status.ForeColor=Color.FromArgb(139,226,208);status.TextAlign=ContentAlignment.MiddleRight;
   left=Add(this,new Panel{BackColor=Color.White},16,82,389,700);
   tabs=Add(left,new TabControl{SizeMode=TabSizeMode.Fixed,ItemSize=new Size(176,32)},11,10,367,580);
@@ -168,7 +168,7 @@ partial class MainWindow:Form {
   }
   folder.Text=parent;
   inputTitle.Text=parent.Length==0?"입력 파일":"입력   ·   "+input.Split('\\','/').Last();
-  active=idealized=null;selectedSource="";reading=false;
+  active=idealized=null;published.Clear();selectedSource="";reading=false;
   ResetList(DirectFem()?"이상화된 PRT를 불러왔습니다.\n[FEM 생성]을 누르세요.":"PRT 또는 STEP을 선택하면\n여기에 부품이 표시됩니다.");
   SetTargets();SetMode();view.ResetView();
   report.Text="검증 보고서";open.Enabled=report.Enabled=false;
@@ -228,7 +228,7 @@ partial class MainWindow:Form {
    s.Runner=runner;
   }catch(Exception ex){MessageBox.Show(this,ex.Message,"입력 확인");return;}
   busy=true;reading=inputOnly;live=null;following=true;selectedSource="";view.ResetView();log.Clear();
-  if(!makeFem){idealized=null;SetTargets();}
+  if(!makeFem){idealized=null;published.Clear();SetTargets();}
   if(inputOnly)ResetList("NX에서 부품 목록을 읽고 있습니다.");
   SetMode();
   tabs.Enabled=inputOnly;loadReview.Enabled=scene.Enabled=scene.Visible=open.Enabled=report.Enabled=false;

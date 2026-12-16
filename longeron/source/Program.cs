@@ -7,7 +7,7 @@ using System.Reflection;
 [assembly:AssemblyTitle("Longeron")]
 [assembly:AssemblyProduct("Longeron CAD & QUAD")]
 [assembly:AssemblyDescription("Planar shell meshing and NX Open journal launcher")]
-[assembly:AssemblyVersion("2.4.1.0")]
+[assembly:AssemblyVersion("2.5.0.0")]
 namespace Longeron {
 static class Program {
  [STAThread] public static int Main(string[] args){
@@ -43,6 +43,7 @@ static class Program {
      if(++i>=args.Length||string.IsNullOrWhiteSpace(args[i])||args[i].StartsWith("--",StringComparison.Ordinal))throw new Exception("이상화 대상을 지정하세요.");
      targets.Add(Path.GetFullPath(args[i]));break;
     case "--preview":settings.CleanupMode=Settings.Preview;break;
+    case "--solid-only":settings.SolidOnly=true;break;
     case "--idealize":
     case "--idealize-only":settings.CleanupMode=Settings.Chain;break;
     case "--fem-only":settings.CleanupMode=Settings.FemOnly;break;

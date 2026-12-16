@@ -1,0 +1,58 @@
+PASS publish 3 split sheets and 1 hidden solid
+PASS restore exact order, reversed edges, sheets only
+PASS Changed sheet boundary (Changed sheet boundary, patch 3)
+PASS Changed or missing (Changed or missing split patch data.)
+PASS Missing Longeron (Missing Longeron part attribute.)
+PASS Changed or missing (Changed or missing split patch data.)
+PASS sheet-only extract
+PASS legacy detection
+PASS ASM_STEP on face, no geometry record injection
+PASS body not authorized to merge all steps
+PASS body protection
+PASS unknown role retention
+PASS promoted role recovery on reversed edges
+PASS changed signature retained + warning
+PASS ambiguous signature retained + warning
+PASS ambiguous original role LIGHT fallback LIGHT_WEIGHTING
+PASS ambiguous original role Light-weighting fallback LIGHT_WEIGHTING
+PASS ambiguous original role POCKET fallback LIGHT_WEIGHTING
+PASS ambiguous original role 경량화 fallback LIGHT_WEIGHTING
+PASS ambiguous original role WEIGHT_REDUCTION fallback LIGHT_WEIGHTING
+PASS ambiguous original role LIGHT BOLT fallback KEEP
+PASS ambiguous original role LIGHT ASM_STEP fallback KEEP
+PASS ambiguous original role KEEP fallback KEEP
+PASS ambiguous original role UNKNOWN fallback KEEP
+PASS unavailable master uses local labels and warns
+PASS reopened linked FEM, 3-way mating
+PASS tapered patch inner +t/2
+PASS offset mismatch (Local thickness / shell offset mismatch on element 1)
+PASS thickness / shell offset (Local thickness / shell offset mismatch on element 1)
+PASS Reversed inner shell (Reversed inner shell offset on element 1)
+PASS offset mismatch (Local thickness / shell offset mismatch on element 1)
+PASS connectivity mismatch (Reopened element connectivity mismatch 2)
+PASS Incomplete mating chain (Incomplete mating chain list.)
+PASS Mating node position (Mating node position mismatch 4)
+PASS Missing shared GRID (Missing shared GRID segment 2-3)
+PASS Expected linear QUAD (Expected linear QUAD 3)
+PASS not associated (FEM is not associated with the requested PRT. test.fem)
+PASS demo90 49 patches 696 nodes 628 quads 82 links
+PASS demo120 49 patches 696 nodes 628 quads 82 links
+PASS valid 90 re-open 3 valid solids, volume 342558.714531177
+PASS no bodies (Rectified solid count mismatch.)
+PASS bad body (Body consistency faults: 2 on 1)
+PASS pre-save occurrence (Expected only local 3D solids in rectified PRT.)
+PASS bad UF volume (Invalid rectified solid volume.)
+PASS reopened kernel (Body consistency faults: 1 on 1)
+PASS reopened mass (Rectified volume changed after reopen.)
+PASS reopened path (Wrong rectified PRT or part units.)
+PASS reopened sheet (Expected only local 3D solids in rectified PRT.)
+PASS reopened other owner (Expected only local 3D solids in rectified PRT.)
+PASS reopened hidden (Rectified solid is hidden.)
+PASS reopened layer (Rectified solid is hidden.)
+PASS reopened missing (Rectified solid count mismatch.)
+PASS reopened dependency (Rectified PRT contains component references.)
+PASS incomplete reopen (Incomplete rectified PRT reopen.)
+PASS nonplanar reopened (Non-planar face 47. Run cleanup first.)
+PASS nonlinear reopened (Nonlinear edge Null)
+PASS valid rotated 120 re-open 3 valid solids, volume 334937.248327713
+PASS stale result rejection

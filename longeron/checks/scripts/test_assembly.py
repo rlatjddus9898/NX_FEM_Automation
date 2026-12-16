@@ -15,7 +15,7 @@ import tempfile
 if os.name != 'posix' or not __debug__:
     sys.exit("Run in Linux with Python assertions enabled and Mono installed.")
 root = P(__file__).resolve().parents[2]
-default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.4.1.exe'
+default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.5.exe'
 exe = P(os.getenv('LONGERON_TEST_EXE',default)).resolve()
 temp = tempfile.TemporaryDirectory(prefix='longeron-assembly-')
 base = P(temp.name)
@@ -143,6 +143,33 @@ def check_split(path):
     return obj
 
 
+def check_solids(dest,output,expected):
+    """Match each reported solid to its own simulated reopen, independent of downstream shell success."""
+    reported=[r for r in rows(dest) if r['직각화 PRT']]
+    assert len(reported)==len(expected),reported
+    assert {P(r['원본 PRT']) for r in reported}==set(expected),reported
+    paths=[]
+    for r in reported:
+        path=P(r['직각화 PRT'])
+        assert path.parent==output and path.name.endswith('_rectified.prt') and path!=P(r['결과 PRT'])
+        body=json.loads(read(path))
+        work=dest/'work'/('%05d'%int(r['번호']))
+        assert body['type']=='solid-prt' and 'map' not in body
+        assert body['poly']==read(work/'rectified.poly')==read(work/'rectified_expected.poly')
+        assert body['poly']!=read(work/'source.poly') and (work/'rectify.ok').exists()
+        with (work/'reopened_solid.csv').open(encoding='utf-8-sig') as stream:
+            walls=list(csv.DictReader(stream))
+        angle=90 if (work/'source.poly').read_bytes()==(base/'90.poly').read_bytes() else 120
+        assert len(walls)==4 and sum(float(row['t_left_mm'])>float(row['t_right_mm']) for row in walls)==2
+        for row in walls:
+            assert abs(float(row['wall_angle_deg'])-90)<.001 and abs(float(row['flange_angle_deg'])-angle)<.001
+            assert float(row['start_mm'])<float(row['wall_mm'])<float(row['end_mm'])
+            assert abs(float(row['volume_error_mm3']))<=.001
+        paths.append(path)
+    assert len(set(paths))==len(paths)
+    return paths
+
+
 # Legacy cases run the explicit two-stage batch. CAD that was published and
 # passed verification must survive FEM failure so it can be retried independently.
 batch = {
@@ -184,6 +211,8 @@ def batch_run(case,d):
         assert any(s['ComponentDir']==str(d/'other') for s in settings)
     if case in ('normal','mid'):
         assert prts==selected,prts
+        assert modes.count('rectify')==2
+        check_solids(dest,output,[d/'품번,A.prt',d/'Longeron-B.prt'])
         assert any('품번' in a['원본 PRT'] and '형상 우선' in a['선정 이유'] for a in data)
         assert any('strip' in a['원본 PRT'] and '이름 보완' in a['선정 이유'] for a in data)
         assert sum(a['판정']=='중복' for a in data)==2
@@ -216,7 +245,8 @@ def stage_run(case,d):
         assert outputs(d)==(set(),set())
     elif case in ('publish_error','no_prt','empty_prt','no_ack'):
         dest,modes=invoke(case,d/'Longeron-B.prt',['--idealize'],2)
-        assert modes==['idealizer','scan','publish'],modes
+        assert modes==['idealizer','scan','rectify','publish'],modes
+        check_solids(dest,d,[d/'Longeron-B.prt'])
         assert outputs(d)==(set(),set())
     elif case in ('bad_input','wrong_stage','batch_on_ip'):
         source=d/'Longeron-B.prt'
@@ -230,7 +260,9 @@ def stage_run(case,d):
         assert source.read_bytes()==before and not list(d.glob('*.fem'))
     elif case=='separate':
         dest,modes=invoke(case,source)
-        assert modes==['idealizer','scan']+['publish']*3,modes
+        assert [action for action in modes if action!='rectify']==['idealizer','scan']+['publish']*3,modes
+        assert modes.count('rectify')==2
+        check_solids(dest,d,[d/'품번,A.prt',d/'Longeron-B.prt'])
         assert outputs(d)==(selected,set())
         assert not list(dest.rglob('nx_mesh.txt')) and not list(dest.rglob('*.bdf'))
         assert not list(dest.rglob('mating.txt'))
@@ -254,7 +286,7 @@ def stage_run(case,d):
         part.write_bytes(b'previous PRT')
         fem.write_bytes(b'previous FEM')
         _,modes=invoke(case,d/'Longeron-B.prt',['--idealize-only'])
-        assert modes==['idealizer','scan','publish']
+        assert modes==['idealizer','scan','rectify','publish']
         fresh=d/'Longeron-B_2_i.prt'
         check_split(fresh)
         first=fresh.with_suffix('.fem')
@@ -270,7 +302,7 @@ def stage_run(case,d):
         assert modes==['scan','pair'] and read(part)=='mock:120' and part.with_suffix('.fem').stat().st_size>0
     elif case=='fem_retry':
         _,modes=invoke('prepare-retry',d/'Longeron-B.prt',['--idealize-only'])
-        assert modes==['idealizer','scan','publish']
+        assert modes==['idealizer','scan','rectify','publish']
         part=d/'Longeron-B_i.prt'
         original=part.read_bytes()
         for issue in ('bad_map','bad_corner','missing_map','empty_map','wrong_link','empty_fem','unmated'):
@@ -297,10 +329,44 @@ target_cases = {
     'targets_partial':[top,st],
 }
 invalid_cases = ['targets_missing','targets_blank','targets_catalog','targets_idealized']
+solid_faults = ['solid_missing','solid_empty','solid_no_ack','solid_no_boundary',
+                'solid_corrupt','solid_original','solid_shift','solid_reused_file']
+solid_cases = ['solid_only','solid_selected','solid_collision','solid_no_ramp']+solid_faults
 
 
 def node_trace(dest):
     return [json.loads(line) for line in read(dest/'mock_nodes.jsonl').splitlines()]
+
+
+def solid_run(case,d):
+    # A failed readback must stop the standard idealization path too.
+    options=[] if case in solid_faults else ['--solid-only']
+    source=d/'Longeron-B.prt'
+    if case in ('solid_selected','solid_no_ramp'):
+        source=d/frame
+        selected_part=d/(baseframe if case=='solid_no_ramp' else top)
+        options+=['--target',str(selected_part)]
+    stale=d/'Longeron-B_rectified.prt'
+    if case=='solid_collision':stale.write_bytes(b'previous solid')
+    failed=case in solid_faults or case=='solid_no_ramp'
+    dest,modes=invoke(case,source,options,2 if failed else 0)
+    assert modes==['idealizer','scan']+([] if case=='solid_no_ramp' else ['rectify']),modes
+    assert outputs(d)==(set(),set()) and not list(dest.rglob('shell.map'))
+    assert not any(list(dest.rglob(name)) for name in ('03_replaced.step','04_split.step','05_sheets.step','nx_mesh.txt'))
+    report=rows(dest)
+    assert not any(r['결과 PRT'] or r['결과 FEM'] for r in report)
+    if case in ('solid_selected','solid_no_ramp'):
+        assert node_trace(dest)==[['idealize',str(selected_part)]]
+    if failed:
+        assert not any(r['직각화 PRT'] for r in report) and not list(d.glob('*_rectified.prt'))
+        return
+    target=d/top if case=='solid_selected' else source
+    saved,=check_solids(dest,d,[target])
+    if case=='solid_collision':
+        assert stale.read_bytes()==b'previous solid' and saved!=stale
+    else:
+        assert saved==d/(target.stem+'_rectified.prt')
+        assert list(d.glob('*_rectified.prt'))==[saved]
 
 
 def catalog_run(case,d):
@@ -363,7 +429,13 @@ def target_run(case,d):
     chosen=list(dict.fromkeys(paths))
     successful=[p for p in chosen if not (case=='targets_partial' and p==d/top)]
     dest,modes=invoke(case,source,options,2 if case=='targets_partial' else 0)
-    assert modes==['idealizer','scan']+['publish']*len(successful),modes
+    expected=['idealizer','scan']
+    for path in successful:
+        if path.name!=baseframe:expected.append('rectify')
+        expected.append('publish')
+    assert modes==expected,modes
+    rectified=check_solids(dest,d,[p for p in successful if p.name!=baseframe])
+    assert set(d.glob('*_rectified.prt'))==set(rectified)
     job=json.loads(read(dest/'job.json'))
     assert job['selection']=='checked' and job['assembly']==str(source)
     assert job['inputs']==list(map(str,chosen))
@@ -406,11 +478,12 @@ if sys.argv[1:2]==['--ui']:
     assert sorted(processed)==sorted([d/top,d/st]),processed
     print('PASS UI checked parts only')
 else:
-    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases
+    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases+solid_cases
     for case in (sys.argv[1:] or cases):
         if case not in cases:raise ValueError(case)
         d=fixture(base/case)
         if case in batch:batch_run(case,d)
+        elif case in solid_cases:solid_run(case,d)
         elif case in catalog_cases:catalog_run(case,d)
         elif case in target_cases or case in invalid_cases:target_run(case,d)
         else:stage_run(case,d)

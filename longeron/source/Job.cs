@@ -98,7 +98,7 @@ partial class Job {
   Cfg=s;Update=update;Audit.Log=Log;
   bool demo=s.Input=="demo90"||s.Input=="demo120";
   if(!demo)s.Input=Path.GetFullPath(s.Input);
-  if(s.AssemblyRun&&s.CleanupMode==Settings.Chain)s.Stage=4;
+  if(s.AssemblyRun&&s.CleanupMode==Settings.Chain)s.Stage=s.SolidOnly?1:4;
   if(s.Cad&&String.IsNullOrWhiteSpace(s.Runner))s.Runner=GuessRunner();
   s.Validate();
   if(s.Targets!=null)s.Targets=s.Targets.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -138,9 +138,17 @@ partial class Job {
    throw;
   }
  }
- void Compute(Settings s){
+ void Compute(Settings s,Action publishSolid=null){
    if(s.Stage>=1){
-    Phase=Stages[1];Squared=Final=Start.Rectify(s,Audit);Export(1,Final.Build());
+    Phase=Stages[1];Squared=Final=Start.Rectify(s,Audit);
+    var bodies=Final.Build();
+    Export(1,bodies);
+    if(Audit.Transitions.Count>0){
+     Solid.Write(PathOf("rectified_expected.poly"),bodies);
+     var records=SolidProof.Inspect(Start,Squared,Scenes[0],bodies,Audit.Transitions);
+     File.WriteAllLines(PathOf("rectification.csv"),records,G.Utf);
+     if(publishSolid!=null)publishSolid();
+    }else if(s.SolidOnly)throw new InvalidDataException("직각화 가능한 경사 전이부를 찾지 못했습니다. 보호면 및 인접 평면을 확인하세요.");
    }
    if(s.Stage>=2){
     Phase=Stages[2];Final=Squared.Merge(s,Audit);Export(2,Final.Build());
@@ -162,7 +170,7 @@ partial class Job {
    Check=new CheckReport(Start,Final,Mesh,s);
    if(!Check.Ok)Audit.Warn("물리량 허용값 초과 • report.html에서 항목 확인");
    // Requested step removal can change mass. Keep that comparison visible in the CAD report.
-   bool idealizing=s.Stage==4&&s.ComponentDir!=null;
+   bool idealizing=(s.Stage==4||s.SolidOnly)&&s.ComponentDir!=null;
    Failed=(!idealizing&&!Check.Ok)||(Mesh!=null&&!Mesh.Good);
    Status=Failed?"검증 실패":Audit.Warnings.Count>0?"검토 필요":"검사 통과";
    Report.Save(this);

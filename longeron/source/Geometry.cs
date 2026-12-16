@@ -134,6 +134,9 @@ class Solid {
 }
 class Span {
  public double A,B,T,U;public string Tag;public Face Src;
+ // These are geometry invariants, not user-supplied face classifications.
+ // Extending either land to the new shoulder must not make its height editable.
+ public bool RectifiedLand,RectifiedFloor;
  public Span(double a,double b,double t,double u,string tag="",Face f=null){A=a;B=b;T=t;U=u;Tag=tag;Src=f;}
  public double H(double x){return G.Mix(T,U,(x-A)/(B-A));}
  public bool Flat{get{return G.Eq(T,U);}}
@@ -145,20 +148,30 @@ class Span {
  public static bool IsProtected(string role){return FixedArea.IsMatch(role??"")||Relief.IsMatch(role??"");}
  public bool Locked{get{return FixedArea.IsMatch(Tag??"");}}
  public bool Protected{get{return IsProtected(Tag);}}
+ // Preserve inferred floors on the reconstructed solid only. The measured
+ // source profile and its user-defined face names remain unchanged.
+ public string SolidTag{get{return RectifiedFloor&&!Protected?"LIGHT_WEIGHTING":Tag;}}
  public bool AssemblyStep{get{return !Protected&&AssemblyRole.IsMatch(Tag??"");}}
  public Span Copy(){return (Span)MemberwiseClone();}
 }
 class Wing {
- public V D,N; public double M,Tip; // positive thickness is toward N. y=-M*t at the miter.
+ public V D,N; public double M,Tip,RootOffset; // positive thickness is toward N. y=-RootOffset-M*t at the root.
  public List<Span> Profile=new List<Span>(),Widths=new List<Span>();
  public bool Contact{get{return Profile.Any(p=>p.Locked);}}
  public Span At(double x){return Profile.First(p=>x>=p.A-G.E&&x<=p.B+G.E);}
  public double W(double x){return Widths.First(p=>x>=p.A-G.E&&x<=p.B+G.E).H(x);}
- public double AreaAt(double x,double t){return t*(W(x)+(M+Tip)*t*.5);}
+ double Section(double width,double t){return t*(width+RootOffset+(M+Tip)*t*.5);}
+ public double AreaAt(double x,double t){return Section(W(x),t);}
  public double Integrate(double a,double b,Func<double,double> h){
-  var xs=G.Dist(Widths.Select(w=>w.A).Where(x=>x>a&&x<b).Concat(new[]{a,b}));double vol=0;
-  for(int i=1;i<xs.Count;i++){double l=xs[i-1],r=xs[i],mid=(l+r)*.5;
-   vol+=(r-l)*(AreaAt(l,h(l))+4*AreaAt(mid,h(mid))+AreaAt(r,h(r)))/6;
+  // Width and thickness are linear on each piece. Their product and the
+  // miter correction are quadratic, so Simpson's rule integrates them exactly.
+  // Do not snap the moving bisection limit to a nearby width knot.
+  double vol=0;
+  foreach(var width in Widths){
+   double l=Math.Max(a,width.A),r=Math.Min(b,width.B);
+   if(r<=l)continue;
+   double mid=(l+r)*.5;
+   vol+=(r-l)*(Section(width.H(l),h(l))+4*Section(width.H(mid),h(mid))+Section(width.H(r),h(r)))/6;
   }return vol;
  }
  // Removing a level must remove its artificial cuts as well. A true width
@@ -171,6 +184,7 @@ class Wing {
       (!profile||a.Tag==b.Tag||(!a.Protected&&!b.Protected&&a.AssemblyStep==b.AssemblyStep))&&
       G.Eq(G.Mix(a.T,b.U,(a.B-a.A)/(b.B-a.A)),a.U)){
     a.B=b.B;a.U=b.U;a.Src=null;
+    a.RectifiedLand|=b.RectifiedLand;a.RectifiedFloor|=b.RectifiedFloor;
     if(profile&&a.Tag!=b.Tag)a.Tag=a.AssemblyStep?"ASM_STEP":"MERGED";
    }else spans[count++]=b;
   }
@@ -194,14 +208,14 @@ partial class Model {
  public double Vol{get{return W.Sum(w=>w.Profile.Sum(p=>w.Integrate(p.A,p.B,p.H)))+Ribs.Sum(r=>r.Body.Vol);}}
  public Solid Make(int i,double a,double b,string suffix){
   Wing w=W[i];Solid s=new Solid("F"+(i+1)+suffix);var xs=G.Dist(w.Widths.Concat(w.Profile).Select(p=>p.A).Where(x=>x>a+G.E&&x<b-G.E).Concat(new[]{a,b}));
-  Func<double,double,V> root=(x,t)=>Point(x,i,-w.M*t,t),tip=(x,t)=>Point(x,i,w.W(x)+w.Tip*t,t);
+  Func<double,double,V> root=(x,t)=>Point(x,i,-w.RootOffset-w.M*t,t),tip=(x,t)=>Point(x,i,w.W(x)+w.Tip*t,t);
   Action<double,double,double,V> end=(x,t,u,n)=>s.Add("END",n,root(x,t),tip(x,t),tip(x,u),root(x,u));
   double prev=0;
   for(int j=1;j<xs.Count;j++){
    double l=xs[j-1],r=xs[j];var p=w.At((l+r)*.5);double t=p.H(l),u=p.H(r);
    if(!G.Eq(t,prev))end(l,prev,t,t>prev?-A:A);
    s.Add("INNER",-w.N,root(l,0),tip(l,0),tip(r,0),root(r,0));
-   s.Add(p.Tag,w.N,root(l,t),tip(l,t),tip(r,u),root(r,u));
+   s.Add(p.SolidTag,w.N,root(l,t),tip(l,t),tip(r,u),root(r,u));
    s.Add("MITER",-w.D,root(l,0),root(l,t),root(r,u),root(r,0));
    s.Add("TIP",w.D,tip(l,0),tip(l,t),tip(r,u),tip(r,0));prev=u;
   }
@@ -209,8 +223,12 @@ partial class Model {
  }
  public List<Solid> Build(List<double> xs=null){
   var ss=new List<Solid>();if(xs==null)xs=new List<double>{0,L};
-  for(int i=0;i<2;i++)for(int j=1;j<xs.Count;j++)ss.Add(Make(i,xs[j-1],xs[j],"_S"+j));
-  ss.AddRange(Ribs.Select(r=>r.Body));
+  if(Joined){
+   for(int j=1;j<xs.Count;j++)ss.Add(MakeJoined(xs[j-1],xs[j],j));
+  }else{
+   for(int i=0;i<2;i++)for(int j=1;j<xs.Count;j++)ss.Add(Make(i,xs[j-1],xs[j],"_S"+j));
+  }
+  ss.AddRange(Ribs.Where(r=>!attached.Contains(r)).Select(r=>r.Body));
   G.Require(Math.Abs(ss.Sum(s=>s.Vol)-Vol)<Math.Max(1e-4,Vol*1e-7),"재구성 체적과 적분 결과 불일치");return ss;
  }
 }

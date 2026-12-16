@@ -61,13 +61,15 @@ class CheckReport {
  public List<string> Sections=new List<string>{"station_start_mm,end_mm,x_mm,F1_original_mm,F1_final_mm,F2_original_mm,F2_final_mm,axial_original_mm2,axial_final_mm2,delta_percent"};
  static double Skin(Model m,bool contacts){
   double total=0;
-  foreach(var w in m.W)foreach(var q in w.Profile){
-   string n=q.Tag.ToUpperInvariant();
+  for(int i=0;i<2;i++)foreach(var q in m.W[i].Profile){
+   var w=m.W[i];var neighbor=m.W[1-i];
+   string n=(q.Tag??"").ToUpperInvariant();
    if(contacts&&!(n.Contains("CONTACT")||n.Contains("THERM")||n.Contains("INTERFACE")||n.Contains("접촉")||n.Contains("방열")))continue;
-   var xs=G.Dist(w.Widths.Select(p=>p.A).Where(t=>t>q.A&&t<q.B).Concat(new[]{q.A,q.B}));
+   var xs=G.Dist(w.Widths.Concat(neighbor.Profile).Select(p=>p.A).Where(t=>t>q.A&&t<q.B).Concat(new[]{q.A,q.B}));
    for(int j=1;j<xs.Count;j++){
     double a=xs[j-1],b=xs[j],t=q.H(a),u=q.H(b);
-    total+=Math.Sqrt((t-u)*(t-u)+(b-a)*(b-a))*(w.W(a)+w.W(b)+(w.M+w.Tip)*(t+u))*.5;
+    var other=neighbor.At((a+b)*.5);
+    total+=Math.Sqrt((t-u)*(t-u)+(b-a)*(b-a))*(m.OuterWidth(i,a,t,other.H(a))+m.OuterWidth(i,b,u,other.H(b)))*.5;
    }
   }return total;
  }
@@ -103,6 +105,13 @@ static class Report {
    r.WriteLine("<header><b>LONGERON &nbsp; / &nbsp; "+E(j.Status)+"</b><h1>형상 및 QUAD 메시 검증</h1>"+E(Path.GetFileName(cfg.Input))+" &nbsp; · &nbsp; "+DateTime.Now.ToString("yyyy-MM-dd HH:mm")+" &nbsp; · &nbsp; "+Job.Stages[cfg.Stage]+"까지</header>");
    r.WriteLine("<p>축 벡터 ["+o.A+"] &nbsp; · &nbsp; 원점 ["+o.O+"]<br>길이 "+Num(m.L)+" mm &nbsp; · &nbsp; 단면 "+Num(m.Angle)+"° &nbsp; · &nbsp; 플랜지 2개 &nbsp; · &nbsp; 수직 보강재 "+m.Ribs.Count+"개</p>");
    r.WriteLine("<section><div>직각화<strong>"+au.Ramps+"곳</strong></div><div>단차 통합<strong>"+au.Merges+"곳</strong></div><div>전체 체적 변화<strong>"+Num(G.Pct(o.Vol,m.Vol))+"%</strong></div></section>");
+   if(au.Transitions.Count>0){
+    r.WriteLine("<h2>3D 솔리드 직각화</h2><p><a href='02_rectified.step'>직각화 솔리드 STEP</a> · <a href='rectification.csv'>구간별 체적 검사</a>"+
+     (File.Exists(j.PathOf("reopened_solid.csv"))?" · <a href='reopened_solid.csv'>PRT 재개방 검사</a>":"")+"</p>");
+    r.WriteLine("<table><tr><th>단면</th><th>원래 경사 구간 (mm)</th><th>수직면 (mm)</th><th>두께 (mm)</th><th>기존 체적 (mm³)</th><th>직각화 체적 (mm³)</th></tr>");
+    foreach(var t in au.Transitions)r.WriteLine("<tr><td>F"+(t.Wing+1)+"</td><td>"+Num(t.Start)+" ~ "+Num(t.End)+"</td><td>"+Num(t.X)+"</td><td>"+Num(t.Left)+" → "+Num(t.Right)+"</td><td>"+Num(t.Before)+"</td><td>"+Num(t.After)+"</td></tr>");
+    r.WriteLine("</table>");
+   }
    if(cfg.Python)r.WriteLine("<p><a href='idealizer.html'>3.7 정리 결과와 원본 대비 체적 변화</a> · 아래의 입력 솔리드는 3.7 정리 후 형상입니다.</p>");
    if(j.Shell!=null){
     r.WriteLine("<p>최대 조립 단차 "+Num(cfg.StepLimit)+" mm · 공통 셸 분할 위치 "+j.Shell.Plan.Count+"개 · 4변 셸 면 "+j.Shell.Patches.Count+"개</p>");

@@ -15,7 +15,7 @@ internal class RailPart {
  public List<Tuple<int,double,double,string>> KeptSteps=new List<Tuple<int,double,double,string>>();
  public List<Solid> Idealized;
  internal string Fingerprint;
- public string Master,Name,OriginalStatus,Source,Detail,Info,Reason="",Outcome="",Note="",Work,Prt,Fem;
+ public string Master,Name,OriginalStatus,Source,Detail,Info,Reason="",Outcome="",Note="",Work,Prt,Fem,Rectified;
  public bool Error,Ready;
  public string ComponentDir{get{return Path.IsPathRooted(Master)?Path.GetDirectoryName(Master):"";}}
  public bool Named{get{return Regex.IsMatch(Name+" "+Path.GetFileName(Master??"")+" "+Path.GetFileName(Source??""),"rail|longeron|longern",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);}}
@@ -162,7 +162,7 @@ partial class Job {
   RunParts(queue,"ok");
  }
  void RunParts(List<RailPart> queue,string priorStatus){
-  string unit=Cfg.CleanupMode==Settings.Chain?"PRT":Cfg.CleanupMode==Settings.Batch?"PRT + FEM":"FEM";
+  string unit=Cfg.SolidOnly?"직각화 솔리드":Cfg.CleanupMode==Settings.Chain?"PRT":Cfg.CleanupMode==Settings.Batch?"PRT + FEM":"FEM";
   Status="형상 분석 중";WaitingForIdealizer=true;
   try{
    WriteAssembly();
@@ -248,10 +248,17 @@ partial class Job {
    job.Start=job.Final=m;
    p.Orientation=m;
    job.Export(0,source);
-   job.Compute(job.Cfg);
+   job.Compute(job.Cfg,()=>PublishRectified(job,p));
+   if(Cfg.SolidOnly){
+    G.Require(HasData(p.Rectified),"직각화 PRT 재개방 검증 기록이 없습니다.");
+    p.Ready=true;
+    Mark(p,job.Audit.Warnings.Count>0?"저장 · 검토":"저장","직각화 솔리드 · 수직면 "+job.Audit.Transitions.Count+"곳");
+    return;
+   }
   }else{
    if(!selected&&!p.Named){Mark(p,"비대상 · 확인 가능",rejected);return;}
    p.Reason=selected?"직접 선택":"이름 보완 · rail / longeron";
+   if(Cfg.SolidOnly){Mark(p,"형상 검토","두께 전이부 인식 실패 • "+rejected,true);return;}
    if(!job.Prismatic(source)){Mark(p,"형상 검토","지원 단면 확인 실패 • "+rejected,true);return;}
   }
   G.Require(job.Shell!=null&&job.Mesh==null&&!job.Failed,"이상화한 분할 면 생성 실패");
@@ -284,6 +291,27 @@ partial class Job {
    p.Ready=true;
    Mark(p,job.Audit.Warnings.Count>0||p.KeptSteps.Count>0?"저장 · 검토":"저장","분할 면 "+job.Shell.Patches.Count+"개 · "+p.ReferenceSummary+(p.KeptSteps.Count>0?" · 보존 "+p.KeptSteps.Count+"곳":""));
   }
+ }
+ void PublishRectified(Job job,RailPart part){
+  G.Require(!stopRequested,"직각화 저장 중지 요청");
+  string staged=job.PathOf("rectified.prt"),poly=job.PathOf("rectified.poly");
+  job.InvokeNX("rectify");
+  G.Require(HasData(staged)&&HasData(poly)&&HashFile(staged)!=HashFile(part.Source),
+    "재개방한 직각화 솔리드 또는 경계 정보가 없습니다.");
+  var reopened=Solid.Read(poly);
+  SolidProof.MatchBodies(job.Scenes[1],reopened);
+  var records=SolidProof.Inspect(job.Start,job.Squared,job.Scenes[0],reopened,job.Audit.Transitions);
+  File.WriteAllLines(job.PathOf("reopened_solid.csv"),records,G.Utf);
+  G.Require(!stopRequested,"직각화 저장 중지 요청");
+  // Use the original component stem, not an NX-generated intermediate part name.
+  string stem=Path.GetFileNameWithoutExtension(part.Master);
+  for(int n=1;;n++){
+   string suffix=n==1?"":"_"+n.ToString(G.CI);
+   string path=Path.Combine(OutputDir,stem+suffix+"_rectified.prt");
+   if(File.Exists(path)||Directory.Exists(path))continue;
+   File.Move(staged,path);part.Rectified=path;break;
+  }
+  job.Log("직각화 솔리드 재개방 검사 통과 · 수직면 "+job.Audit.Transitions.Count+"곳   "+part.Rectified);
  }
  string AvailablePath(string input,bool fem){
   string name=Path.GetFileNameWithoutExtension(input);
@@ -338,11 +366,11 @@ partial class Job {
   return "=+-@".Contains(text.TrimStart().FirstOrDefault())?"'"+text:text;
  }
  void WriteAssembly(){
-  var csv=new List<string>{"번호,원본 PRT,3.7 처리,선정 이유,판정,결과 PRT,결과 FEM,노드,QUAD,상세"};
+  var csv=new List<string>{"번호,원본 PRT,3.7 처리,선정 이유,판정,결과 PRT,결과 FEM,노드,QUAD,상세,직각화 PRT"};
   using(var w=new StreamWriter(PathOf("report.html"),false,G.Utf)){
-   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.4.1 · 부품별 결과</title>
+   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.5 · 부품별 결과</title>
 <style>body{font:15px/1.65 'Malgun Gothic',sans-serif;background:#eff3f6;color:#153249}main{max-width:1200px;margin:2em auto;background:white;padding:32px}a,b{color:#006d66}header{border-bottom:2px solid #087975}th,td{text-align:left;vertical-align:top;padding:12px;border-bottom:1px solid #dae6eb;overflow-wrap:anywhere}th{background:#e7f2f4}table{width:100%;border-collapse:collapse}small{color:#46687b}strong{color:#af3e28}</style><main>");
-   w.WriteLine("<header><b>LONGERON 2.4.1</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
+   w.WriteLine("<header><b>LONGERON 2.5</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
    w.WriteLine("<p><a href='../'>결과 폴더</a> &nbsp; <a href='assembly.csv'>부품별 CSV</a> &nbsp; "+LocalLink(PathOf("idealizer.html"),"원본 처리 기록")+" &nbsp; <a href='run.log'>실행 로그</a></p>");
    w.WriteLine(Cfg.CleanupMode==Settings.FemOnly?"<p>이상화 PRT에서 분할 면을 읽어 QUAD 메시와 접합을 검사합니다.</p>":
                Cfg.Targets!=null?"<p>선택한 부품 "+Cfg.Targets.Length+"개의 형상과 체적을 확인하고 이상화합니다.</p>":
@@ -351,15 +379,15 @@ partial class Job {
     w.WriteLine("<p>최대 조립 단차 "+G.F(Cfg.StepLimit)+" mm · 셸 기준면 "+new[]{"Inner Surface","Mid Surface","Auto"}[Cfg.Reference]+"</p>");
    w.WriteLine("<table><tr><th>번호</th><th>설계 부품</th><th>선정 근거</th><th>판정과 상세</th><th>결과</th></tr>");
    foreach(var p in Parts){
-    csv.Add(G.Csv(p.Id,Safe(p.Master),Safe(p.OriginalStatus),Safe(p.Reason),Safe(p.Outcome),Safe(p.Prt),Safe(p.Fem),p.Nodes,p.Quads,Safe(p.Note)));
+    csv.Add(G.Csv(p.Id,Safe(p.Master),Safe(p.OriginalStatus),Safe(p.Reason),Safe(p.Outcome),Safe(p.Prt),Safe(p.Fem),p.Nodes,p.Quads,Safe(p.Note),Safe(p.Rectified)));
     string tag=p.Error?"strong":"b";
     string details=p.Work==null?"":LocalLink(Path.Combine(p.Work,"report.html"),"형상 검사")+LocalLink(Path.Combine(p.Work,"fem.html"),"메시 검사")+LocalLink(Path.Combine(p.Work,"NX.log"),"NX 기록");
-    if(p.Work!=null)details+=LocalLink(Path.Combine(p.Work,"kept_steps.csv"),"보존 위치")+LocalLink(Path.Combine(p.Work,"shell_planes.csv"),"분할 평면")+LocalLink(Path.Combine(p.Work,"thickness.csv"),"국부 두께");
+    if(p.Work!=null)details+=LocalLink(Path.Combine(p.Work,"reopened_solid.csv"),"솔리드 재개방 검사")+LocalLink(Path.Combine(p.Work,"kept_steps.csv"),"보존 위치")+LocalLink(Path.Combine(p.Work,"shell_planes.csv"),"분할 평면")+LocalLink(Path.Combine(p.Work,"thickness.csv"),"국부 두께");
     string kept=p.KeptSteps.Count==0?"":"<details open><summary>보존한 영역 "+p.KeptSteps.Count+"곳</summary>"+
       string.Join("<br>",p.KeptSteps.Take(10).Select(t=>"F"+(t.Item1+1)+"  "+G.F(t.Item2)+" ~ "+G.F(t.Item3)+" mm · "+H(t.Item4)))+"</details>";
-    w.WriteLine("<tr><td>"+p.Id+"</td><td title='"+H(p.Master)+"'>"+H(Path.GetFileName(p.Master))+"<br><small>"+H(p.OriginalStatus)+"</small></td><td>"+H(p.Reason)+"</td><td><"+tag+">"+H(p.Outcome)+"</"+tag+"><br>"+H(p.Note)+kept+"</td><td>"+LocalLink(p.Prt,"PRT")+LocalLink(p.Fem,"FEM")+details+LocalLink(p.Detail,"정리 CSV")+"</td></tr>");
+    w.WriteLine("<tr><td>"+p.Id+"</td><td title='"+H(p.Master)+"'>"+H(Path.GetFileName(p.Master))+"<br><small>"+H(p.OriginalStatus)+"</small></td><td>"+H(p.Reason)+"</td><td><"+tag+">"+H(p.Outcome)+"</"+tag+"><br>"+H(p.Note)+kept+"</td><td>"+LocalLink(p.Rectified,"직각화 3D PRT")+LocalLink(p.Prt,"이상화 PRT")+LocalLink(p.Fem,"FEM")+details+LocalLink(p.Detail,"정리 CSV")+"</td></tr>");
    }
-   w.WriteLine("</table><p>이상화 PRT에 분할한 셸 면을 저장합니다. 구버전 PRT의 면 분할은 FEM 계산에만 적용합니다. 해석 전 단위와 재질, 두께, 오프셋 및 경계조건을 확인하세요.</p></main></html>");
+   w.WriteLine(Cfg.SolidOnly?"</table><p>직각화 직후의 솔리드만 저장했습니다. 조립용 단차 통합, 면 분할과 FEM은 수행하지 않았습니다.</p></main></html>":"</table><p>이상화 PRT에 분할한 셸 면을 저장합니다. 구버전 PRT의 면 분할은 FEM 계산에만 적용합니다. 해석 전 단위와 재질, 두께, 오프셋 및 경계조건을 확인하세요.</p></main></html>");
   }
   File.WriteAllLines(PathOf("assembly.csv"),csv,G.Utf);
  }

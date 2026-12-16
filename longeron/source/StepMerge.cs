@@ -36,7 +36,8 @@ partial class Model {
    return;
   }
   string keep=null;
-  if(depth>cfg.StepLimit+1e-8)keep="법선 거리 "+G.F(depth)+" mm · 한계 "+G.F(cfg.StepLimit)+" mm 초과";
+  if(p.GetRange(first,last-first+1).Any(s=>s.RectifiedLand&&!G.Eq(s.T,outer)))keep="직각화 기준 평면";
+  else if(depth>cfg.StepLimit+1e-8)keep="법선 거리 "+G.F(depth)+" mm · 한계 "+G.F(cfg.StepLimit)+" mm 초과";
   else if(Ribs.Any(r=>a<=r.X+r.T*.5+G.E&&b>=r.X-r.T*.5-G.E))keep="수직 보강재 접합 구간";
   else if(!tagged){
    // An unnamed depression is accepted only between two matching, wider
@@ -62,14 +63,16 @@ partial class Model {
    var w=m.W[i];w.Simplify();
    if(!cfg.Replace||cfg.StepLimit==0)continue;
    var p=w.Profile;
-   Func<int,bool> eligible=j=>j>=0&&j<p.Count&&Landing(w,p[j])&&!p[j].Protected;
+   // The short, shallow interval left by two squared ramps can otherwise
+   // look exactly like an assembly seat. Keep it out of both candidate scans.
+   Func<int,bool> eligible=j=>j>=0&&j<p.Count&&Landing(w,p[j])&&!p[j].Protected&&!p[j].RectifiedFloor;
    // Explicit marks describe a local set, even if a raised boss elsewhere
    // on the same flange is higher. Never use the opposite wing as a datum.
    var treated=new bool[p.Count];
    for(int j=0;j<p.Count;j++){
     var s=p[j];
-    if(s.Protected){
-     KeepStep(audit,i,s,s.T,s.Locked?"체결·방열·보강 등 보호면":"경량화 보호면",false);continue;
+    if(s.Protected||s.RectifiedFloor){
+     KeepStep(audit,i,s,s.T,s.Locked?"체결·방열·보강 등 보호면":s.RectifiedFloor?"직각화된 경량화 바닥면":"경량화 보호면",false);continue;
     }
     if(!Landing(w,s)){
      KeepStep(audit,i,s,s.U,"평행 기준면을 확정할 수 없는 경사",true);continue;

@@ -209,6 +209,7 @@ static class Tests {
  }
  static void Main(){
   ProfileTests();PrismaticTests();SplitTests.Run(Is);ShellTests.Run(Is);
+  RectifyTests.Run(Is);SolidProofTests.Run(Is);RecognitionTests.Run(Is);
   Action<string> quiet=s=>{};
   var audit=new Audit{Log=quiet};
   var cfg=new Settings();Directory.CreateDirectory("tests");

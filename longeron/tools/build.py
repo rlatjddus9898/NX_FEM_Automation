@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT/'dist'
 ALIAS = 'Longeron.exe'
 KIT = 'Longeron_TestKit.zip'
-VERSION = '2.4.1'
+VERSION = '2.5'
 SMALL = f'Longeron_{VERSION}_Windows.zip'
 EXE = f'Longeron_{VERSION}.exe'
 JOURNAL = 'NX_Assy_37.py'
@@ -25,7 +25,7 @@ JOURNAL_SHA = '48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03'
 OUTPUTS = (EXE, ALIAS, SMALL, KIT)
 EXAMPLES = ('source.poly','00_source.step','02_rectified.step','03_replaced.step',
             '04_split.step','05_sheets.step','06_longeron.bdf','sections.csv',
-            'interfaces.csv','mating.txt','nx_mesh.txt','shell_regions.csv','shell_planes.csv','thickness.csv','kept_steps.csv','stations.csv','changes.csv','quality.csv')
+            'interfaces.csv','mating.txt','nx_mesh.txt','shell_regions.csv','shell_planes.csv','thickness.csv','kept_steps.csv','rectification.csv','stations.csv','changes.csv','quality.csv')
 
 
 def sha(data):
@@ -36,7 +36,7 @@ def inputs():
     # Package only distribution sources, scripts, curated test records and documentation.
     patterns = ['README.txt','README.md','source/*.cs','source/*.cmd','source/Bridge.vb',
                 'source/Longeron.ico','source/Selection.py','source/'+JOURNAL,'checks/*.txt','checks/*.csv',
-                'checks/*.png','checks/ui.log','checks/scripts/*.py','checks/scripts/*.cs',
+                'checks/*.png','checks/solid_2.5/*.step','checks/solid_2.5/*.poly','checks/ui.log','checks/scripts/*.py','checks/scripts/*.cs',
                 'checks/preview/00000001.[abc]','checks/preview/review.nxcmp','docs/*.txt','tools/build.py']
     result = {}
     for pattern in patterns:
@@ -105,10 +105,10 @@ def compile_app(files, tmp):
         command(tmp,*base,'-target:winexe','-win32icon:src/Longeron.ico','-platform:anycpu',
                 '-optimize+','-out:'+EXE,'-resource:src/Bridge.vb,Bridge.vb',
                 '-resource:src/'+JOURNAL+','+JOURNAL,'-resource:src/Selection.py,Selection.py',*cs)
-        command(tmp,*base,'-target:exe','-main:Longeron.Tests','-out:Tests.exe',*cs,'src/Tests.cs','src/ShellTests.cs','src/SplitTests.cs')
+        command(tmp,*base,'-target:exe','-main:Longeron.Tests','-out:Tests.exe',*cs,*('src/'+p.name for p in sorted(src.glob('*Tests.cs'))))
         report = command(tmp,'mono','Tests.exe')
     passed = re.search(r'PASS: (\d+) checks',report)
-    check(passed and int(passed[1])>=172,'Incomplete core test run')
+    check(passed and int(passed[1])>=200,'Incomplete core test run')
     env = dict(os.environ,LONGERON_TEST_EXE=str(exe))
     tests = command(ROOT,sys.executable,'checks/scripts/test_idealize.py',env=env)
     check('Ran 11 tests' in tests and 'OK' in tests,'3.7 checks failed')
@@ -136,7 +136,7 @@ def verify(files, dest):
     check((dest/ALIAS).read_bytes()==exe,'Compatibility EXE mismatch')
     offset=int.from_bytes(exe[60:64],'little')
     check(exe[:2]==b'MZ' and exe[offset:offset+4]==b'PE\0\0','Windows PE header')
-    major,minor,patch=map(int,VERSION.split('.'))
+    major,minor,patch=(list(map(int,VERSION.split('.')))+[0])[:3]
     version=(major<<16)|minor
     # VS_FIXEDFILEINFO signature, structure version, file version and product version.
     check(struct.pack('<6I',0xFEEF04BD,0x10000,version,patch<<16,version,patch<<16) in exe,'Windows version mismatch')
