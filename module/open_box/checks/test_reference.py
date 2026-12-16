@@ -61,8 +61,12 @@ class Parts:
         return status(self.failures.get((stage, self.LoadOptions.ComponentLoadMethod)))
 
     def OpenDisplay(self, path):
-        self.Work = NS(Tag=1, FullPath=path, IsFullyLoaded=True, IsModified=False,
-                       Close=lambda *args: self.closed.append(path))
+        # This double models completed closes. test_duplicate_open also
+        # covers NX retaining the document despite a successful Close call.
+        def close(*args):
+            self.closed.append(path)
+            self.Work = None
+        self.Work = NS(Tag=1, FullPath=path, IsFullyLoaded=True, IsModified=False, Close=close)
         return self.Work, self.observe('open')
 
     def EnsurePartsLoadedFully(self, parts, deep):

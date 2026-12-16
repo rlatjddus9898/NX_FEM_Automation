@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 3.9.6 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 3.9.7 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,9 +12,10 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.6 호환 파일명
-VERSIONED_EXE = "NX_Module_3.9.6.exe"
-OLD_EXES = {"NX_Module_3.9.5.exe": "NX Module 3.9.5",
+EXE = "NX_Module_37.exe"  # 기존 버전과 3.9.7 호환 파일명
+VERSIONED_EXE = "NX_Module_3.9.7.exe"
+OLD_EXES = {"NX_Module_3.9.6.exe": "NX Module 3.9.6",
+            "NX_Module_3.9.5.exe": "NX Module 3.9.5",
             "NX_Module_3.9.4.exe": "NX Module 3.9.4",
             "NX_Module_3.9.3.exe": "NX Module 3.9.3",
             "NX_Module_3.9.2.exe": "NX Module 3.9.2",
@@ -24,9 +25,10 @@ OLD_EXES = {"NX_Module_3.9.5.exe": "NX Module 3.9.5",
             "NX_Module_3.8.0.exe": "NX Module 3.8.0",
             "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
 EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
-RELEASE_SHA256 = "91072326c22e48e90ca7dfb0ea2fc7b3b3f6fee89b8c24f9f7e5347da8ec7f93"
+RELEASE_SHA256 = "b81365b426339d8f41802982f2d4568032472685a21427b6ebf34b6eb685eb33"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 3.9.6",
+    RELEASE_SHA256: "NX Module 3.9.7",
+    "91072326c22e48e90ca7dfb0ea2fc7b3b3f6fee89b8c24f9f7e5347da8ec7f93": "NX Module 3.9.6",
     "12d706e1c0500ec7d73ac20195e2ca84ad29094b1e4fda0970d22a88af6e3d38": "NX Module 3.9.5",
     "4ef52cd1092e1bd969720b1cd7eabe7ddbbc8a0a7ef504478fb767487bb0527b": "NX Module 3.9.4",
     "247a3f05fa066d2a42fd8e0bd182da1b58fc9a74598f417af12aca9713d13b92": "NX Module 3.9.3",
@@ -168,7 +170,7 @@ def inspect_run(exe, source):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 3.9.6 및 이전 버전 동일 폴더 검사")
+    print("NX Module 3.9.7 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")

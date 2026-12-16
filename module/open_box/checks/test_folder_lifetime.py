@@ -48,6 +48,7 @@ class TestFolderLifetime(unittest.TestCase):
         prior = ([self.folder + '_old', self.folder, self.folder + '_library'], [True, False, False])
         self.opts = fixture.parts.LoadOptions = Options(prior)
         self.events = []
+        self.cwd = set()
         fixture.parts.clear()
         fixture.parts.SetDisplay(fixture.document(99, str(fixture.source.parent / 'previous.prt')))
         fixture.parts.OpenDisplay = self.open_display
@@ -62,6 +63,7 @@ class TestFolderLifetime(unittest.TestCase):
     def record(self, event):
         # Observe first, assert after the call. NX cleanup catches exceptions.
         self.events.append((event, self.opts.snapshot()))
+        self.cwd.add(Path.cwd())
 
     def watched(self, event, fn):
         def call(*args):
@@ -90,17 +92,23 @@ class TestFolderLifetime(unittest.TestCase):
 
     def execute(self):
         self.events.clear()
+        self.cwd.clear()
+        origin = Path.cwd()
         prior = self.opts.snapshot()
         try:
             return self.job.execute()
         finally:
             self.assertEqual(self.opts.snapshot(), prior)
+            self.assertEqual(Path.cwd(), origin)
 
     def assert_scope(self, required):
+        self.assertEqual(self.cwd, {Path(self.folder)})
         self.assertTrue(set(required) <= {event for event, _ in self.events}, self.events)
         for event, state in self.events:
             self.assertEqual((state[0], state[1][:1]), ('search', (self.folder,)), event)
             self.assertEqual(state[1].count(self.folder), 1, event)
+            self.assertNotIn(self.folder + '_library', state[1], event)
+            self.assertNotIn(self.folder + '_old', state[1], event)
             self.assertFalse(state[3], event)
 
     def test_folder_retained_through_approval_save_reopen_and_cleanup(self):
@@ -127,6 +135,44 @@ class TestFolderLifetime(unittest.TestCase):
             self.execute()
         self.assert_scope(('open ASSY', 'choose', 'CreateFem', 'failed reopen', 'close IP'))
         self.assertFalse(self.job.final.exists())
+
+    def test_outside_part_is_not_substituted_for_missing_local_member(self):
+        master=self.job.master
+        bad=Path(self.folder).parent/'archive'/'foreign.prt'
+        c=NS(Tag=451,DisplayName='outer',Prototype=NS(FullPath=str(bad),IsFullyLoaded=True),
+             GetChildren=lambda:[],IsSuppressed=False)
+        master.ComponentAssembly.RootComponent=NS(GetChildren=lambda:[c])
+        with self.assertRaisesRegex(RuntimeError,'foreign.prt'):
+            self.execute()
+        self.assertFalse(self.job.ipath.exists())
+        self.assertFalse(self.job.final.exists())
+
+    def test_log_saved_next_to_assy_with_first_cause_and_no_overwrite(self):
+        nx=self.job.nx
+        report=self.job.report
+        report.row('최초 오류','NX 641044 · missing.prt')
+        result=dict(state='error',message='NX 1020004')
+        log=Path(nx._save_run_log(report,result))
+        self.assertEqual(log.parent, self.job.source.parent)
+        self.assertIn(log.name, result['message'])
+        before=log.read_bytes()
+        self.assertIn('NX 641044 · missing.prt', before.decode('utf-8-sig'))
+        self.assertIn('NX 1020004', before.decode('utf-8-sig'))
+        self.assertNotEqual(log,Path(nx._save_run_log(report,dict(state='ok',message='성공'))))
+        self.assertEqual(log.read_bytes(),before)
+        self.assertEqual(self.job.source.read_bytes(),b'master')
+
+    def test_log_follows_new_assy_after_reset_and_cancel_writes_nothing(self):
+        other=self.job.source.parent/'C'/'새 조립품.prt'
+        other.parent.mkdir()
+        report=self.job.report
+        report.restart(str(other))
+        nx=self.job.nx
+        self.assertIsNone(nx._save_run_log(report,dict(state='cancel')))
+        self.assertFalse(list(other.parent.iterdir()))
+        log=Path(nx._save_run_log(report,dict(state='error',message='실패')))
+        self.assertEqual(log.parent,other.parent)
+        self.assertTrue(log.name.startswith('새 조립품_NX_Module_'))
 
     def test_reset_at_selection_restores_prior_options(self):
         def reset(*args):
