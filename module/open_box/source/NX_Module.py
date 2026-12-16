@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 3.9.2 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 3.9.3 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One saved assembly -> one native Idealized Part -> one native 2D CQUAD4 shell FEM.
-Run NX_Module_3.9.2.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_3.9.3.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -648,7 +648,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 3.9.2  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 3.9.3  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1280,7 +1280,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 3.9.2'
+TITLE = 'NX Module 3.9.3'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -2050,6 +2050,21 @@ def _opening(views,lo,hi,spans):
             scores.append((gap/(OUTLINE_SAMPLES*.64)**2,-length,sign,a))
     score,_,sign,a=max(scores)
     if score<.08:
+        # Two thick sides may leave only a narrow slot. A repeated section
+        # with one flat base and one recessed face still identifies the open
+        # direction. Do not turn that housing onto its shortest side.
+        start,end=spans[a]
+        length=end-start
+        sections=collections.Counter()
+        for hits in _central(views[a],a):
+            if len(hits)!=2:
+                continue
+            lower,upper=(hits[0]-start)/length,(end-hits[-1])/length
+            support,air=(lower,upper) if sign>0 else (upper,lower)
+            if abs(support)<.04 and air>.1:
+                sections[round(air,3)]+=1
+        if max(sections.values(),default=0)>=2*int(OUTLINE_SAMPLES*.64):
+            return a,sign,score
         # Very dense or capped parts: choose the broadest base, with the
         # principal axis pointing upwards unless a near-base flange suggests
         # the other end. Do not refuse an otherwise usable silhouette.
@@ -2067,7 +2082,7 @@ def _opening(views,lo,hi,spans):
     return a,sign,score
 
 
-def _edge_depths(rows,side,lo,hi,tol):
+def _edge_depths(rows,side,lo,hi,tol,floor=False):
     outer=[hits[0] if side<0 else hits[-1] for hits in rows]
     limit=lo if side<0 else hi
     width=hi-lo
@@ -2075,17 +2090,78 @@ def _edge_depths(rows,side,lo,hi,tol):
     level=_peak(near,tol,side=side)
     if level is None:
         level=limit
-    widths=[]
+    paired=[]
+    single=[]
     for hits in rows:
         if len(hits)<2:
             continue
         edge,inner=(hits[0],hits[1]) if side<0 else (hits[-1],hits[-2])
-        if abs(edge-level)<2*tol and tol<abs(edge-inner)<.32*width:
-            widths.append(abs(inner-edge))
-    thick=_peak(widths,tol,.16)
-    if len(widths)<max(3,.035*len(rows)):
-        thick=None
-    return level,thick
+        t=abs(edge-inner)
+        if abs(edge-level)>=2*tol or t<=tol:
+            continue
+        if floor:
+            # A ray stopped by the inside of the floor has room above it.
+            # Discard a ray through a full-height wall even with a projecting
+            # pad below the base or a taller boss above the housing.
+            if side*(inner-(hi if side<0 else lo))>tol:
+                single.append(t)
+        elif len(hits)>=4 and t<width-tol:
+            # The air gap and the opposite side confirm a real wall pair.
+            # A thick wall may occupy more than a third of the part.
+            paired.append(t)
+        elif t<width*.5:
+            # An interrupted opposite side can leave only the near wall.
+            single.append(t)
+    minimum=max(3,.035*len(rows))
+    for samples in (paired,single):
+        if len(samples)>=minimum:
+            thick=_peak(samples,tol,.16)
+            if thick is not None:
+                return level,thick
+    return level,None
+
+
+def _frame_top(mesh,axes,sides,base,rim,tol,report):
+    """Recover tall corner posts even when they fall between projection rays."""
+    spans=[sides[i+1][0]-sides[i][0] for i in (0,2)]
+    if min(spans)<=tol:
+        return rim
+    # A common plane must cover real area near all four corners, not just
+    # have a large bounding box (a rib or two diagonal bosses can do that).
+    corners=[]
+    for i,j in itertools.product((0,1),(2,3)):
+        cuts=[]
+        for k in (i,j):
+            edge=sides[k][0]
+            sign=1 if k%2==0 else -1
+            cuts.extend(((k//2,edge,sign),(k//2,edge+sign*.1*spans[k//2],-sign)))
+        corners.append(cuts)
+    areas=collections.defaultdict(lambda:[0.]*4)
+    levels={}
+    for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
+        if i%4096==0:
+            pulse(report,'네 모서리의 뼈대 높이 확인',i,mesh['triangles'],'면')
+        tri=[project(v[k:k+3],axes) for k in (0,3,6)]
+        low,high=bounds_of(tri)
+        if low[2]-rim<.5*(rim-base)-tol or high[2]-low[2]>tol:
+            continue
+        h=sum(p[2] for p in tri)/3.
+        key=round(h/tol)
+        for k,cuts in enumerate(corners):
+            poly=tri
+            for a,level,side in cuts:
+                poly=clip(poly,a,level,side)
+                if len(poly)<3:
+                    break
+            if len(poly)>=3:
+                area=.5*abs(sum(cross(delta(p,poly[0]),delta(q,poly[0]))[2]
+                                 for p,q in zip(poly[1:],poly[2:])))
+                if area>tol*tol:
+                    areas[key][k]+=area
+                    levels[key]=h
+    # Ignore specks on fillets and tiny raised lettering.
+    min_area=max(16*tol*tol,.0001*spans[0]*spans[1])
+    return max([rim]+[levels[k] for k,v in areas.items() if min(v)>=min_area])
 
 
 def rough_shell(mesh,report,wall_mm=0.,floor_mm=0.):
@@ -2099,13 +2175,13 @@ def rough_shell(mesh,report,wall_mm=0.,floor_mm=0.):
     spans=[_broad_span(views,lo,hi,a) for a in XYZ]
     up,sign,score=_opening(views,lo,hi,spans)
     if score<.08:
-        report.warn('개구부 방향이 불명확해 넓은 면을 바닥으로 가정했습니다. 승인 전 방향을 확인하세요.')
+        report.warn('개구부가 좁거나 불명확합니다. 승인 전 바닥과 개방 방향을 확인하세요.')
     # Cyclic permutation and a paired reversal keep the frame right-handed.
     order=((up+1)%3,(up+2)%3,up)
     axes=(basis[order[0]],scaled(basis[order[1]],sign),scaled(basis[up],sign))
     central=_central(views[up],up) or [h for _,h in views[up]]
     start,end=spans[up]
-    base,bottom=_edge_depths(central,-sign,start,end,tol)
+    base,bottom=_edge_depths(central,-sign,start,end,tol,floor=True)
     base*=sign
     top=hi[up] if sign>0 else -lo[up]
     height=top-base
@@ -2127,6 +2203,8 @@ def rough_shell(mesh,report,wall_mm=0.,floor_mm=0.):
             # consistent inner wall at the rim separates pads from the wall.
             if len(high)>=OUTLINE_SAMPLES//2:
                 edge,thin=_edge_depths(high,s,lo[a],hi[a],tol)
+                if thin and t is None and abs(q-edge)<=2*tol:
+                    t=thin
                 if (thin and t and (q-edge)*s>tol and
                         abs((q-s*t)-(edge-s*thin))<=2*tol):
                     q,t=edge,thin
@@ -2181,6 +2259,14 @@ def rough_shell(mesh,report,wall_mm=0.,floor_mm=0.):
         level=_peak(rim,tol,.5) if len(rim)>=8 else None
         if level is not None and level<top-tol:
             top=level
+    if score>=.08 and height>=1.5*(top-base)-tol:
+        supported=_frame_top(mesh,axes,sides,base,top,tol,report)
+        if supported>top+tol:
+            report.row('뼈대 높이','연속 턱 %.5g mm · 네 모서리 공통 높이 %.5g mm 적용'%
+                       (top-base,supported-base))
+            top=supported
+    if bottom is not None and bottom>=top-base-tol:
+        bottom=None
     if bottom is None and not floor_mm:
         estimates.append('바닥')
     z=(base,base+(floor_mm or bottom or min(fallback,.2*(top-base))),top)
@@ -2189,6 +2275,13 @@ def rough_shell(mesh,report,wall_mm=0.,floor_mm=0.):
         raise RuntimeError('벽 또는 바닥 두께가 본체 크기를 초과합니다. 입력값을 줄이거나 0으로 설정하세요.')
     if estimates:
         report.warn('두께 추정 적용 · '+', '.join(estimates)+' · 치수를 확인하고 필요하면 직접 입력하세요.')
+    def reason(manual,value):
+        return '입력' if manual else ('측정' if value is not None else '추정')
+    report.row('치수 확인','전체 높이 %.6g mm · 바닥 위 높이 %.6g mm · 바닥 %.6g mm (%s)'%
+               (z[2]-z[0],z[2]-z[1],z[1]-z[0],reason(floor_mm,bottom)))
+    report.row('벽 두께',' / '.join('벽%d %.6g mm (%s)'%
+               (i+1,abs(dims[2*i+1]-dims[2*i]),reason(wall_mm,t))
+               for i,(pos,t) in enumerate(sides)))
     report.row('외곽 판정','개방 방향 점수 %.3f · 직접 입력 벽 %g / 바닥 %g mm'%(score,wall_mm,floor_mm))
     return shell
 
@@ -2499,12 +2592,19 @@ class Runner(object):
             return tuple(p[a]+shift[a] for a in XYZ)
         blocks=shell_blocks(placed)+[(name,move(lo),move(hi)) for name,lo,hi in feet]
         grid=grid_from_blocks(placed.axes,blocks)
-        x,y,z=shell.x,shell.y,shell.z
-        info=('직사각형 Box %.5g × %.5g × %.5g mm · 사각 Foot %d개'
-              '\n네 벽 두께 %.4g / %.4g / %.4g / %.4g mm · 바닥 %.4g mm'%
-              (x[3]-x[0],y[3]-y[0],z[2]-z[0],len(feet),
-               x[1]-x[0],x[3]-x[2],y[1]-y[0],y[3]-y[2],z[1]-z[0]))
-        return grid,info
+        return grid,dimension_info(grid)
+
+
+def dimension_info(grid):
+    # The wall blocks sit on top of the floor. Their individual height
+    # is smaller than the overall frame height by exactly the floor depth.
+    box=_housing(grid)
+    x,y,z=box.x,box.y,box.z
+    return ('Box %.6g × %.6g mm · 전체 높이 %.6g mm · Foot %d개'
+            '\n바닥 두께 %.6g mm · 바닥 위 벽 높이 %.6g mm'
+            '\n벽 두께 X− / X+ / Y− / Y+   %.6g / %.6g / %.6g / %.6g mm'%
+            (x[3]-x[0],y[3]-y[0],z[2]-z[0],len(grid.blocks)-5,
+             z[1]-z[0],z[2]-z[1],x[1]-x[0],x[3]-x[2],y[1]-y[0],y[3]-y[2]))
 
 
 def require_shell(bodies):
@@ -3199,12 +3299,12 @@ def run_module(session,uf,model,src,report):
             require_shell(bodies)
             # A valid old body name alone does not rule out a stepped rim
             # or a multi-block foot. Inspect the solids before showing them.
-            read_box(ip,bodies,model,report)
+            previous=read_box(ip,bodies,model,report)
             report.saved_ip=ipath
-            info='저장된 직사각형 Box와 사각 Foot 재사용 · 새로 만들려면 기존 _i.prt와 _i.fem을 별도 보관하세요.'
+            info=dimension_info(previous)+'\n저장된 Box 재사용 · 새로 만들려면 기존 _i.prt와 _i.fem을 별도 보관하세요.'
             if viewer:
                 if readonly:
-                    info='기존 CAD 비교 전용 · 기존 FEM의 차원은 확인하지 않았습니다. 2D 재생성은 _i.fem을 별도 보관한 뒤 실행하세요.'
+                    info=dimension_info(previous)+'\n기존 CAD 비교 전용 · 새 치수를 계산하려면 _i.prt와 _i.fem을 별도 보관하세요.'
                 viewer.after(ip,uf,bodies,info)
                 if readonly:
                     return dict(state='view',ip=ipath,fem=final,message='기존 결과 비교 전용 · 2D 메시를 새로 만들려면 기존 _i.fem을 별도 보관하세요.')
@@ -3225,7 +3325,7 @@ def run_module(session,uf,model,src,report):
             report.stage('단차와 돌출부를 제외한 직사각형 Box 계산')
             grid,note=Runner(master,uf,model,root_solids,report,
                              job.get('wall_mm',0.),job.get('floor_mm',0.)).rebuild()
-            info=selected['label']+'\n'+note
+            info=note+'\n'+selected['label']
             report.row('외곽 재구성',note)
             report.stage('CAD 생성 전 2D QUAD4 접합선 검사')
             plan_mesh(grid,job['size'],report)
@@ -3324,7 +3424,7 @@ def run_module(session,uf,model,src,report):
             if os.path.isfile(final) and _native_path(_read(fem,'FullPath') or working_fem)==_native_path(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 3.9.2 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 3.9.3 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
