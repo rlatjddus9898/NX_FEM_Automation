@@ -1,13 +1,15 @@
-# Longeron 2.4
+# Longeron 2.4.1
 
-[Longeron_2.4.exe](dist/Longeron_2.4.exe) · [Longeron_2.4_Windows.zip](dist/Longeron_2.4_Windows.zip) · [실행 파일·소스·예제·검사 기록](dist/Longeron_TestKit.zip)
+[Longeron_2.4.1.exe](dist/Longeron_2.4.1.exe) · [Longeron_2.4.1_Windows.zip](dist/Longeron_2.4.1_Windows.zip) · [실행 파일·소스·예제·검사 기록](dist/Longeron_TestKit.zip)
+
+**2.4.1 수정 사항**  참조가 끊긴 부품이 섞여 있을 때 발생하던 부품 목록의 셀 형식 오류를 수정했습니다. 해당 행에는 부품명과 상태를 표시합니다. 전체 선택과 일괄 이상화에서는 제외합니다.
 
 1. **Frame_assy.prt**를 열면 왼쪽에 조립품의 하위 부품 목록이 나타납니다. 참조 폴더와 기본 저장 위치는 입력 파일이 있는 폴더입니다.
 2. **파일명을 한 번 클릭**하면 오른쪽에 해당 PRT의 입력 형상이 나옵니다. 미리보기를 바꿔도 체크 상태는 유지됩니다.
 3. 필요한 부품만 체크하고 **일괄 이상화 실행**을 누릅니다. 예를 들어 `top_rail_b.prt`와 `st_longeron.prt`만 체크하면 두 부품의 `*_i.prt`를 저장합니다. `baseframe.prt`는 그대로 둡니다.
 4. 전후 비교에서 보라색 보존 면을 확인하고 **FEM 생성**을 누릅니다. 전체 또는 한 부품을 골라 `*_i.fem`을 만들 수 있습니다. 기존 `*_i.prt`를 열면 바로 FEM을 만들 수 있습니다.
 
-[부품 선택 화면](checks/selection_2.4.png) · [설정 화면](checks/settings_2.4.png) · [이상화 전후 비교](checks/result_2.4.png)
+[부품 선택 화면](checks/selection_2.4.1.png) · [설정 화면](checks/settings_2.4.png) · [이상화 전후 비교](checks/result_2.4.png)
 화면은 예시 파일명을 적용한 모의 조립품과 합성 형상으로 촬영했습니다.
 
 ## 단차, 분할과 셸
@@ -23,8 +25,8 @@
 
 Windows, .NET Framework 4.8, NX의 CAD·CAE 및 Python·VB 저널 실행 환경이 필요합니다. 물성 기본값은 예시입니다. 실제 해석 전 단위와 물성, 두께·오프셋, 변경 체적, 접합과 경계조건을 확인하세요.
 
-[사용 안내](docs/guide.txt) · [검증 범위와 한계](docs/verification_2.4.txt) · [소스](source) · [빌드 도구](tools/build.py) · [SHA256SUMS](dist/SHA256SUMS) · [빌드 정보](dist/build.json)
+[사용 안내](docs/guide.txt) · [검증 범위와 한계](docs/verification_2.4.1.txt) · [소스](source) · [빌드 도구](tools/build.py) · [SHA256SUMS](dist/SHA256SUMS) · [빌드 정보](dist/build.json)
 
 독립 형상·메시 검사 및 모의 NX 실행을 수행했습니다. 실사용 조립품과 Windows NX에서의 저장·재개방 및 해석은 미검증입니다.
 
-[Longeron.exe](dist/Longeron.exe)는 같은 2.4 버전입니다. 이전 버전 [2.3](dist/Longeron_2.3_Windows.zip) · [2.2](dist/Longeron_2.2_Windows.zip) · [2.1](dist/Longeron_2.1_Windows.zip)
+[Longeron.exe](dist/Longeron.exe)는 같은 2.4.1 버전입니다. 이전 버전 [2.4](dist/Longeron_2.4_Windows.zip) · [2.3](dist/Longeron_2.3_Windows.zip) · [2.2](dist/Longeron_2.2_Windows.zip) · [2.1](dist/Longeron_2.1_Windows.zip)

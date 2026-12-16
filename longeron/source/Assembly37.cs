@@ -340,9 +340,9 @@ partial class Job {
  void WriteAssembly(){
   var csv=new List<string>{"번호,원본 PRT,3.7 처리,선정 이유,판정,결과 PRT,결과 FEM,노드,QUAD,상세"};
   using(var w=new StreamWriter(PathOf("report.html"),false,G.Utf)){
-   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.4 · 부품별 결과</title>
+   w.WriteLine(@"<!doctype html><html lang='ko'><meta charset='utf-8'><title>Longeron 2.4.1 · 부품별 결과</title>
 <style>body{font:15px/1.65 'Malgun Gothic',sans-serif;background:#eff3f6;color:#153249}main{max-width:1200px;margin:2em auto;background:white;padding:32px}a,b{color:#006d66}header{border-bottom:2px solid #087975}th,td{text-align:left;vertical-align:top;padding:12px;border-bottom:1px solid #dae6eb;overflow-wrap:anywhere}th{background:#e7f2f4}table{width:100%;border-collapse:collapse}small{color:#46687b}strong{color:#af3e28}</style><main>");
-   w.WriteLine("<header><b>LONGERON 2.4</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
+   w.WriteLine("<header><b>LONGERON 2.4.1</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1><h2>"+H(Status)+"</h2></header>");
    w.WriteLine("<p><a href='../'>결과 폴더</a> &nbsp; <a href='assembly.csv'>부품별 CSV</a> &nbsp; "+LocalLink(PathOf("idealizer.html"),"원본 처리 기록")+" &nbsp; <a href='run.log'>실행 로그</a></p>");
    w.WriteLine(Cfg.CleanupMode==Settings.FemOnly?"<p>이상화 PRT에서 분할 면을 읽어 QUAD 메시와 접합을 검사합니다.</p>":
                Cfg.Targets!=null?"<p>선택한 부품 "+Cfg.Targets.Length+"개의 형상과 체적을 확인하고 이상화합니다.</p>":

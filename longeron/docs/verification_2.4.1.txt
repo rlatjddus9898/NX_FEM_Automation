@@ -1,0 +1,37 @@
+Longeron 2.4.1 검증 범위
+
+대상은 Mono와 .NET Framework 4.8 참조 어셈블리로 빌드한 Windows EXE 2.4.1.0이다.
+source/NX_Assy_37.py의 원본 SHA-256을 유지한다.
+48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03
+
+자동 검사
+  checks/test.txt                  C# 172건. 연속 단차·보호 속성·주축 회전·추가 분할·짧은 모서리·기준면·접합 검사
+  checks/idealization_2.4.1.txt      Python 저널 11건. 원본 바이트, 입력 폴더 우선 참조, 로드 설정 복구 등
+  checks/assembly_2.4.1.txt          EXE와 모의 NX 49건. 선택, 중복 경로, 누락, 부분 실패와 기존 결과 보호 등
+  checks/ui_2.4.1.txt                Mono WinForms와 모의 NX 49건. 파일명 클릭, 선택, 저장, 보존 표시와 FEM 단계 분리
+  checks/cad_check.csv             Open CASCADE로 90도와 120도 합성 시험편의 STEP 10개 재개방 및 체적·경계 확인
+  checks/independent_check.txt     pyNastran으로 BDF 2개를 읽어 두께, 오프셋, 질량, 요소별 노드와 공유 경계 확인
+
+두 예제 모두 단부 포함 13개 위치, 셸 면 49개, GRID 696개, CQUAD4 628개, 접합 경계 82쌍이다.
+각 면의 국부 두께 구간이 빠짐없이 이어지는지, 두 플랜지가 같은 분할 위치를 사용하는지 대조했다.
+부품 목록 회귀 시험
+  Frame_assy.prt에 읽을 수 있는 세 부품과 누락된 lost.prt를 함께 넣었다.
+  2.4에서 선택 불가 행의 체크박스를 텍스트 셀로 교체하면서 선택 열의 형식이 달라졌다.
+  Mono에서 이 행의 부품명이 False로 표시되고 상태 열이 밀리는 현상을 확인했다.
+  2.4.1은 모든 행에서 선택 열에 bool 값과 체크박스 셀을 유지하고, 선택 불가 행은 체크 표시만 그리지 않는다.
+  전체 선택, 클릭, 스페이스 키, 일괄 이상화, FEM 생성, 조립품 재입력에서 DataError 발생 건수는 0건이었다.
+  별도로 같은 셀의 표시 오류를 두 번 전달했을 때 실행 기록이 한 번만 추가되는지 확인했다.
+  checks/selection_2.4.1.png는 모의 NX에서 실행한 화면이다. Windows의 실제 오류 대화 상자는 재현하지 않았다.
+
+재현 명령은 longeron에서 실행한다. Windows에서 개별 빌드를 실행하려면 source에서 Build.cmd test를 사용한다.
+  python tools/build.py build
+  python tools/build.py verify
+  python checks/scripts/test_idealize.py
+  python checks/scripts/test_assembly.py
+  python checks/scripts/validate.py --compare
+마지막 명령에는 CadQuery와 pyNastran이 필요하다. 화면 시험은 PreviewUI.cs를 컴파일하고 표시 환경에서
+test_assembly.py --ui <PreviewUI.exe 경로> <화면 저장 폴더>로 실행한다.
+
+실제 Windows NX 세션의 조립품 로드, 면 표식 전달, PRT와 FEM 저장·재개방, 속성값과 오프셋 적용, 해석은 미검증이다.
+설계 의도가 표시되지 않은 면은 형상으로 추정한다. 예각 보강재, 지나치게 가까운 필수 경계 등은 지정한
+QUAD 품질을 만족시키지 못할 수 있다. 허용값을 자동으로 완화하지 않는다.

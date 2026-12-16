@@ -75,7 +75,7 @@ class Offline(unittest.TestCase):
     def test_byte_identity(self):
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), '48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03')
         root = source.parents[1]
-        default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.4.exe'
+        default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.4.1.exe'
         self.assertIn(source.read_bytes(), Path(os.getenv('LONGERON_TEST_EXE', default)).read_bytes())
     def test_input_folder_first_and_restoration(self):
         class Options:

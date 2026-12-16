@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT/'dist'
 ALIAS = 'Longeron.exe'
 KIT = 'Longeron_TestKit.zip'
-VERSION = '2.4'
+VERSION = '2.4.1'
 SMALL = f'Longeron_{VERSION}_Windows.zip'
 EXE = f'Longeron_{VERSION}.exe'
 JOURNAL = 'NX_Assy_37.py'
@@ -136,10 +136,10 @@ def verify(files, dest):
     check((dest/ALIAS).read_bytes()==exe,'Compatibility EXE mismatch')
     offset=int.from_bytes(exe[60:64],'little')
     check(exe[:2]==b'MZ' and exe[offset:offset+4]==b'PE\0\0','Windows PE header')
-    major,minor=map(int,VERSION.split('.'))
+    major,minor,patch=map(int,VERSION.split('.'))
     version=(major<<16)|minor
     # VS_FIXEDFILEINFO signature, structure version, file version and product version.
-    check(struct.pack('<6I',0xFEEF04BD,0x10000,version,0,version,0) in exe,'Windows version mismatch')
+    check(struct.pack('<6I',0xFEEF04BD,0x10000,version,patch<<16,version,patch<<16) in exe,'Windows version mismatch')
     for resource in (JOURNAL,'Bridge.vb','Selection.py'):
         check(files['source/'+resource] in exe,resource+' resource mismatch')
     with ZipFile(dest/SMALL) as z:

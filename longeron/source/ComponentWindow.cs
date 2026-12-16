@@ -10,6 +10,7 @@ partial class MainWindow {
  readonly Timer readInput=new Timer{Interval=350};
  readonly List<ComponentChoice> choices=new List<ComponentChoice>();
  readonly HashSet<string> displayed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+ readonly HashSet<string> gridWarnings=new HashSet<string>();
  DataGridView components;
  Label inputTitle,count,empty;
  Button selectAll,browse;
@@ -36,9 +37,20 @@ partial class MainWindow {
   components.RowTemplate.Height=35;
   components.DefaultCellStyle=new DataGridViewCellStyle{Font=F(9.5f),ForeColor=ink,BackColor=Color.White,
    SelectionBackColor=Color.FromArgb(210,239,236),SelectionForeColor=Color.FromArgb(0,82,78)};
-  components.Columns.Add(new DataGridViewCheckBoxColumn{Width=34,HeaderText="선택"});
-  components.Columns.Add(new DataGridViewTextBoxColumn{Width=263,HeaderText="부품명"});
-  components.Columns.Add(new DataGridViewTextBoxColumn{Width=83,HeaderText="상태",DefaultCellStyle=new DataGridViewCellStyle{Font=F(8f),ForeColor=muted}});
+  var check=new DataGridViewCheckBoxColumn{Width=34,HeaderText="선택",ThreeState=false,
+   ValueType=typeof(bool),TrueValue=true,FalseValue=false};
+  check.DefaultCellStyle.NullValue=false;
+  components.Columns.Add(check);
+  components.Columns.Add(new DataGridViewTextBoxColumn{Width=263,HeaderText="부품명",ValueType=typeof(string)});
+  components.Columns.Add(new DataGridViewTextBoxColumn{Width=83,HeaderText="상태",ValueType=typeof(string),
+   DefaultCellStyle=new DataGridViewCellStyle{Font=F(8f),ForeColor=muted}});
+  components.DataError+=ComponentDataError;
+  components.CellPainting+=(sender,e)=>{
+   if(e.ColumnIndex!=0||e.RowIndex<0||e.RowIndex>=choices.Count||choices[e.RowIndex].Available)return;
+   // Hide only the glyph. A text cell in this column inherits a Boolean null display value.
+   e.Paint(e.ClipBounds,e.PaintParts & ~DataGridViewPaintParts.ContentForeground);
+   e.Handled=true;
+  };
   components.CellClick+=(sender,e)=>{
    if(e.RowIndex<0||e.ColumnIndex<0)return;
    if(e.ColumnIndex==0)Flip(e.RowIndex);
@@ -64,6 +76,16 @@ partial class MainWindow {
    if(!busy&&!DirectFem()&&CadFile(InputPath())&&File.Exists(InputPath()))BeginJob(Settings.Preview);
   };
  }
+ void ComponentDataError(object sender,DataGridViewDataErrorEventArgs e){
+  // Formatting can be retried on every repaint. Report each affected cell only once per list.
+  e.ThrowException=false;
+  string column=e.ColumnIndex>=0&&e.ColumnIndex<components.Columns.Count?components.Columns[e.ColumnIndex].HeaderText:"목록";
+  string where=(e.RowIndex+1)+"행 "+column;
+  if(log!=null&&gridWarnings.Add(where)){
+   string detail=e.Exception==null?e.Context.ToString():e.Exception.Message;
+   log.AppendText("부품 목록 표시 오류  "+where+"  ·  "+detail+"\r\n");
+  }
+ }
  void ArrangeList(){
   if(components==null)return;
   output.Top=Math.Max(components.Top+100,tabs.TabPages[0].ClientSize.Height-output.Height);
@@ -76,19 +98,20 @@ partial class MainWindow {
    (show?components.Columns[2].Width:0)-SystemInformation.VerticalScrollBarWidth-2);
  }
  void ResetList(string placeholder){
-  choices.Clear();components.Rows.Clear();displayed.Clear();lastStreamId=0;rootFile=null;
+  choices.Clear();components.Rows.Clear();displayed.Clear();gridWarnings.Clear();lastStreamId=0;rootFile=null;
   StatusColumn(false);
   empty.Text=placeholder;empty.Visible=true;components.Visible=false;
  }
  void AddItem(ComponentChoice item){
-  int i=components.Rows.Add(item.Chosen,item.Name,item.Available?
+  int i=components.Rows.Add(item.Available&&item.Chosen,item.Name,item.Available?
    (item.Preview==null?"표시 없음":""):item.Issue);
   choices.Add(item);
   var row=components.Rows[i];
   row.Cells[1].ToolTipText=item.Source;
   if(!item.Available||item.Preview==null)StatusColumn(true);
   if(!item.Available){
-   row.Cells[0]=new DataGridViewTextBoxCell();
+   row.Cells[0].ToolTipText=item.Issue;
+   row.Cells[2].ToolTipText=item.Issue;
    row.DefaultCellStyle.ForeColor=muted;
   }
   empty.Visible=false;components.Visible=true;

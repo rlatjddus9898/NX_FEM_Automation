@@ -50,7 +50,7 @@ if mode=='idealizer':
         names=[]
         if source.name=='Frame_assy.prt':
             names=['top_rail_b.prt','baseframe.prt','st_longeron.prt','top_rail_b.prt']
-            if case=='catalog_missing':names.append('lost.prt')
+            if case in ('catalog_missing','ui'):names.append('lost.prt')
             if case=='catalog_excluded':names.append('washer.prt')
         elif source.name=='baseframe.prt' and case in ('catalog_nested','targets_nested'):
             names=['other/top_rail_b.prt','st_longeron.prt']

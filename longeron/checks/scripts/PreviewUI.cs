@@ -22,6 +22,20 @@ class PreviewUI {
   var run=button("run");var pre=button("preview");var fem=button("fem");
   var target=(ComboBox)field("target");var tabs=(TabControl)field("tabs");
   var grid=(DataGridView)field("components");
+  int dataErrors=0;
+  grid.DataError+=(sender,args0)=>{dataErrors++;Console.Error.WriteLine("Grid error "+args0.RowIndex+","+args0.ColumnIndex+" "+args0.Exception);};
+  Action verifyCells=()=>{
+   grid.Refresh();
+   foreach(DataGridViewRow row in grid.Rows){
+    var check=row.Cells[0];
+    if(!(check is DataGridViewCheckBoxCell)||!(check.Value is bool)||!(check.FormattedValue is bool))
+     throw new Exception("Invalid checkbox in row "+(row.Index+1)+" ("+row.Cells[1].Value+"): "+
+      check.GetType().Name+", value="+(check.Value??"<null>")+", formatted type="+check.FormattedValueType);
+    for(int j=1;j<3;j++)
+     if(!(row.Cells[j].Value is string)||!(row.Cells[j].FormattedValue is string))throw new Exception("Invalid text cell");
+   }
+   Check(dataErrors==0,"all checkbox and text cells format without DataError");
+  };
   var click=grid.GetType().GetMethod("OnCellClick",BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{typeof(DataGridViewCellEventArgs)},null);
   Action<int,int> cell=(i,col)=>click.Invoke(grid,new object[]{new DataGridViewCellEventArgs(col,i)});
   Func<int,bool> chosen=i=>(bool)grid.Rows[i].Cells[0].Value;
@@ -58,7 +72,15 @@ class PreviewUI {
       shot("finalhome");box("file").Text=Path.Combine(input,"Frame_assy.prt");settle=6;break;
      case 1:
       Check(box("folder").Text==input&&pre.Enabled&&!run.Enabled&&!fem.Enabled,"input folder and no implicit batch");
-      Check(grid.Visible&&grid.Rows.Count==3,"auto inventory shows three unique components");
+      Check(grid.Visible&&grid.Rows.Count==4,"auto inventory shows three unique components and one unresolved row");
+      Check(grid.Rows[3].Cells[1].Value.ToString().Contains("lost.prt")&&grid.Rows[3].Cells[2].Value.ToString()=="참조 미해결",
+            "missing reference keeps its name and status");
+      verifyCells();
+      cell(3,0);
+      Check(!chosen(3)&&!run.Enabled,"unresolved component cannot be checked");
+      var key=grid.GetType().GetMethod("OnKeyDown",flags,null,new[]{typeof(KeyEventArgs)},null);
+      key.Invoke(grid,new object[]{new KeyEventArgs(Keys.Space)});
+      Check(!chosen(3)&&!run.Enabled,"Space also skips an unresolved component");
       Check((string)grid.Rows[0].Cells[1].Value=="top_rail_b.prt"&&(string)grid.Rows[1].Cells[1].Value=="baseframe.prt"&&
             (string)grid.Rows[2].Cells[1].Value=="st_longeron.prt","NX assembly order and filenames");
       cell(0,1);
@@ -67,7 +89,8 @@ class PreviewUI {
       cell(0,0);cell(1,1);
       Check(chosen(0)&&!chosen(1)&&!chosen(2)&&label().Contains("baseframe.prt")&&modes[1].Enabled,"switch preview without changing checked components");
       button("selectAll").PerformClick();
-      Check(chosen(0)&&chosen(1)&&chosen(2),"select all");
+      Check(chosen(0)&&chosen(1)&&chosen(2)&&!chosen(3),"select all skips unresolved references");
+      verifyCells();
       button("selectAll").PerformClick();Check(!chosen(0)&&!chosen(1)&&!chosen(2)&&!run.Enabled,"clear all");
       cell(2,0);cell(0,0);
       Check(run.Enabled&&chosen(0)&&!chosen(1)&&chosen(2)&&label().Contains("top_rail_b.prt"),"two checked with the top rail on screen");
@@ -89,6 +112,7 @@ class PreviewUI {
       Check((double)settings.GetType().GetField("StepLimit").GetValue(settings)==4.5&&
        (int)settings.GetType().GetField("Reference").GetValue(settings)==2,"changed limit and Auto reach the batch");
       Check(grid.Rows[0].Cells[2].Value.ToString().StartsWith("보존")&&grid.Rows[1].Cells[2].Value.ToString()=="","kept ranges shown only on checked parts");
+      verifyCells();
       Check(grid.Columns[2].Visible&&grid.GetCellDisplayRectangle(2,0,false).Right<=grid.ClientSize.Width&&
        grid.Rows[0].Cells[2].ToolTipText.Contains("mm"),"kept ranges and reason fit the component column");
       Check(scene.Items.Count==2&&view.Visible&&after.Visible&&dots()==7&&!modes[3].Enabled,"source and final split result before meshing");
@@ -127,6 +151,20 @@ class PreviewUI {
       fem.PerformClick();break;
      case 12:
       Check(((Control)field("quads")).Visible&&count("*.fem")==4&&count("*_i.prt")==2,"direct FEM preserves PRT files");
+      box("file").Text=Path.Combine(input,"Frame_assy.prt");settle=6;break;
+     case 13:
+      Check(grid.Rows.Count==4&&!chosen(3)&&!run.Enabled&&grid.Rows[3].Cells[2].Value.ToString()=="참조 미해결",
+            "assembly reload restores the unresolved status without carrying selections over");
+      verifyCells();
+      Check(dataErrors==0,"no grid errors during preview, batch, FEM and input change");
+      // Probe the fallback separately, without injecting a bad value into the live grid.
+      var onError=type.GetMethod("ComponentDataError",flags);
+      var probe=new DataGridViewDataErrorEventArgs(new FormatException("TEST_FORMAT_ERROR"),0,3,DataGridViewDataErrorContexts.Formatting);
+      onError.Invoke(form,new object[]{grid,probe});
+      onError.Invoke(form,new object[]{grid,probe});
+      string messages=box("log").Text;
+      Check(!probe.ThrowException&&messages.Contains("4행 선택")&&messages.IndexOf("TEST_FORMAT_ERROR")>=0&&
+       messages.IndexOf("TEST_FORMAT_ERROR")==messages.LastIndexOf("TEST_FORMAT_ERROR"),"repeated format errors log the cell once");
       timer.Stop();form.Close();break;
     }
    }catch(Exception ex){Console.Error.WriteLine(ex+"\n"+box("log").Text);timer.Stop();Environment.ExitCode=1;form.Close();}
