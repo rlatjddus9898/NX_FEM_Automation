@@ -4,6 +4,21 @@ using System.IO;
 using System.Linq;
 namespace Longeron {
 static class EndSection {
+ // A planar end may have been partitioned at the fold. Cancel only true,
+ // reversed internal edge pairs and require a single intact outer loop.
+ internal static Face Join(List<Face> pieces,V normal){
+  if(pieces.Count==0||pieces.Any(f=>f.N.Dot(normal)<1-1e-9))return null;
+  if(pieces.Count==1)return pieces[0];
+  var perimeter=new HashSet<Tuple<V,V>>();
+  foreach(var e in pieces.SelectMany(f=>f.Edges()))
+   if(!perimeter.Remove(Tuple.Create(e.Item2,e.Item1))&&!perimeter.Add(e))return null;
+  List<Face> loops;
+  try{loops=PlanarLoops.Read(pieces[0].Name,perimeter.ToList(),new Snap());}
+  catch(InvalidDataException){return null;}
+  if(loops.Count!=1||Math.Abs(loops[0].Area-pieces.Sum(f=>f.Area))>Math.Max(G.E,loops[0].Area*1e-7))return null;
+  return loops[0].Orient(normal);
+ }
+
  // Keep the original winding. A profile may start at any corner and may
  // have redundant points from longitudinal face boundaries.
  static void Clean(List<V> p){

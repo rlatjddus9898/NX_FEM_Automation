@@ -1,0 +1,10 @@
+test_default_fill_and_planes (__main__.Levels.test_default_fill_and_planes) ... ok
+test_limited_and_protected (__main__.Levels.test_limited_and_protected) ... ok
+test_preview_no_write (__main__.Levels.test_preview_no_write) ... ok
+test_undo_does_not_record_planes (__main__.Levels.test_undo_does_not_record_planes) ... ok
+test_zero_is_off_in_original_journal (__main__.Levels.test_zero_is_off_in_original_journal) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.006s
+
+OK

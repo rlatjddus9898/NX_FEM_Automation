@@ -18,7 +18,7 @@ import cadquery as cq
 from validate_rectified import ROOT, TOL, VOL, cases, fixture, require, stations, write_boundary
 
 
-DEFAULT = (ROOT / 'dist' if (ROOT / 'dist').is_dir() else ROOT) / 'Longeron_2.7.exe'
+DEFAULT = (ROOT / 'dist' if (ROOT / 'dist').is_dir() else ROOT) / 'Longeron_2.8.exe'
 
 
 def fixtures():

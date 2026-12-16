@@ -75,7 +75,7 @@ partial class Job {
 <style>body{font:16px/1.7 'Malgun Gothic',sans-serif;color:#153448;background:#eaf0f4}main{max-width:780px;margin:2em auto;background:white;padding:32px}a,b{color:#006d66}small{color:#4b6173}section{padding:14px;background:#eef8f6;white-space:pre-wrap;overflow-wrap:anywhere}</style><main>");
    w.WriteLine("<b>LONGERON &nbsp; / &nbsp; NX ASSY IDEALIZER 3.7</b><h1>"+H(Path.GetFileName(Cfg.Input))+"</h1>");
    w.WriteLine("<section><b>"+H(result.status)+"</b> &nbsp; "+H(result.message)+"</section>");
-   w.WriteLine("<p>홀 Ø "+Cfg.Hole+" mm · 블렌드 R "+Cfg.Blend+" mm · 음각 "+Cfg.Engraving+" mm<br>단차 제거와 면 분할은 Longeron의 후속 이상화 단계에서 처리합니다.</p>");
+   w.WriteLine("<p>홀 Ø "+Cfg.Hole+" mm · 블렌드 R "+Cfg.Blend+" mm · 음각 "+Cfg.Engraving+" mm<br>NX 단차 처리 "+Cfg.NxStepText+" · 후속 단차 제거 "+Cfg.MergeText+"</p>");
    if(m!=null){
     w.WriteLine("<h2>"+(Cfg.CleanupMode==Settings.Preview?"미리보기 후보":"정리 기록")+"</h2><p>홀 "+m.holes+"개 · 블렌드 "+m.blends+"그룹 · 음각 "+m.engravings+"개</p>");
     if(Cfg.CleanupMode!=Settings.Preview)w.WriteLine("<p>정리 전 "+VText(m.before_mm3)+" → 정리 후 "+VText(m.after_mm3)+"<br>변화량 "+VText(m.after_mm3-m.before_mm3)+"</p>");
@@ -96,7 +96,7 @@ partial class Job {
   var req=new Dictionary<string,object>{
    {"input",s.Input},{"output_dir",dest},{"reference_dir",s.ReferenceDir},{"workers",1},
    {"hole_mm",s.Hole},{"blend_mm",s.Blend},{"engraving_mm",s.Engraving},{"engraving_mode","recessed"},
-   {"step_mm",0},{"promote",promote},{"preview",preview},{"exclude_text",s.Exclude}
+   {"step_mm",s.NxStepMm},{"promote",promote},{"preview",preview},{"exclude_text",s.Exclude}
   };
   if(s.Catalog||s.Targets!=null){
    // Keep reference_dir anchored to the loaded assembly, even if the first
@@ -109,7 +109,7 @@ partial class Job {
   }
   File.WriteAllText(PathOf("job.json"),json.Serialize(req),G.Utf);
   if(s.Targets!=null)Log("선택 부품 "+s.Targets.Length+"개만 이상화합니다.");
-  Log("NX ASSY 3.7   /   "+(s.Catalog?"부품 목록 및 입력 형상":preview?"후보만 검사":promote?"New Idealized Part → Promote":"복사본 또는 STEP 가져오기")+"   /   3.7 단차 처리 꺼짐");
+  Log("NX ASSY 3.7   /   "+(s.Catalog?"부품 목록 및 입력 형상":preview?"후보만 검사":promote?"New Idealized Part → Promote":"복사본 또는 STEP 가져오기")+"   /   NX 단차 처리 "+s.NxStepText+"   /   후속 단차 제거 "+s.MergeText);
   Log("NX ASSY 3.7 원본 저널 실행 · SHA-256 "+JournalHash);
   InvokeNX("idealizer");
   Phase="3.7 결과 확인";
@@ -117,9 +117,9 @@ partial class Job {
   G.Require(File.Exists(filename),"3.7 결과 파일이 없습니다. NX Open Python 환경과 nx_runner.log를 확인하세요.");
   var result=json.Deserialize<Result37>(File.ReadAllText(filename,Encoding.UTF8));
   G.Require(result!=null&&!string.IsNullOrEmpty(result.status),"3.7 응답 형식 오류");
-  if(s.Catalog||s.Targets!=null){
+  {
    string receipt=PathOf("job.json.selection");
-   G.Require(File.Exists(receipt)&&File.ReadAllText(receipt)==HashFile(PathOf("job.json")),"선택 부품 목록의 실행 기록이 일치하지 않습니다.");
+   G.Require(File.Exists(receipt)&&File.ReadAllText(receipt)==HashFile(PathOf("job.json")),"실행 설정과 저널 실행 기록이 일치하지 않습니다.");
   }
   Log("3.7   /   "+result.status+"   /   "+result.message);
   if(InOutput(result.review)&&Path.GetFileName(result.review)=="review.nxcmp")ReviewIndex=result.review;
@@ -128,11 +128,12 @@ partial class Job {
   if(s.AssemblyRun){RunAssembly(result);return;}
   G.Require(!stopRequested&&result.status!="stopped","사용자 중지 요청으로 후속 처리를 중단했습니다. 저장된 결과는 유지됩니다.");
   if(s.Catalog){ReadCatalog(result);return;}
-  G.Require(preview?result.status=="preview":result.status=="ok"||result.status=="unchanged",
+  G.Require(preview?result.status=="preview":result.status=="ok"||result.status=="unchanged"||result.status=="partial",
    "3.7 결과 "+result.status+" • "+result.message+" • 정리 보고서 확인");
   G.Require(InOutput(result.report)&&File.Exists(result.report)&&new FileInfo(result.report).Length>0&&
     Path.GetExtension(result.report).Equals(".csv",StringComparison.OrdinalIgnoreCase),"3.7 정리 CSV를 확인할 수 없습니다.");
   if(preview){Status="후보 검사 완료";Log(Status+"   /   idealizer.html");return;}
+  if(result.status=="partial")Audit.Warn("NX 일부 처리 · "+result.message);
   G.Require(InOutput(result.output),"저장된 3.7 결과 PRT가 없습니다. 제외어와 CSV를 확인하세요.");
   if(Directory.Exists(result.output)){
    G.Require(s.StopAfterCleanup,"PRT 조립품을 선택하세요.");

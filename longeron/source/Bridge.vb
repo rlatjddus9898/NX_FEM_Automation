@@ -170,7 +170,8 @@ Module LongeronJournal
         End If
         Dim labels As New Dictionary(Of String,String)
         Dim ambiguous As Boolean=False,reliefOnly As Boolean=True,unmappedLock As Boolean=False
-        Dim duplicates As New HashSet(Of String)
+        ' Keep set operations in mscorlib. The NX journal compiler may not load System.Core.
+        Dim duplicates As New Dictionary(Of String,Boolean)(StringComparer.Ordinal)
         For Each b As Body In master.Bodies
             If Not b.IsSolidBody OrElse b.IsOccurrence OrElse (b.OwningPart IsNot Nothing AndAlso b.OwningPart.Tag<>master.Tag) Then Continue For
             Dim bodyRole As String=Role(b,True)
@@ -185,7 +186,7 @@ Module LongeronJournal
                 If key="" OrElse labels.ContainsKey(key) Then
                     ambiguous=True
                     If FixedArea.IsMatch(title) Then unmappedLock=True
-                    If key<>"" Then duplicates.Add(key)
+                    If key<>"" Then duplicates(key)=True
                 Else
                     labels.Add(key,title)
                 End If
@@ -199,14 +200,14 @@ Module LongeronJournal
                 Dim key As String=BoundaryKey(f.GetEdges())
                 If Not labels.ContainsKey(key) Then Continue For
                 If seen.ContainsKey(key) Then
-                    duplicates.Add(key)
+                    duplicates(key)=True
                 Else
                     seen.Add(key,f.Tag)
                 End If
             Next
         Next
         For Each pair As KeyValuePair(Of String,String) In labels
-            If duplicates.Contains(pair.Key) OrElse Not seen.ContainsKey(pair.Key) Then
+            If duplicates.ContainsKey(pair.Key) OrElse Not seen.ContainsKey(pair.Key) Then
                 ambiguous=True
                 If FixedArea.IsMatch(pair.Value) Then unmappedLock=True
             Else
@@ -309,28 +310,41 @@ Module LongeronJournal
         Dim home As String=root
         For Each line As String In File.ReadAllLines(Local("scan.txt"))
             If File.Exists(Path.Combine(home,"job.json.stop")) Then Exit For
-            Dim fields() As String=line.Split("|"c)
-            Dim partPath As String=fields(1)
-            Dim masterPath As String=If(fields.Length>3,fields(3),"")
-            root=Path.Combine(home,"work",Integer.Parse(fields(0),ci).ToString("D5",ci))
+            ' A bad row or an inaccessible work directory must not stop later rails.
             Try
-                WithReferences(fields(2),partPath,Sub() ReadBoundary(partPath,True,masterPath))
-                File.WriteAllText(Local("extract.ok"),"OK")
+                Dim fields() As String=line.Split("|"c)
+                Dim id As Integer
+                If fields.Length<3 OrElse Not Integer.TryParse(fields(0),NumberStyles.None,ci,id) OrElse id<=0 Then Throw New InvalidDataException("Invalid scan row.")
+                root=Path.Combine(home,"work",id.ToString("D5",ci))
+                ScanPart(fields(1),fields(2),If(fields.Length>3,fields(3),""))
             Catch ex As Exception
-                Trace(ex.ToString())
-                File.WriteAllText(Local("extract.error"),ex.Message,Encoding.UTF8)
+                root=home
+                Trace("Scan error: " & line & " • " & ex.Message)
             Finally
-                Try
-                    Dim active As BasePart=sess.Parts.BaseDisplay
-                    If active IsNot Nothing AndAlso String.Equals(Path.GetFullPath(active.FullPath),Path.GetFullPath(partPath),StringComparison.OrdinalIgnoreCase) Then
-                        active.Close(BasePart.CloseWholeTree.True,BasePart.CloseModified.CloseModified,Nothing)
-                    End If
-                Catch ex As Exception
-                    Trace("Close: " & ex.Message)
-                End Try
                 root=home
             End Try
         Next
+    End Sub
+    Private Sub ScanPart(ByVal partPath As String,ByVal componentDir As String,ByVal masterPath As String)
+        ' A previously successful extraction must not validate a failed retry.
+        File.Delete(Local("extract.ok"))
+        File.Delete(Local("extract.error"))
+        Try
+            WithReferences(componentDir,partPath,Sub() ReadBoundary(partPath,True,masterPath))
+            File.WriteAllText(Local("extract.ok"),"OK")
+        Catch ex As Exception
+            Trace(ex.ToString())
+            File.WriteAllText(Local("extract.error"),ex.Message,Encoding.UTF8)
+        Finally
+            Try
+                Dim active As BasePart=sess.Parts.BaseDisplay
+                If active IsNot Nothing AndAlso String.Equals(Path.GetFullPath(active.FullPath),Path.GetFullPath(partPath),StringComparison.OrdinalIgnoreCase) Then
+                    active.Close(BasePart.CloseWholeTree.True,BasePart.CloseModified.CloseModified,Nothing)
+                End If
+            Catch ex As Exception
+                Trace("Close: " & ex.Message)
+            End Try
+        End Try
     End Sub
     Private Function CoordKey(ByVal p As Point3d) As String
         Return Math.Round(p.X*10000.0).ToString("0",ci) & "_" & Math.Round(p.Y*10000.0).ToString("0",ci) & "_" & Math.Round(p.Z*10000.0).ToString("0",ci)
@@ -791,9 +805,9 @@ Module LongeronJournal
     ' The sheets meet along edges, not on coincident face interiors. With explicit
     ' CQUAD4s the connection is the shared GRID chain itself. Check every interface
     ' against the reopened NX element boundaries, including both sides of rib joints.
-    Private Sub VerifyMating(ByVal rows() As String,ByVal positions() As Point3d,ByVal boundary() As HashSet(Of Long))
+    Private Sub VerifyMating(ByVal rows() As String,ByVal positions() As Point3d,ByVal boundary() As Dictionary(Of Long,Boolean))
         Dim first As New Dictionary(Of String,String)
-        Dim expected As New HashSet(Of String)
+        Dim expected As New Dictionary(Of String,Boolean)(StringComparer.Ordinal)
         For i As Integer=1 To rows.Length
             If boundary(i) Is Nothing Then Throw New InvalidDataException("No elements on patch " & i.ToString(ci))
             Dim p() As Point3d=Corners(rows(i-1))
@@ -802,7 +816,7 @@ Module LongeronJournal
                 Dim edgeKey As String=If(String.CompareOrdinal(a,b)<0,a & "/" & b,b & "/" & a)
                 Dim side As String=i.ToString(ci) & "|" & j.ToString(ci)
                 If first.ContainsKey(edgeKey) Then
-                    expected.Add(first(edgeKey) & "|" & side)
+                    expected(first(edgeKey) & "|" & side)=True
                 Else
                     first.Add(edgeKey,side)
                 End If
@@ -827,7 +841,7 @@ Module LongeronJournal
                 If id<=0 OrElse id>=positions.Length OrElse Not Near(positions(id),point) Then Throw New InvalidDataException("Mating node position mismatch " & ids(n))
                 If n>0 Then
                     Dim partEdge As Long=Segment(previous,id)
-                    If Not boundary(i).Contains(partEdge) OrElse Not boundary(peer).Contains(partEdge) Then Throw New InvalidDataException("Missing shared GRID segment " & ids(n-1) & "-" & ids(n))
+                    If Not boundary(i).ContainsKey(partEdge) OrElse Not boundary(peer).ContainsKey(partEdge) Then Throw New InvalidDataException("Missing shared GRID segment " & ids(n-1) & "-" & ids(n))
                 End If
                 previous=id
             Next
@@ -872,9 +886,9 @@ Module LongeronJournal
         Dim positions(nodes) As Point3d, tags(nodes) As Tag
         Dim section As New ShellData()
         Dim lastPatch As Integer=0
-        Dim boundary(rows.Length) As HashSet(Of Long)
+        Dim boundary(rows.Length) As Dictionary(Of Long,Boolean)
         Dim readNodes As Integer=0, readQuads As Integer=0
-        Dim locations As New HashSet(Of String)
+        Dim locations As New Dictionary(Of String,Boolean)(StringComparer.Ordinal)
         Using nodeMap As FENodeLabelMap=fe.FenodeLabelMap
             Using elementMap As FEElementLabelMap=fe.FeelementLabelMap
                 If nodeMap.NumNodes<>nodes OrElse elementMap.NumElements<>quads OrElse quads=0 Then Throw New Exception("Reopened FEM count mismatch")
@@ -888,7 +902,9 @@ Module LongeronJournal
                         positions(id)=node.Coordinates
                         tags(id)=node.Tag
                         If Not Near(positions(id),New Point3d(Double.Parse(cols(2),ci),Double.Parse(cols(3),ci),Double.Parse(cols(4),ci))) Then Throw New Exception("Reopened node position mismatch " & cols(1))
-                        If Not locations.Add(PointText(positions(id))) Then Throw New Exception("Duplicate GRID position " & cols(1))
+                        Dim location As String=PointText(positions(id))
+                        If locations.ContainsKey(location) Then Throw New Exception("Duplicate GRID position " & cols(1))
+                        locations.Add(location,True)
                     ElseIf cols(0)="Q" Then
                         Dim element As FEElement=elementMap.GetElement(Integer.Parse(cols(1),ci))
                         readQuads+=1
@@ -897,7 +913,7 @@ Module LongeronJournal
                         If actual.Length<>4 Then Throw New Exception("Non-QUAD connectivity")
                         Dim patch As Integer=Integer.Parse(cols(9),ci)
                         If patch<1 OrElse patch>rows.Length Then Throw New Exception("Invalid patch ID.")
-                        If boundary(patch) Is Nothing Then boundary(patch)=New HashSet(Of Long)()
+                        If boundary(patch) Is Nothing Then boundary(patch)=New Dictionary(Of Long,Boolean)()
                         Dim labels(3) As Integer
                         For j As Integer=0 To 3
                             labels(j)=Integer.Parse(cols(j+5),ci)
@@ -911,7 +927,7 @@ Module LongeronJournal
                         ' Interior segments occur twice on the same patch and cancel out.
                         For j As Integer=0 To 3
                             Dim edgeId As Long=Segment(labels(j),labels((j+1) Mod 4))
-                            If Not boundary(patch).Add(edgeId) Then boundary(patch).Remove(edgeId)
+                            If Not boundary(patch).Remove(edgeId) Then boundary(patch).Add(edgeId,True)
                         Next
                     End If
                 Next

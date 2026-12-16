@@ -49,8 +49,11 @@ partial class Job {
   if(!clean&&!File.Exists(journal))using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream(resource))
    using(var target=new FileStream(journal,FileMode.CreateNew,FileAccess.Write))input.CopyTo(target);
   if(py)G.Require(HashFile(journal)==JournalHash,"NX ASSY 3.7 원본 해시 불일치");
-  bool selection=py&&(Cfg.Catalog||Cfg.Targets!=null);
-  if(selection){
+  if(py){
+   using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream("BlendRecovery.py")){
+    G.Require(input!=null,"블렌드 복구 저널이 없습니다.");
+    using(var target=new FileStream(PathOf("BlendRecovery.py"),FileMode.CreateNew,FileAccess.Write))input.CopyTo(target);
+   }
    journal=PathOf("Selection.py");
    using(Stream input=Assembly.GetExecutingAssembly().GetManifestResourceStream("Selection.py")){
     G.Require(input!=null,"부품 선택 저널이 없습니다.");
@@ -72,7 +75,7 @@ partial class Job {
   pi.EnvironmentVariables.Remove("LONG_OUTPUT_FEM");
   if(mode=="pair")pi.EnvironmentVariables["LONG_OUTPUT_FEM"]=StagedFem;
   if(py)pi.EnvironmentVariables["NX_IDEALIZE_JOB"]=PathOf("job.json");
-  if(selection)pi.EnvironmentVariables["LONG_SELECTION_SHA256"]=HashFile(PathOf("job.json"));
+  if(py)pi.EnvironmentVariables["LONG_SELECTION_SHA256"]=HashFile(PathOf("job.json"));
   if((mode=="extract"||mode=="pair")&&CleanPart!=null)pi.EnvironmentVariables["LONG_SOURCE_PRT"]=CleanPart;
   string bin=Path.GetDirectoryName(pi.FileName);
   pi.EnvironmentVariables["PATH"]=bin+";"+pi.EnvironmentVariables["PATH"];
@@ -83,7 +86,13 @@ partial class Job {
    p.OutputDataReceived+=handler;p.ErrorDataReceived+=handler;p.Start();p.BeginOutputReadLine();p.BeginErrorReadLine();
    if(py)Watch(p);
    p.WaitForExit();File.AppendAllText(PathOf("nx_runner.log"),mode+Environment.NewLine+buf.ToString(),G.Utf);
-   G.Require(p.ExitCode==0&&(clean||py||File.Exists(PathOf(mode+".ok"))),"NX 저널 실패 (exit "+p.ExitCode+") • NX.log 및 nx_runner.log 확인");
+   bool completed=clean||py||File.Exists(PathOf(mode+".ok"));
+   if(!py&&!clean&&(p.ExitCode!=0||!completed)){
+    var problem=buf.ToString().Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries)
+      .FirstOrDefault(line=>System.Text.RegularExpressions.Regex.IsMatch(line,@"(?i)\bBC[0-9]{5}\b|compilation failed|컴파일 실패|Longeron\.vb.*(error|오류|정의되지)"));
+    if(problem!=null)throw new InvalidDataException("Longeron.vb 컴파일 실패 • "+problem.Trim()+" • nx_runner.log");
+   }
+   G.Require(p.ExitCode==0&&completed,"NX 저널 실패 (exit "+p.ExitCode+") • NX.log 및 nx_runner.log 확인");
   }
  }
  public void Execute(Settings s,Action<string> update=null){

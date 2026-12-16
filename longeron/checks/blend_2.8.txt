@@ -1,0 +1,21 @@
+test_blend_collector_on_expanded_set (__main__.RecoveryTest.test_blend_collector_on_expanded_set) ... ok
+test_bridge_two_blends_after_undo (__main__.RecoveryTest.test_bridge_two_blends_after_undo) ... ok
+test_cancel_undo_and_propagate (__main__.RecoveryTest.test_cancel_undo_and_propagate) ... ok
+test_chain_longer_than_standard_retries (__main__.RecoveryTest.test_chain_longer_than_standard_retries) ... ok
+test_long_chain_local_pairs_then_rescan (__main__.RecoveryTest.test_long_chain_local_pairs_then_rescan) ... ok
+test_mixed_radius_or_missing_measurement (__main__.RecoveryTest.test_mixed_radius_or_missing_measurement) ... ok
+test_never_bridge_a_bore_or_a_plane (__main__.RecoveryTest.test_never_bridge_a_bore_or_a_plane) ... ok
+test_no_edit_on_preview_or_limit_zero (__main__.RecoveryTest.test_no_edit_on_preview_or_limit_zero) ... ok
+test_protected_seed_and_corner (__main__.RecoveryTest.test_protected_seed_and_corner) ... ok
+test_role_rules (__main__.RecoveryTest.test_role_rules) ... ok
+test_scoped_install (__main__.RecoveryTest.test_scoped_install) ... ok
+test_separate_body_and_oversize (__main__.RecoveryTest.test_separate_body_and_oversize) ... ok
+test_tangent_cylinder_continuation (__main__.RecoveryTest.test_tangent_cylinder_continuation) ... ok
+test_unknown_binding_role_fallback (__main__.RecoveryTest.test_unknown_binding_role_fallback) ... ok
+test_unremoved_corner_rolls_back (__main__.RecoveryTest.test_unremoved_corner_rolls_back) ... ok
+test_volume_change_after_undo_is_not_partial (__main__.RecoveryTest.test_volume_change_after_undo_is_not_partial) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.037s
+
+OK

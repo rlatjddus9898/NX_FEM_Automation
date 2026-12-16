@@ -24,6 +24,13 @@ class Settings {
  internal bool Python{get{return Cad&&(CleanupMode<=Only||CleanupMode==Batch);}}
  internal bool StopAfterCleanup{get{return CleanupMode==Preview||CleanupMode==Only;}}
  internal bool AssemblyRun{get{return Cad&&(CleanupMode==Chain||CleanupMode==Batch);}}
+ // The NX journal treats zero as OFF. The downstream solid reconstruction
+ // instead uses zero as unlimited; keep those two conventions separate.
+ internal double NxStepMm{get{
+  if(!Python||Catalog||RectifiedOnly||!Replace||!Flatten)return 0;
+  return StepLimit>0?StepLimit:5;
+ }}
+ internal string NxStepText{get{return NxStepMm>0?"켜짐 · "+G.F(NxStepMm)+" mm 이하":"꺼짐";}}
  internal string MergeText{
   get{
    if(!Replace||RectifiedOnly||!Flatten&&StepLimit==0)return "사용 안 함";
@@ -63,7 +70,7 @@ class Settings {
   if(CleanupMode==FemOnly)G.Require(Input.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase),"FEM 생성에는 이상화한 *_i.prt를 선택하세요.");
   if(AssemblyRun)G.Require(!Input.EndsWith("_i.prt",StringComparison.OrdinalIgnoreCase),"이미 이상화된 PRT입니다. FEM 생성을 선택하세요.");
   if(Python){
-   G.Require(new[]{Hole,Blend,Engraving}.All(v=>v>=0&&!double.IsInfinity(v))&&Hole+Blend+Engraving>0,"홀·블렌드·음각 상한 중 하나 이상을 양수로 지정하세요.");
+   G.Require(new[]{Hole,Blend,Engraving}.All(v=>v>=0&&!double.IsInfinity(v))&&Hole+Blend+Engraving+NxStepMm>0,"단차·홀·블렌드·음각 상한 중 하나 이상을 양수로 지정하세요.");
   }
   if(CleanupMode==Legacy)G.Require(System.IO.File.Exists(Cleaner)&&Cleaner.EndsWith(".vb",StringComparison.OrdinalIgnoreCase),"기존 VB 저널을 선택하세요.");
   if(StopAfterCleanup){G.Require(!Prt&&!Fem,"3.7만 실행할 때 단계별 PRT 및 FEM 옵션을 끄세요.");return;}

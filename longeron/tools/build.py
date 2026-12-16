@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT/'dist'
 ALIAS = 'Longeron.exe'
 KIT = 'Longeron_TestKit.zip'
-VERSION = '2.7'
+VERSION = '2.8'
 SMALL = f'Longeron_{VERSION}_Windows.zip'
 EXE = f'Longeron_{VERSION}.exe'
 JOURNAL = 'NX_Assy_37.py'
@@ -35,8 +35,8 @@ def sha(data):
 def inputs():
     # Package only distribution sources, scripts, curated test records and documentation.
     patterns = ['README.txt','README.md','source/*.cs','source/*.cmd','source/Bridge.vb',
-                'source/Longeron.ico','source/Selection.py','source/'+JOURNAL,'checks/*.txt','checks/*.csv',
-                'checks/*.png','checks/solid_2.5/*.step','checks/solid_2.5/*.poly','checks/solid_2.6/*.step','checks/solid_2.7/*.step','checks/ui.log','checks/scripts/*.py','checks/scripts/*.cs',
+                'source/Longeron.ico','source/Selection.py','source/BlendRecovery.py','source/'+JOURNAL,'checks/*.txt','checks/*.csv',
+                'checks/*.png','checks/solid_2.5/*.step','checks/solid_2.5/*.poly','checks/solid_2.6/*.step','checks/solid_2.7/*.step','checks/solid_2.8/*.step','checks/ui.log','checks/scripts/*.py','checks/scripts/*.cs',
                 'checks/preview/00000001.[abc]','checks/preview/review.nxcmp','docs/*.txt','tools/build.py']
     result = {}
     for pattern in patterns:
@@ -52,6 +52,9 @@ def inputs():
         raise ValueError('Original NX 3.7 journal changed. Check line endings.')
     ast.parse(result['source/'+JOURNAL].decode('utf8'),feature_version=(3,8))
     ast.parse(result['source/Selection.py'].decode('utf8'),feature_version=(3,8))
+    ast.parse(result['source/BlendRecovery.py'].decode('utf8'),feature_version=(3,8))
+    if re.search(rb'(?i)\bHashSet\s*\(\s*Of\b|\bSystem\.Linq\b',result['source/Bridge.vb']):
+        raise ValueError('NX journal may not have a reference to System.Core')
     return result
 
 
@@ -104,14 +107,17 @@ def compile_app(files, tmp):
             compiler = 'Mono mcs'
         command(tmp,*base,'-target:winexe','-win32icon:src/Longeron.ico','-platform:anycpu',
                 '-optimize+','-out:'+EXE,'-resource:src/Bridge.vb,Bridge.vb',
-                '-resource:src/'+JOURNAL+','+JOURNAL,'-resource:src/Selection.py,Selection.py',*cs)
+                '-resource:src/'+JOURNAL+','+JOURNAL,'-resource:src/Selection.py,Selection.py','-resource:src/BlendRecovery.py,BlendRecovery.py',*cs)
         command(tmp,*base,'-target:exe','-main:Longeron.Tests','-out:Tests.exe',*cs,*('src/'+p.name for p in sorted(src.glob('*Tests.cs'))))
         report = command(tmp,'mono','Tests.exe')
     passed = re.search(r'PASS: (\d+) checks',report)
-    check(passed and int(passed[1])>=249,'Incomplete core test run')
+    check(passed and int(passed[1])>=263,'Incomplete core test run')
     env = dict(os.environ,LONGERON_TEST_EXE=str(exe))
     tests = command(ROOT,sys.executable,'checks/scripts/test_idealize.py',env=env)
     check('Ran 11 tests' in tests and 'OK' in tests,'3.7 checks failed')
+    for script in ('test_blend_recovery.py','test_level.py'):
+        outcome=command(ROOT,sys.executable,'-B','checks/scripts/'+script,env=env)
+        check('OK' in outcome and 'Ran 0 tests' not in outcome,script+' failed')
     results = {}
     for angle in ('90','120'):
         launch=[] if os.name=='nt' else ['mono']
@@ -140,7 +146,7 @@ def verify(files, dest):
     version=(major<<16)|minor
     # VS_FIXEDFILEINFO signature, structure version, file version and product version.
     check(struct.pack('<6I',0xFEEF04BD,0x10000,version,patch<<16,version,patch<<16) in exe,'Windows version mismatch')
-    for resource in (JOURNAL,'Bridge.vb','Selection.py'):
+    for resource in (JOURNAL,'Bridge.vb','Selection.py','BlendRecovery.py'):
         check(files['source/'+resource] in exe,resource+' resource mismatch')
     with ZipFile(dest/SMALL) as z:
         check(z.namelist()==[EXE] and z.read(EXE)==exe,'Single EXE package mismatch')

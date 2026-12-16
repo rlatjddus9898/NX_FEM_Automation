@@ -12,26 +12,29 @@ partial class Job {
   var s=source[0];
   if(s.Faces.Any(f=>new Span(0,1,0,0,f.Name).Locked))return null;
   var vertices=s.Points.Distinct().ToArray();
-  foreach(var end in s.Faces.Where(f=>f.P.Count>=4)){
-   V axis=-end.N,origin=end.P[0];
+  foreach(var seed in s.Faces){
+   V axis=-seed.N,origin=seed.P[0];
    Func<V,double> x=q=>(q-origin).Dot(axis);
    double len=vertices.Max(x);
-   if(len<G.E||vertices.Min(x)<-G.E||end.P.Any(p=>(p-origin).Len*2>len))continue;
-   var opposite=s.Faces.Where(f=>f.P.All(q=>G.Eq(x(q),len))).ToList();
-   if(opposite.Count!=1||s.Faces.Count(f=>f.P.All(q=>G.Eq(x(q),0)))!=1)continue;
-   var a=EndSection.Simplify(end);var b=EndSection.Simplify(opposite[0]);
+   if(len<G.E||vertices.Min(x)<-G.E||seed.P.Any(p=>(p-origin).Len*2>len))continue;
+   var first=s.Faces.Where(f=>f.P.All(q=>G.Eq(x(q),0))).ToList();
+   if(first.Count==0||first[0]!=seed)continue;
+   var end=EndSection.Join(first,-axis);
+   var opposite=EndSection.Join(s.Faces.Where(f=>f.P.All(q=>G.Eq(x(q),len))).ToList(),axis);
+   if(end==null||opposite==null||end.P.Any(p=>(p-origin).Len*2>len))continue;
+   var a=EndSection.Simplify(end);var b=EndSection.Simplify(opposite);
    V sweep=axis*len;
    if(a==null||b==null||a.Count!=b.Count||a.Count<4||a.Count>48)continue;
    int j=b.FindIndex(p=>p.Near(a[0]+sweep));
    if(j<0||!Enumerable.Range(0,a.Count).All(i=>b[(j+a.Count-i)%a.Count].Near(a[i]+sweep)))continue;
    var candidate=new Solid(s.Name);
    candidate.Faces.Add(new Face(end.Name,a.ToArray()));
-   candidate.Faces.Add(new Face(opposite[0].Name,a.Select(p=>p+sweep).ToArray()));
+   candidate.Faces.Add(new Face(opposite.Name,a.Select(p=>p+sweep).ToArray()));
    foreach(var e in candidate.Faces[0].Edges())
     candidate.Faces.Add(new Face("MERGED",e.Item1,e.Item2,e.Item2+sweep,e.Item1+sweep));
    candidate.Check();
    if(candidate.Vol-s.Vol<Math.Max(.0001,s.Vol*1e-7))continue;
-   var section=ConstantSection(new List<Solid>{candidate},cfg);
+   var section=RecoveredSection(new List<Solid>{candidate},cfg,null);
    if(section==null)continue;
    var walls=section.Patches.GroupBy(p=>p.Region).Select(g=>g.First()).ToList();
    // The free edges must still reach their original widths over the

@@ -87,7 +87,7 @@ partial class MainWindow:Form {
  void Section(Control p,string title,int y){TextAt(p,title,16,y,320,27,true,10).ForeColor=teal;}
  TabPage Tab(string s){var t=new TabPage(s){BackColor=Color.White,AutoScroll=true};tabs.TabPages.Add(t);return t;}
  public MainWindow(){
-  Text="Longeron 2.7";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
+  Text="Longeron 2.8";Font=F(9);AutoScaleMode=AutoScaleMode.None;BackColor=paper;StartPosition=FormStartPosition.CenterScreen;
   MinimumSize=new Size(1000,685);ClientSize=new Size(1250,820);MaximizeBox=true;
   try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
   top=Add(this,new Panel{BackColor=ink},0,0,Width,66);
@@ -95,18 +95,18 @@ partial class MainWindow:Form {
    for(int i=0;i<3;i++)g.DrawLines(p,new[]{new Point(22+i*6,18+i*3),new Point(22+i*6,38+i*3),new Point(41+i*6,28+i*3)});
   }};
   TextAt(top,"LONGERON",70,6,200,33,true,16).ForeColor=Color.White;
-  TextAt(top,"2.7    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
+  TextAt(top,"2.8    /    이상화    /    QUAD FEM",72,34,365,22,false,8).ForeColor=Color.FromArgb(158,191,202);
   status=TextAt(top,"",600,0,510,64,true,10);status.AutoEllipsis=true;status.ForeColor=Color.FromArgb(139,226,208);status.TextAlign=ContentAlignment.MiddleRight;
   left=Add(this,new Panel{BackColor=Color.White},16,82,389,700);
   tabs=Add(left,new TabControl{SizeMode=TabSizeMode.Fixed,ItemSize=new Size(176,32)},11,10,367,580);
   var a=Tab("작업");var b=Tab("이상화 · FEM 설정");
   SelectionControls(a);
-  Section(b,"단차 제거   ·   경량화 영역 포함",8);
-  Numeric(b,"StepLimit","최대 높이 (mm)   ·   0은 제한 없음",40,0,100000);
+  Section(b,"단차 제거 켜짐   ·   경량화 포함",8);
+  Numeric(b,"StepLimit","상한 (mm) · 0은 자동",40,0,100000);
   TextAt(b,"셸 기준면",16,74,98,28);
   reference=Choice(b,new[]{"Inner Surface","Mid Surface","Auto"},123,74,218,0);
   reference.AccessibleName="셸 기준면";
-  TextAt(b,"Auto는 플랜지별로 기준면을 선택합니다.\n저장된 I_PRT는 기존 분할면과 오프셋을 사용합니다.",16,107,326,43,false,8.5f);
+  TextAt(b,"단차 자동값은 NX 5 mm, 후속 채움은 제한 없음.\n셸 Auto는 플랜지별 기준면을 선택합니다.",16,107,326,43,false,8.5f);
   Numeric(b,"Size","목표 요소 크기 (mm)",155,.01M,50000);
   Section(b,"등방성 재료   ·   기본값은 예시",180);
   material=Add(b,new TextBox{Text=defaults.Material},16,210,325,28);

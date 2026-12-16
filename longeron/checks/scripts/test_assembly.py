@@ -18,7 +18,7 @@ import tempfile
 if os.name != 'posix' or not __debug__:
     sys.exit("Run in Linux with Python assertions enabled and Mono installed.")
 root = P(__file__).resolve().parents[2]
-default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.7.exe'
+default = (root/'dist' if (root/'dist').is_dir() else root)/'Longeron_2.8.exe'
 exe = P(os.getenv('LONGERON_TEST_EXE',default)).resolve()
 temp = tempfile.TemporaryDirectory(prefix='longeron-assembly-')
 base = P(temp.name)
@@ -102,14 +102,20 @@ def invoke(case, source, options=(), rc=0, out=None):
         assert P(settings['Output']).resolve()==folder
         assert not (dest/'pairs').exists()
         if 'idealizer' in modes:
-            assert (dest/'NX_Assy_37.py').read_bytes()==(root/'source'/'NX_Assy_37.py').read_bytes()
-            assert json.loads(read(dest/'job.json'))['reference_dir']==str(source.parent)
-            if '--catalog' in options or '--target' in options:
-                assert (dest/'Selection.py').read_bytes()==(root/'source'/'Selection.py').read_bytes()
+            for script in ('NX_Assy_37.py','Selection.py','BlendRecovery.py'):
+                assert (dest/script).read_bytes()==(root/'source'/script).read_bytes(),script
+            job=json.loads(read(dest/'job.json'))
+            assert job['reference_dir']==str(source.parent)
+            # 0 means "no limit" in C# but "disabled" in the NX controller.
+            disabled={'--catalog','--no-merge','--rectified-only','--preserve-lightening'}
+            limit=float(options[options.index('--limit')+1]) if '--limit' in options else 0
+            assert job['step_mm']==(0 if disabled.intersection(options) else limit or 5),job
         else:
             assert not (dest/'job.json').exists() and not (dest/'idealizer').exists()
         for call in calls:
             work=P(call['work'])
+            if call['mode'] not in ('cleanup','idealizer'):
+                assert (work/'Longeron.vb').read_bytes()==(root/'source'/'Bridge.vb').read_bytes()
             if call['mode']=='pair':
                 assert P(call['source']).parent in (source.parent,folder)
                 assert P(call['tmp']).parent==work
@@ -269,7 +275,7 @@ def check_splits(dest,output,expected):
 # passed verification must survive FEM failure so it can be retried independently.
 batch = {
     # expected PRT count, expected FEM count, process exit
-    'normal':(3,3,0),'same':(4,4,0),'missing':(3,3,2),'partial':(2,2,2),
+    'normal':(3,3,0),'same':(4,4,0),'missing':(3,3,2),'partial':(3,3,0),
     'error':(2,2,2),'scan_error':(2,2,2),'badvol':(2,2,2),'modified':(2,2,2),
     'nofem':(3,2,2),'novalidation':(3,2,2),'failure':(3,2,2),'mismatch':(3,2,2),
     'stopped':(0,0,2),'none':(0,0,2),'strict':(3,1,2),'single':(1,1,0),
@@ -299,6 +305,11 @@ def batch_run(case,d):
     assert modes.count('pair')>=expected_fem
     for name in prts:check_sheets(output/(name+'.prt'))
     data=rows(dest)
+    if case=='partial':
+        partial,=[r for r in data if r['3.7 처리']=='일부 처리']
+        assert partial['판정']=='저장 · 검토' and partial['결과 FEM']
+        assert P(partial['원본 PRT'])==d/'품번,A.prt'
+        check_splits(dest,output,[d/'품번,A.prt',d/'Longeron-B.prt',d/'strip.prt'])
     if case=='same':
         check_splits(dest,output,[d/'품번,A.prt',d/'Longeron-B.prt',d/'other/Longeron-B.prt',d/'strip.prt'])
         assert any(line.split('|')[2:]==[str(d/'other'),str(d/'other'/'Longeron-B.prt')] for line in read(dest/'scan.txt').splitlines())
@@ -435,15 +446,66 @@ split_faults = [case.replace('solid_','split_') for case in solid_faults]+['spli
 split_invalid = {'split_conflict':'--no-split','split_batch':'--batch','split_both':'--rectified-only'}
 split_profiles = {
     'split_only':([], [6,6,6]),
+    'split_zero_limit':(['--limit','0'], [6,6,6]),
+    'split_level_only':(['--hole','0','--blend','0','--engraving','0'], [6,6,6]),
     'split_preserve':(['--preserve-lightening'], [3,6,3]),
     'split_no_merge':(['--no-merge'], [3,4,3]),
     'split_limit':(['--limit','2.5'], [3,6,3]),
 }
-split_cases = ['split_collision','split_strip','split_disabled','split_reordered','split_boxes']+split_faults+list(split_invalid)+list(split_profiles)
+split_cases = ['split_collision','split_strip','split_level_strip','split_disabled','split_reordered','split_boxes']+split_faults+list(split_invalid)+list(split_profiles)
+partial_cases = ['partial_single','partial_checked','partial_mixed','partial_missing',
+                 'partial_outside','partial_scan_error','partial_compile']
 
 
 def node_trace(dest):
     return [json.loads(line) for line in read(dest/'mock_nodes.jsonl').splitlines()]
+
+
+def partial_run(case,d):
+    # Reproduce the user's st_longeron.prt: valid temporary PRT despite partial
+    # cleanup. Invalid outputs stay out of scan; ordinary siblings still finish.
+    chosen=[d/st] if case in ('partial_single','partial_checked') else [d/top,d/st]
+    single=case=='partial_single'
+    source=d/st if single else d/frame
+    options=[] if single else [arg for part in chosen for arg in ('--target',str(part))]
+    invalid=case in ('partial_missing','partial_outside')
+    compile_failure=case=='partial_compile'
+    failed=invalid or compile_failure or case=='partial_scan_error'
+    dest,modes=invoke(case,source,options,2 if failed else 0)
+    result=json.loads(read(dest/'job.json.result.json'))
+    assert result['status']=='partial',result
+    if not single:assert node_trace(dest)==[['idealize',str(p)] for p in chosen]
+    report=rows(dest)
+    assert [P(r['원본 PRT']) for r in report]==chosen
+    row,=[r for r in report if r['3.7 처리']=='일부 처리']
+    assert P(row['원본 PRT'])==d/st
+    lines=[s.split('|') for s in read(dest/'scan.txt').splitlines()]
+    planned=[d/top] if invalid else chosen
+    assert [P(s[3]) for s in lines]==planned, lines
+    for seq,cad,folder,master in lines:
+        part=P(cad)
+        assert (dest/'idealizer') in part.resolve().parents and part.is_file()
+        assert P(folder)==d and P(master)==P(report[int(seq)-1]['원본 PRT'])
+        assert read(part)==('mock:120' if P(master)==d/st else 'mock:90')
+    saved=[] if compile_failure else [d/top] if failed else chosen
+    assert modes==['idealizer','scan']+['rectify','split','publish']*len(saved),modes
+    assert outputs(d)==({p.stem+'_i' for p in saved},set())
+    assert set(d.glob('*_split.prt'))==set(check_splits(dest,d,saved))
+    if compile_failure:
+        assert 'Compilation failed.' in read(dest/'nx_runner.log')
+        for log in ('run.log','assembly.csv'):
+            assert any(s in read(dest/log) for s in ('BC30002','HashSet')),log
+        assert not list(dest.rglob('extract.ok'))
+    if case=='partial_scan_error':assert 'simulated load failure' in row['상세']
+    if case=='partial_outside':assert read(d.parent/'outside_i.prt')=='mock:120'
+    if failed:
+        assert not row['분할 PRT'] and not row['결과 PRT']
+    else:
+        assert row['판정']=='저장 · 검토' and int(row['단차 통합 수'])>0
+        assert str(d/'st_longeron_split.prt')==row['분할 PRT']
+        work=dest/'work'/('%05d'%int(row['번호']))
+        assert (work/'extract.ok').is_file()
+        assert any(s in read(work/'run.log') for s in ('일부 처리','부분 처리'))
 
 
 def solid_run(case,d):
@@ -520,8 +582,8 @@ def split_run(case,d):
     if case in split_invalid:
         invoke(case,d/top,['--solid-only',split_invalid[case]],1)
         return
-    plain=case in ('split_strip','split_boxes')
-    source=d/({'split_strip':'strip.prt','split_boxes':baseframe}.get(case,top))
+    plain=case in ('split_strip','split_level_strip','split_boxes')
+    source=d/({'split_strip':'strip.prt','split_level_strip':'strip.prt','split_boxes':baseframe}.get(case,top))
     target=d/frame if case in split_profiles or case=='split_boxes' else source
     options=['--target',str(source)] if target!=source else []
     # A split failure must abort normal idealization before any sheet publication.
@@ -553,9 +615,24 @@ def split_run(case,d):
     if case=='split_collision':
         assert stale.read_bytes()==b'older split' and path==d/(source.stem+'_2_split.prt')
     else:assert path==stale
+    if case=='split_level_strip':
+        row,=rows(dest)
+        assert int(row['단차 통합 수'])==1
+        work=dest/'work'/('%05d'%int(row['번호']))
+        with (work/'split_planes.csv').open(encoding='utf-8-sig') as stream:
+            carry,=[p for p in csv.DictReader(stream) if 'nxlevel:1/92' in p['reason'].split('+')]
+        assert int(carry['cuts'])>0 and float(carry['plane_origin_z_mm'])==1.5
+        levels=set()
+        for piece in json.loads(read(path))['poly'].split('B|')[1:]:
+            zs={float(line.split('|')[1].split()[2]) for line in piece.splitlines() if line.startswith('E|')}
+            levels.add((min(zs),max(zs)))
+        assert levels=={(0.,1.5),(1.5,3.)},levels
     if case in split_profiles:
         assert node_trace(dest)==[['idealize',str(source)]]
         check_thickness(json.loads(read(path))['poly'],split_profiles[case][1])
+        if case=='split_level_only':
+            job=json.loads(read(dest/'job.json'))
+            assert not any(job[name] for name in ('hole_mm','blend_mm','engraving_mm'))
     if case=='split_boxes':
         # Every projected cross-cut must be a physical boundary on the lower solid.
         cells=[]
@@ -676,7 +753,7 @@ if sys.argv[1:2]==['--ui']:
     assert sorted(processed)==sorted([d/top,d/st]),processed
     print('PASS UI checked parts only')
 else:
-    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases+solid_cases+optional_cases+split_cases
+    cases=list(batch)+stages+catalog_cases+list(target_cases)+invalid_cases+solid_cases+optional_cases+split_cases+partial_cases
 
     def run_case(case):
         if case not in cases:raise ValueError(case)
@@ -687,6 +764,7 @@ else:
             elif case in solid_cases:solid_run(case,d)
             elif case in optional_cases:optional_run(case,d)
             elif case in split_cases:split_run(case,d)
+            elif case in partial_cases:partial_run(case,d)
             elif case in catalog_cases:catalog_run(case,d)
             elif case in target_cases or case in invalid_cases:target_run(case,d)
             else:stage_run(case,d)

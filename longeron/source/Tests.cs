@@ -209,7 +209,7 @@ static class Tests {
  }
  static void Main(){
   ProfileTests();PrismaticTests();SplitTests.Run(Is);ShellTests.Run(Is);
-  RectifyTests.Run(Is);SolidProofTests.Run(Is);RecognitionTests.Run(Is);FlattenTests.Run(Is);BodySplitterTests.Run(Is);LoopTests.Run(Is);RecoveryTests.Run(Is);
+  RectifyTests.Run(Is);SolidProofTests.Run(Is);RecognitionTests.Run(Is);FlattenTests.Run(Is);BodySplitterTests.Run(Is);LoopTests.Run(Is);RecoveryTests.Run(Is);CornerTests.Run(Is);
   Action<string> quiet=s=>{};
   var audit=new Audit{Log=quiet};
   var cfg=new Settings{Flatten=false,StepLimit=5};Directory.CreateDirectory("tests");
@@ -255,6 +255,13 @@ static class Tests {
   var p37=new Settings{Input="part.PRT"};
   Is(p37.Python&&p37.Promote&&p37.Hole==25&&p37.Blend==25&&p37.Engraving==.6,"3.7 PRT promote defaults");
   Is(p37.ReferenceDir==Environment.CurrentDirectory,"relative PRT uses its own parent");
+  Is(p37.NxStepMm==5&&p37.StepLimit==0,"NX LEVEL enabled; downstream unlimited by default");
+  Is(new Settings{Input="x.prt",StepLimit=3.5}.NxStepMm==3.5,"positive user cap reaches NX");
+  Is(new Settings{Input="x.prt",Replace=false}.NxStepMm==0&&new Settings{Input="x.prt",Flatten=false}.NxStepMm==0&&
+   new Settings{Input="x.prt",RectifiedOnly=true}.NxStepMm==0&&new Settings{Input="x.prt",Catalog=true}.NxStepMm==0,
+   "disabled, preserve, rectify and read-only modes never prefill");
+  var stepsOnly=new Settings{Input="x.prt",Hole=0,Blend=0,Engraving=0};stepsOnly.Validate();
+  Is(stepsOnly.NxStepMm>0,"standalone planar step cleanup is allowed");
   p37.Input=Path.Combine("tests","입력 부품.prt");
   Is(p37.ReferenceDir==Path.GetFullPath("tests"),"new PRT refreshes search folder");
   var nested=p37.ForPart("work/source.poly","work",Path.GetFullPath("tests/sub"));
@@ -265,7 +272,7 @@ static class Tests {
   Is(!new Settings().Python&&!new Settings{Input="flat.poly"}.Python,"NX independent demo/POLY");
   Is(!new Settings{Input="ready.prt",CleanupMode=Settings.Cleaned}.Python,"bypass for precleaned PRT");
   Is(new Settings{CleanupMode=Settings.Only}.StopAfterCleanup&&new Settings{CleanupMode=Settings.Preview}.StopAfterCleanup,"3.7 standalone modes");
-  foreach(var badCfg in new[]{new Settings{Input="sample.step",CleanupMode=Settings.Cleaned},new Settings{Input="part.prt",Hole=0,Blend=0,Engraving=0},
+  foreach(var badCfg in new[]{new Settings{Input="sample.step",CleanupMode=Settings.Cleaned},new Settings{Input="part.prt",Hole=0,Blend=0,Engraving=0,Replace=false},
         new Settings{Input="part.prt",Hole=double.NaN},new Settings{Input="file.prt",CleanupMode=Settings.Preview,Fem=true},new Settings{Input="demo120",CleanupMode=Settings.Only}}){
    rejected=false;try{badCfg.Validate();}catch(InvalidDataException){rejected=true;}
    Is(rejected,"reject invalid 3.7 mode or limits");

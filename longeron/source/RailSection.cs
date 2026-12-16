@@ -69,7 +69,7 @@ partial class Job {
    catch(InvalidDataException ex){Audit.Warn("양단 단면 복원 보류 • "+ex.Message);return false;}
    if(filled==null)return false;
    source=new List<Solid>{filled};
-   Shell=ConstantSection(source,Cfg,raw[0]);
+   Shell=RecoveredSection(source,Cfg,raw[0]);
    if(Shell==null)return false;
    Audit.Merges++;Audit.AddedVolume=filled.Vol-raw[0].Vol;
    Audit.Events.Add(G.Csv("fill","section",0,Shell.Plan.Keys.Max(),"","","",Audit.AddedVolume,"양단 단면 일치 · 원본 재료 포함 확인"));

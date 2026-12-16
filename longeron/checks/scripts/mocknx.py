@@ -15,6 +15,7 @@ assert P(sys.argv[1]).is_file()
 if mode not in ("idealizer", "cleanup"):
     assert "NX_IDEALIZE_JOB" not in env
     assert P(sys.argv[1]).name == "Longeron.vb"
+    assert 'hashset' not in P(sys.argv[1]).read_text(encoding='utf-8-sig').casefold()
 assert env['LONG_REFERENCE_DIR']==str(reference), (mode,env['LONG_REFERENCE_DIR'])
 with P(env["TEST_LOG"]).open("a",encoding="utf-8") as f:
     f.write(json.dumps(dict(mode=mode, source=env.get("LONG_SOURCE_PRT",""),
@@ -28,15 +29,16 @@ if mode=='idealizer':
     assert 'longeron' not in req and req['workers']==1
     selection=req.get('selection')
     assert req['reference_dir']==str(reference)
+    assert entry.name=='Selection.py' and entry.with_name('BlendRecovery.py').is_file()
     if selection:
-        assert entry.name=='Selection.py' and req['exclude_text']==''
+        assert req['exclude_text']==''
         assert P(req['assembly']).parent==reference
         assert req['input']==req['inputs'][0]
         assert selection in ('catalog','checked') and req['preview']==(selection=='catalog')
         if selection=='catalog':assert req['inputs']==[req['assembly']]
         else:assert req['promote']
     else:
-        assert entry==journal and P(req['input']).parent==reference
+        assert P(req['input']).parent==reference
     spec=importlib.util.spec_from_file_location('assy',journal)
     j=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(j)
@@ -113,6 +115,7 @@ if mode=='idealizer':
         return opened[path]
 
     def process_node(job,report,state,*args):
+        assert job['step_mm']==req['step_mm']
         source=P(job['input'])
         name=source.name
         if selection:
@@ -153,27 +156,55 @@ if mode=='idealizer':
         if case=='ui' and name=='st_longeron.prt':
             wait_for_view('comparison')
         key=key_for(source)
+        if case=='split_level_strip':
+            assert key=='strip' and job['step_mm']==5
+            # 3.7 already filled the local recess, so its floor is no longer
+            # an exterior face of this 3 mm thick strip in scan.txt.
+            runner=j.Runner.__new__(j.Runner)
+            runner.report=report
+            runner.count=Counter()
+            floor=NS(kind='LEVEL',profile='STEPDOWN',size=1.5,center=(81,20,3),
+                     body=1,tags=(92,),method='mock level',bounds=(70,10,1.5,92,30,1.5),
+                     rail_planes=[(92,(0,0,1.5),(0,0,1))])
+            # Invoke the real adapter to record a simulated successful edit.
+            runner.record(floor,'처리','단차 메우기')
         if key in ('90','120'):
             vol='1.0' if case=='badvol' and key=='90' else '342558.71453' if key=='90' else '334937.24839'
             report.row('최종','솔리드 3개, 솔리드 면 88개, 체적 '+vol+' mm³')
+        # The raw 3.7 controller must carry a real partial result through
+        # its summary, just as it does after a recoverable blend failure.
+        partial=(case=='partial' and name=='품번,A.prt' or
+                 case.startswith('partial_') and name=='st_longeron.prt')
         out=P(report.target)
-        out.write_bytes(('mock:'+key).encode())
+        if partial and case=='partial_outside':
+            out=reference.parent/'outside_i.prt'
+        if not (partial and case=='partial_missing'):
+            out.write_bytes(('mock:'+key).encode())
         report.row('PRT',str(out))
-        state='partial' if case=='partial' and name=='품번,A.prt' else 'ok'
-        return state,'cleaned',str(out),7 if case=='ui' and key=='90' else 1,0
+        if partial:return 'partial','블렌드 일부 처리 · CSV 확인 필요',str(out),1,0
+        holes=7 if case=='ui' and key=='90' else int(job['hole_mm']>0 and case!='split_level_strip')
+        return 'ok','cleaned',str(out),holes,0
     if selection:
         j.open_input_copy=open_copy
         j.ensure_copy=lambda session,path:opened[path]
         j.capture_mesh=capture_mesh
         j.close_copy=lambda part:None
         j.process_promoted_node=process_node
-        spec=importlib.util.spec_from_file_location('selection',entry)
-        adapter=importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(adapter)
-        adapter.main(j)
     else:
         j.process_node=process_node
-        j.main()
+    spec=importlib.util.spec_from_file_location('selection',entry)
+    adapter=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    raw_runner=j.Runner
+    raw_main=j.main
+    def check_main():
+        # Even a single or unscoped assembly must run through the retry adapter.
+        if not req['preview'] and req['blend_mm']:
+            assert j.Runner is not raw_runner
+        return raw_main()
+    j.main=check_main
+    adapter.main(j)
+    assert j.Runner is raw_runner
 elif mode=='cleanup':
     assert P(sys.argv[1]).name=='legacy.vb' and P(sys.argv[-1]).name=='input_copy.prt'
 elif mode in ('extract','steps','fem'):
@@ -183,6 +214,10 @@ elif mode in ('extract','steps','fem'):
         shutil.copyfile(root/'90.poly','source.poly')
     P(mode+'.ok').write_text('OK')
 elif mode=='scan':
+    if case=='partial_compile':
+        print("Longeron.vb(794): error BC30002: Type 'HashSet' is not defined.",file=sys.stderr)
+        print('Compilation failed.',file=sys.stderr)
+        sys.exit(7)
     for line in P('scan.txt').read_text(encoding='utf-8-sig').splitlines():
         seq,cad,component,*master=line.split('|')
         if master:
@@ -192,7 +227,7 @@ elif mode=='scan':
         content=P(cad).read_text(encoding='utf-8-sig')
         if content.startswith('mock:'):
             key=content.split(':')[1]
-            if case=='scan_error' and key=='120':
+            if case in ('scan_error','partial_scan_error') and key=='120':
                 (dest/'extract.error').write_text('simulated load failure')
                 continue
             shutil.copyfile(root/(key+'.poly'),dest/'source.poly')

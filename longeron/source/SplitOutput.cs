@@ -4,6 +4,29 @@ using System.Linq;
 using System.Collections.Generic;
 namespace Longeron {
 partial class Job {
+ readonly List<CutPlane> levelPlanes=new List<CutPlane>();
+ int NxLevels;
+ // The NX cleanup journal records the supporting planes of successful
+ // fills before those faces disappear from the subsequent planar scan.
+ void ReadNxLevels(string detail){
+  string path=detail+".levels";
+  if(!File.Exists(path))return;
+  var seen=new HashSet<string>();
+  foreach(var line in File.ReadLines(path)){
+   var a=line.Split('|');int edit;long tag;
+   G.Require(a.Length==4,"NX 단차 절단면 기록 형식 오류");
+   G.Require(int.TryParse(a[0],out edit)&&edit>0&&edit>=NxLevels&&edit<=NxLevels+1,"NX 단차 번호 오류");
+   G.Require(long.TryParse(a[1],out tag)&&tag>0,"NX 단차 면 태그 오류");
+   string id="nxlevel:"+edit+"/"+tag;
+   G.Require(seen.Add(id),"NX 단차 면 중복");
+   levelPlanes.Add(new CutPlane(V.From(a[2]),V.From(a[3]),id));
+   NxLevels=edit;
+  }
+  if(NxLevels>0){
+   File.Copy(path,PathOf("nx.levels"));
+   Log("NX 단차 채움 "+NxLevels+"곳 · 제거된 절단 기준면 "+levelPlanes.Count+"개 유지");
+  }
+ }
  // Extend all original support planes through the filled material, including
  // removed ramps and floors. Only the internal partitions follow old heights.
  static IEnumerable<CutPlane> OriginalPlanes(List<Solid> originals){
@@ -29,7 +52,7 @@ partial class Job {
   var extra=additional.ToList();
   List<CutPlane> planes;
   var original=OriginalPlanes(Scenes[0]).ToList();
-  var output=BodySplitter.Split(source,original.Concat(extra),out planes);
+  var output=BodySplitter.Split(source,original.Concat(levelPlanes).Concat(extra),out planes);
   var ids=new Dictionary<string,int>();
   for(int i=0;i<planes.Count;i++)
    foreach(var reason in planes[i].Reason.Split('+'))
@@ -64,7 +87,7 @@ partial class Job {
   G.Require(!stopRequested,"분할 솔리드 저장 중지 요청");
   part.SplitPrt=MoveSolid(staged,part,"_split.prt");
   part.SplitBodies=reopened;
-  part.MergedSteps=job.Audit.Merges;
+  part.MergedSteps=job.Audit.Merges+job.NxLevels;
   part.OriginalFaces=OriginalPlanes(job.Scenes[0]).Count();
   job.Log("분할 바디 재개방 검사 통과 · "+reopened.Count+"개   "+part.SplitPrt);
  }
