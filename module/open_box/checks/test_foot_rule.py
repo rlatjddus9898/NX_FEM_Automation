@@ -22,15 +22,14 @@ class TestFootRule(unittest.TestCase):
             self.assertIn('FOOT', regions)
             self.assertTrue(regions & {'WALL', 'FLOOR'})
 
-    def test_diameter_in_millimetres_is_inclusive_for_both_part_units(self):
+    def test_low_pad_survives_diameter_boundary_in_both_part_units(self):
         for units in (1, 2):
-            for diameter, count in ((4.99, 0), (5., 1), (5.01, 1)):
+            for diameter in (4.99, 5., 5.01):
                 with self.subTest(units=units, diameter=diameter):
                     grid, _ = run_fixture(BASE + [SIDE], units=units,
                                           holes=pad_holes([SIDE], diameter))
-                    self.assert_feet(grid, count)
-                    # An ineligible protrusion sets the outermost body line.
-                    self.assertEqual(in_grid(grid, (-7, 35, 1)), not count)
+                    self.assert_feet(grid, 1)
+                    self.assertFalse(in_grid(grid, (-7, 35, 1)))
                     # A qualifying bolt hole is filled in the rough rectangle.
                     self.assertTrue(in_grid(grid, (-7, 12, 2)))
 
@@ -62,19 +61,19 @@ class TestFootRule(unittest.TestCase):
         self.assertFalse(in_grid(grid,(-6,39,1)))
         self.assertAlmostEqual(grid.volume(),volume(blocks))
 
-    def test_no_hole_or_unrelated_floor_hole_leaves_pad_in_body(self):
+    def test_low_pad_is_separate_with_or_without_floor_hole(self):
         for holes in ([], [(50, 12, 0, 2.5, 8.)]):
             with self.subTest(holes=holes):
                 grid, _ = rebuild(BASE + [SIDE], holes=holes)
-                self.assert_feet(grid, 0)
-                self.assertTrue(in_grid(grid, (-7, 35, 1)))
+                self.assert_feet(grid, 1)
+                self.assertFalse(in_grid(grid, (-7, 35, 1)))
 
-    def test_a_bore_only_qualifies_its_own_side_pad(self):
+    def test_undrilled_opposite_side_also_survives(self):
         other = ((100, 30, 0), (111, 45, 5))
         grid, _ = rebuild(BASE + [SIDE, other], holes=pad_holes([SIDE]))
-        self.assert_feet(grid, 1)
+        self.assert_feet(grid, 2)
         self.assertFalse(in_grid(grid, (-7, 35, 1)))
-        self.assertTrue(in_grid(grid, (105, 12, 1)))
+        self.assertFalse(in_grid(grid, (105, 12, 1)))
 
     def test_two_bores_share_one_rectangular_foot(self):
         pad = ((-14, 6, 0), (0, 34, 5))

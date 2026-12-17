@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.1.0 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.1.1 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_4.1.0.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.1.1.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -736,7 +736,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.1.0  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.1.1  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1368,7 +1368,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.1.0'
+TITLE = 'NX Module 4.1.1'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -3867,19 +3867,30 @@ def _outline_runs(values,low,step,knots,tol):
     # Use the inward flat section even when the end bars of an H are
     # wider than its waist. Narrow notches and bevels cannot set the waist.
     n=len(values)
-    root=sorted(values)[int(.05*n)]
+    root=sorted(values)[int(.01*n)]
     reach=max(values)-root
     if reach<=tol:
         return root,[]
-    threshold=root+max(tol,.37*reach)
+    # Compare a tooth with its own neighbours, not the longest tooth on
+    # the side. A shallow bridge between taller peaks remains a gap.
     runs=[]
-    for i,d in enumerate(values):
-        if d<=threshold:
+    start=0
+    while start<n:
+        if values[start]<=root+tol:
+            start+=1
             continue
-        if runs and i-runs[-1][1]<=2:
-            runs[-1][1]=i+1
-        else:
-            runs.append([i,i+1])
+        end=start+1
+        while end<n and values[end]>root+tol:
+            end+=1
+        threshold=root+max(tol,.37*(max(values[start:end])-root))
+        for i in range(start,end):
+            if values[i]<=threshold:
+                continue
+            if runs and i-runs[-1][1]<=1:
+                runs[-1][1]=i+1
+            else:
+                runs.append([i,i+1])
+        start=end
     from bisect import bisect_left
     coords=sorted(knots)
     def snap(i):
@@ -3938,23 +3949,47 @@ def _pad_heights(mesh,axes,pads,tol,report):
     return out
 
 
-def _projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor):
+def _projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor,extra):
     lo,hi,step,knots,left,right=_plan_projection(mesh,seed.axes,report)
     choices=[]
+    single=[]
     for b in (0,1):
         a=1-b
         groups=[]
         for sign,edge in ((-1,left[b]),(1,right[b])):
-            root,runs=_outline_runs([sign*t for t in edge],lo[b],step[b],knots[b],tol)
+            face=sign*seed[a+1][0 if sign<0 else -1]
+            # Transverse fins can extend the scan past the corners. A ray
+            # inside the wall is not evidence for a narrower housing.
+            values=[max(face,sign*t) for t in edge]
+            root,runs=_outline_runs(values,lo[b],step[b],knots[b],tol)
+            if not runs and root>face+tol:
+                # Full-width low rail or a gap narrower than the scan pitch.
+                runs=[(lo[b],hi[b],root)]
+                root=face
             groups.append((sign,root,runs))
         # The cross direction may see short notches at both ends. Choose
         # the axis with the clearest separated outward bars.
         count=sum(len(r) for _,_,r in groups)
-        if count<2 or max(len(r) for _,_,r in groups)<2:
+        if not count:
+            continue
+        if max(len(r) for _,_,r in groups)<2:
+            for sign,root,runs in groups:
+                face=sign*seed[a+1][0 if sign<0 else -1]
+                for l,h,tip in runs:
+                    if tip<=face+tol:
+                        continue
+                    p,q=list(lo),list(hi)
+                    p[b],q[b]=l,h
+                    p[a],q[a]=sorted((sign*face,sign*tip))
+                    single.append((tuple(p),tuple(q),a,sign))
             continue
         area=sum((h-l)*(tip-root) for _,root,r in groups for l,h,tip in r)
         choices.append((area,a,groups))
     if not choices:
+        if single:
+            for p,q,a,sign in _pad_heights(mesh,seed.axes,single,tol,report):
+                if p[2]<.5*(seed.z[0]+seed.z[-1]) and q[2]<seed.z[-1]-tol:
+                    extra.append((p,q,a,sign))
         return None
     _,a,groups=max(choices)
     b=1-a
@@ -4011,7 +4046,8 @@ def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=Non
     seed=_wall_seed(mesh,report,wall_mm,floor_mm)
     tol=max(.015,max(abs(v) for v in mesh['bounds'])*3.e-7)
     report.plan_outline=False
-    result=_projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor)
+    extra=[]
+    result=_projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor,extra)
     if result is not None:
         return result
     native=_bolt_bores(body,model,factor,report)
@@ -4021,6 +4057,24 @@ def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=Non
            for b in native if b.diameter>=FOOT_DIAMETER_MM-1.e-9]
     report.row('원본 볼트홀','전체 %d개 · Ø5 mm 이상 %d개'%(len(native),len(bores)))
     sides,under,masked,masks=_foot_patches(seed,bores,mesh,report,tol)
+    # Keep native dimensions when a bore already located a pad. Add
+    # unclaimed low projections before measuring the housing envelope.
+    recovered=[]
+    for p,q,a,sign in extra:
+        if any(k==a and s==sign for _,_,k,s in sides) or under:
+            continue
+        root=q[a] if sign<0 else p[a]
+        sides.append((p,q,a,sign))
+        recovered.append((a,sign,root,p,q))
+        report.plan_outline=True
+        report.row('단독 Foot 외곽 복원','돌출 %.6g mm · 두께 %.6g mm'%(q[a]-p[a],q[2]-p[2]))
+    if recovered:
+        masks.extend(recovered)
+        for v in struct.iter_unpack('<3f',mesh['data']):
+            pt=project(v,seed.axes)
+            if any(s*(pt[k]-root)>tol and l[1-k]-tol<=pt[1-k]<=h[1-k]+tol
+                   and l[2]-tol<=pt[2]<=h[2]+tol for k,s,root,l,h in recovered):
+                masked.add(pt)
     if wall_mm or floor_mm:
         def override(v):
             return (v[0],v[0]+wall_mm,v[3]-wall_mm,v[3]) if wall_mm else v
@@ -4130,7 +4184,7 @@ class Runner(object):
             _solid_position(self.uf,occ,moved,unit_factor(self.master))
         shell,feet=outer_model(mesh,self.report,self.wall_mm,self.floor_mm,body,factor,self.model)
         if not feet:
-            self.report.warn('가장자리에서 Ø5 mm 이상 볼트홀이 있는 Foot을 찾지 못했습니다. 본체만 생성했습니다.')
+            self.report.warn('외곽선과 장착홀에서 Foot을 찾지 못했습니다. 본체만 생성했습니다.')
         placed=positioned_shell(shell,frame)
         shift=tuple(placed[a+1][0]-shell[a+1][0] for a in XYZ)
         def move(p):
@@ -5132,7 +5186,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.1.0 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.1.1 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise

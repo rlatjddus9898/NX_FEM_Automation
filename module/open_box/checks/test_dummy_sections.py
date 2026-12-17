@@ -97,11 +97,11 @@ class TestDummySections(unittest.TestCase):
         self.assertIn('13 mm', note)
         check_quad_connectivity(self, nx.plan_mesh(grid, 8., None))
 
-    def test_only_edge_bore_at_least_five_mm_creates_foot(self):
+    def test_low_opposing_pad_survives_undersize_hole_and_ribs(self):
         left, right = FEET[0], FEET[2]
         holes = pad_holes([left], 5.) + pad_holes([right], 4.99)
         grid, _ = rebuild(BASE + [left, right] + RIBS, holes=holes)
-        self.assertEqual(source_blocks(grid, 'FOOT'), [left])
+        self.assertCountEqual(source_blocks(grid, 'FOOT'), [left, right])
 
 
 if __name__ == '__main__':

@@ -55,3 +55,19 @@ class PlanOutline(unittest.TestCase):
 
     def test_one_sided_ladder_without_cylinders(self):
         self.check(PADS[:2]+[((-10,25,0),(0,35,5))])
+
+    def test_short_tooth_is_not_scaled_to_longest(self):
+        self.check(PADS+[((-3,24,0),(0,32,4))])
+
+    def test_two_broad_feet_with_two_mm_gap(self):
+        self.check([((-12,0,0),(0,29,4)),((-12,31,0),(0,60,4))])
+
+    def test_single_opposing_and_full_width_pads(self):
+        for pads in (PADS[:1],PADS[::2],[((-12,0,0),(0,60,7))]):
+            with self.subTest(pads=pads):
+                g,_=rebuild(FLAT+pads,holes=[])
+                self.assertCountEqual(source_blocks(g,'FOOT'),pads)
+                self.assertEqual(source_blocks(g,'SHELL')[0],FLAT[0])
+                plan=nx.plan_mesh(g,8.,None)
+                check_quad_connectivity(self,plan)
+                self.assertTrue(plan['foot_edges'])
