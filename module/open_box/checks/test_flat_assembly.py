@@ -190,6 +190,59 @@ class FlatAssembly(unittest.TestCase):
             self.load()
         self.assertFalse(self.report.unresolved)
 
+    def test_unresolved_nxobject_never_enters_preview(self):
+        names=['LOST%02d.prt'%i for i in range(20)]
+        self.add_occurrence(12)
+        self.uf.Assem.AskPartNameOfChild=lambda inst: names[0] if inst==1012 else 'BOX.prt'
+        proxy=type('NXObject',(),{'Tag':888})()
+        def display(path):
+            self.display(path)
+            self.components[12].Prototype=proxy
+            return self.master,self.batch_status(names)
+        self.parts.OpenDisplay=self.parts.OpenBaseDisplay=display
+        self.parts.EnsurePartsLoadedFully=lambda *args: self.batch_status(names)
+        rows=self.load()
+        self.assertEqual(len(self.report.unresolved),20)
+        self.assertEqual([r['comp'].Tag for r in rows],[11])
+        seen=[]
+        def capture(master,uf,occ,report):
+            seen.append(occ.OwningComponent.Tag)
+            return dict(triangles=1,data=b'xyz',bounds=[0,0,0,1,1,1])
+        self.addCleanup(setattr,nx,'_occurrence_mesh',nx._occurrence_mesh)
+        nx._occurrence_mesh=capture
+        view=NS(report=self.report,meta=dict(groups=[],candidates=[],omitted=[]),item={},
+                book=NS(draft=lambda item:None,original_ready=True,problem=''),event=lambda name:None)
+        nx.LiveReview.before(view,self.session,self.master,self.uf,rows)
+        self.assertEqual(seen,[11])
+        self.assertEqual(view.meta['candidates'][0]['ids'],[0])
+
+    def test_proxy_is_resolved_by_same_tag_in_session(self):
+        def display(path):
+            self.display(path)
+            self.components[11].Prototype=NS(Tag=self.proto.Tag)
+            return self.master,None
+        self.parts.OpenDisplay=self.parts.OpenBaseDisplay=display
+        rows=self.load()
+        self.assertIs(rows[0]['bodies'][0],self.body)
+        self.assertFalse(self.report.unresolved)
+
+    def test_unreadable_sibling_with_loaded_flag(self):
+        self.add_occurrence(12)
+        lost=self.source.parent/'LOST.prt'
+        lost.touch()
+        self.uf.Assem.AskPartNameOfChild=lambda inst: 'LOST.prt' if inst==1012 else 'BOX.prt'
+        proxy=NS(Tag=333,FullPath=str(lost),IsFullyLoaded=True)
+        def display(path):
+            self.display(path)
+            if proxy not in self.parts:
+                self.parts.append(proxy)
+            self.components[12].Prototype=proxy
+            return self.master,self.batch_status(['LOST.prt'])
+        self.parts.OpenDisplay=self.parts.OpenBaseDisplay=display
+        self.parts.EnsurePartsLoadedFully=lambda *args:self.batch_status(['LOST.prt'])
+        self.assertEqual([r['comp'].Tag for r in self.load()],[11])
+        self.assertTrue(self.report.warnings)
+
     def test_full_load_first_with_decoys_and_old_idealized_part(self):
         rows = self.load()
         self.assertEqual(self.opens, [(self.source, 'search', 1)])

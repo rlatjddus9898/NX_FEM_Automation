@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.0.1 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.0.2 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_4.0.1.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.0.2.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -736,7 +736,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.0.1  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.0.2  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1368,7 +1368,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.0.1'
+TITLE = 'NX Module 4.0.2'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -2097,7 +2097,27 @@ def _preload_members(session,part,folder,index,report,rows):
     return lookup
 
 
+def _part_map(report):
+    session=_read(report,'session')
+    return {p.Tag:p for p in _open_documents(session)} if session is not None else {}
+
+
+def _component_part(c,docs):
+    # An unloaded component can expose a generic NXObject. The only
+    # interchangeable document is one with exactly the same NX tag.
+    proto=_read(c,'Prototype')
+    tag=_read(proto,'Tag')
+    if tag and tag in docs and _read(proto,'Bodies') is None:
+        doc=docs[tag]
+        path=_text(_read(proto,'FullPath'))
+        if (_read(doc,'Bodies') is not None and _read(doc,'FullPath') and
+                (not path or _native_path(path)==_native_path(doc.FullPath))):
+            return doc
+    return proto
+
+
 def _reference_tree(part,report):
+    docs=_part_map(report)
     uf=_read(report,'uf')
     pending=_assembly_children(uf,part)
     seen=set()
@@ -2110,7 +2130,7 @@ def _reference_tree(part,report):
             continue
         seen.add(tag)
         pulse(report,'ASSY 내부 PRT 경로 확인',len(seen),unit='개')
-        proto=_read(c,'Prototype')
+        proto=_component_part(c,docs)
         yield c,proto
         # Query descendants only when their parent is available. The next
         # traversal can discover another level after its parent is opened.
@@ -2209,7 +2229,7 @@ def _complete_references(session,part,folder,index,report,mode,rows,required):
             bound={}
             for child,proto in _reference_tree(part,report):
                 path=_text(_read(proto,'FullPath'))
-                if path and os.path.isfile(path):
+                if path and os.path.isfile(path) and (not _read(report,'reference_mode') or _read(proto,'Bodies') is not None):
                     bound[_file_key(path)]=_native_path(path)
             unresolved=[]
             for row in rows:
@@ -2342,7 +2362,7 @@ def _usable_subset(session,part,folder,index,report,required):
     verified=set()
     for c,proto in _reference_tree(part,report):
         actual=_text(_read(proto,'FullPath'))
-        if not actual or not _read(proto,'IsFullyLoaded',False):
+        if not actual or not _read(proto,'IsFullyLoaded',False) or _read(proto,'Bodies') is None:
             key=_file_key(_member_name(report.uf,c) or _read(c,'DisplayName'))
             if not key:
                 return False
@@ -2553,12 +2573,17 @@ def rank_name(text):
 
 
 def box_candidates(uf,master,model,report):
+    docs=_part_map(report)
     rows=[]
     def visit(part,comp,labels):
         pulse(report,'조립 위치별 Box 후보 확인',len(rows),unit='개')
         if not part.IsFullyLoaded:
             raise RuntimeError('완전 로드가 필요한 구성품입니다. '+labels[-1])
-        bodylist=[] if comp is None and _read(report,'unresolved') else solids_of(part)
+        bodylist=[]
+        if _read(part,'Bodies') is None:
+            report.warn('바디 목록 확인 불가 · '+labels[-1])
+        elif comp is not None or not _read(report,'unresolved'):
+            bodylist=solids_of(part)
         for i,body in enumerate(bodylist):
             if _read(report,'unresolved') and (comp.Tag,body.Tag) not in report.verified:
                 continue
@@ -2576,12 +2601,11 @@ def box_candidates(uf,master,model,report):
         for i,child in enumerate(children):
             if child.IsSuppressed:
                 continue
-            proto=_read(child,'Prototype')
-            if _read(report,'unresolved') and not _read(proto,'IsFullyLoaded',False):
-                continue
+            proto=_component_part(child,docs)
             name=child.DisplayName
-            if proto is None:
-                raise RuntimeError('참조 파트가 로드되지 않았습니다. '+name)
+            if not _read(proto,'FullPath') or (_read(report,'unresolved') and not _read(proto,'IsFullyLoaded',False)):
+                report.row('표시 제외',name)
+                continue
             filename=os.path.basename(proto.FullPath)
             label=filename if name.casefold() in (filename.casefold(),os.path.splitext(filename)[0].casefold()) else name+' · '+filename
             visit(proto,child,labels+['%s [%d]'%(label,i+1)])
@@ -2712,15 +2736,9 @@ class LiveReview(object):
     def before(self,session,master,uf,rows):
         self.report.stage('입력 조립품 3D 읽기')
         self.report.mesh_label='원본 조립품'
-        todo=[]
-        def collect(part,comp):
-            for b in solids_of(part):
-                todo.append((comp,b))
-            for c in _assembly_children(uf,part,comp):
-                proto=_read(c,'Prototype')
-                if not c.IsSuppressed and proto is not None and _read(proto,'IsFullyLoaded',True):
-                    collect(proto,c)
-        collect(master,None)
+        # Use exactly the accepted body/placement pairs. Walking the raw
+        # tree a second time also visits unresolved NXObject placeholders.
+        todo=[(row['comp'],b) for row in rows for b in row['bodies']]
         group_ids={}
         meshes=[]
         n=0
@@ -4729,6 +4747,7 @@ def _input_references(session,uf,source,report):
     """Hold the input assembly's search path through preview, CAD and FEM."""
     folder=os.path.dirname(source)
     report.uf=uf
+    report.session=session
     report.reference_dir=folder
     report.load_missing={}
     report.unresolved=set()
@@ -4890,7 +4909,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.0.1 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.0.2 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
