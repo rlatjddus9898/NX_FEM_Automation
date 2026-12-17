@@ -1,4 +1,4 @@
-"""Set NX Module 4.2.1 window captions and Windows file details, preserving layout."""
+"""Set NX Module 4.3.0 window captions and Windows file details, preserving layout."""
 import hashlib
 import struct
 
@@ -6,7 +6,7 @@ import struct
 # original unsigned e3659ab launcher, including the version-resource layout.
 BASE = 'e34a5f6bd1faac6722863b264421ff2aaa1196db176d44db2ad9f81e5809f709'
 START, SIZE = 2553920, 207861
-VERSION = '4.2.1'
+VERSION = '4.3.0'
 FILENAME = 'NX_Module_' + VERSION + '.exe'
 TITLE = 'NX Module ' + VERSION + ' | 2D QUAD4 FEM'
 
@@ -51,15 +51,15 @@ def versioned(data):
         (0x160f9f, '홀 최대 지름', '홀 입력 무시'),
         (0x160a7f, '블렌드 반경', '블렌드 무시'),
         (0x15fc9c, '음각 깊이', '음각 무시'),
-        (0x15fca9, '단차 높이', '벽체 두께'),
-        (0x15fcb6, '포켓 깊이', '바닥 두께'),
-        (0x1687a0, '0인 항목은 제거하지 않습니다.', '벽·바닥 두께 0은 자동 추정'),
+        (0x15fca9, '단차 높이', '본체 셸t'),
+        (0x15fcb6, '포켓 깊이', 'Foot 셸t'),
+        (0x1687a0, '0인 항목은 제거하지 않습니다.', '셸t 0 = 본체 1mm / Foot 실측'),
         (0x160abf, '이상화 시작', '외곽 만들기'),
         (0x160acf, '이상화 결과', 'DUMMY 형상'),
         (0x16c0d4, 'PRT만 저장했습니다. 같은 원본을 다시 열면 FEM 단계부터 이어집니다.',
          '새 PRT만 저장했습니다. 다음 실행 시 다시 계산합니다.'),
         (0x16c260, '오른쪽은 이상화 PRT의 솔리드입니다. 두 화면에서 외곽과 내부 공간을 확인하세요.',
-         'Z축 투영 외곽과 Foot 사이 간격을 확인하세요.'),
+         '직육면체 6면과 Foot 밑면만 메시를 생성합니다.'),
     ):
         put(offset, old.encode(), new.encode().ljust(len(old.encode())))
 

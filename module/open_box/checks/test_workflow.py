@@ -55,18 +55,14 @@ class Workflow(unittest.TestCase):
                            IdealizedPartAskMasterPart=Mock(return_value=self.master.Tag),
                            IsFem=lambda tag: tag in (3, 5)))
 
-        # One open box and an integral foot. Exercise the actual shared-node planner.
+        # One solid box and an integral foot. Exercise the actual shared-node planner.
         axes = [(1, 0, 0), (0, 1, 0), (0, 0, 1)]
         self.grid = nx.grid_from_blocks(axes, [
-            ('SHELL', (0, 0, 0), (8, 8, 2)),
-            ('SHELL', (0, 0, 2), (2, 8, 6)),
-            ('SHELL', (6, 0, 2), (8, 8, 6)),
-            ('SHELL', (2, 0, 2), (6, 2, 6)),
-            ('SHELL', (2, 6, 2), (6, 8, 6)),
-            ('FOOT', (-2, 2, 0), (0, 6, 2))])
-        self.blocks = [NS(Tag=100+i, IsSolidBody=True, IsOccurrence=False,
-                          Name='MODULE_%s_%04d' % ('SHELL' if i < 5 else 'FOOT', i+1))
-                       for i in range(len(self.grid.blocks))]
+            ('BOX', (0,0,0), (8,8,6)),
+            ('FOOT', (-2,2,0), (0,6,2))])
+        self.grid.gauges = (1.,0.)
+        self.blocks = [NS(Tag=100+i, IsSolidBody=True, IsOccurrence=False, Name=name)
+                       for i,(name,p,q) in enumerate(nx._split_paths(self.grid))]
         self.viewer = Mock(meta={})
         self.viewer.choose.side_effect = lambda rows, job, resume: None if resume else rows[0]
         self.viewer.approve.return_value = True
@@ -245,31 +241,21 @@ class Workflow(unittest.TestCase):
         self.nx.write_mesh.assert_called_once()
         plan = self.nx.write_mesh.call_args.args[1]
         self.assertEqual(plan['volume'], self.grid.volume())
-        # The 2 mm foot, floor and left wall share a seam at x=1, z=1.
-        self.assertIn((-2, 2, 1), plan['points'])
-        self.assertEqual(set(plan['thickness']), {2.})
+        self.assertIn((-2, 2, 0), plan['points'])
+        self.assertEqual(set(plan['thickness']), {1.,2.})
+        self.assertAlmostEqual(plan['area'],2*(8*8+2*8*6)+8)
         owners = {}
         for region, quad in zip(plan['regions'], plan['elements']):
             self.assertEqual(len(quad), 4)
             for a, b in zip(quad, quad[1:]+quad[:1]):
-                owners.setdefault(tuple(sorted((a, b))), set()).add(region)
-        shared = {edge for edge, regions in owners.items() if {'FLOOR', 'WALL'} <= regions}
-        roots = {edge for edge, regions in owners.items() if regions == {'FLOOR', 'WALL', 'FOOT'}}
-        self.assertCountEqual(plan['foot_edges'], roots)
-        # The floor meets all four walls around its full 6 × 6 mm perimeter.
-        # The mounting pad shares a 4 mm segment of that exact boundary.
-        perimeter = pad_length = 0.
-        for i, j in shared:
-            p, q = plan['points'][i], plan['points'][j]
-            self.assertEqual((p[2], q[2]), (1., 1.))
-            self.assertTrue(any(p[k] == q[k] and p[k] in (1., 7.) for k in (0, 1)))
-            length = sum(abs(a-b) for a, b in zip(p, q))
-            perimeter += length
-            if (i, j) in roots:
-                self.assertEqual((p[0], q[0]), (1., 1.))
-                self.assertTrue(all(2. <= y <= 6. for y in (p[1], q[1])))
-                pad_length += length
-        self.assertAlmostEqual(perimeter, 24.)
+                owners.setdefault(tuple(sorted((a,b))), []).append(region)
+        roots={e for e,r in owners.items() if sorted(r)==['BOX','BOX','FOOT']}
+        self.assertCountEqual(plan['foot_edges'],roots)
+        pad_length=0.
+        for i,j in roots:
+            p,q=plan['points'][i],plan['points'][j]
+            self.assertEqual((p[0],q[0],p[2],q[2]),(0.,0.,0.,0.))
+            pad_length+=abs(p[1]-q[1])
         self.assertAlmostEqual(pad_length, 4.)
         self.assertTrue(any(call.args[-1] for call in self.nx.verify_mesh.call_args_list))
         self.assertEqual(self.final.read_bytes(), b'fem')
@@ -325,7 +311,7 @@ class Workflow(unittest.TestCase):
         self.nx.write_mesh.assert_called_once()
         plan = self.nx.write_mesh.call_args.args[1]
         self.assertEqual({len(e) for e in plan['elements']}, {4})
-        self.assertEqual(set(plan['regions']), {'FLOOR', 'WALL', 'FOOT'})
+        self.assertEqual(set(plan['regions']), {'BOX', 'FOOT'})
         self.assertTrue(plan['foot_edges'])
         self.assertEqual(self.fem.selected, self.blocks)
         self.assertEqual(self.ipath.read_bytes(), b'cad')
@@ -488,7 +474,7 @@ class Workflow(unittest.TestCase):
         self.parts.OpenDisplay.side_effect = reopen
         self.assertEqual(self.execute(), 'ok')
         self.assertNotIn(999, [b.Tag for b in self.fem.selected])
-        self.assertEqual(len(self.fem.selected), 6)
+        self.assertEqual(len(self.fem.selected), len(self.blocks))
 
     def test_lost_master_link_on_reopen_blocks_fem_and_restores_pair(self):
         self.seed_pair()

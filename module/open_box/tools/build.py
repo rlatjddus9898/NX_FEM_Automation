@@ -63,7 +63,7 @@ def verify():
     if ((ROOT / ALIAS).read_bytes() != data or journal(data) != packed_source()
             or FILENAME.encode('utf-16le') not in launcher or TITLE.encode() not in launcher
             or b'HEXA8' in launcher or launcher.count('CAD 체적'.encode()) != 2
-            or any(label.encode() not in launcher for label in ('벽체 두께','바닥 두께','벽·바닥 두께 0은 자동 추정'))):
+            or any(label.encode() not in launcher for label in ('본체 셸t','Foot 셸t','셸t 0 = 본체 1mm / Foot 실측'))):
         raise ValueError('Release, alias, version or journal mismatch')
     expected = ''.join(sha(data) + '  ' + name + '\n' for name in (FILENAME, ALIAS))
     if (ROOT / 'SHA256SUMS').read_text() != expected:

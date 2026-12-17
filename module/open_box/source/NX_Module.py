@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.2.1 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.3.0 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_4.2.1.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.3.0.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -736,7 +736,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.2.1  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.3.0  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1368,7 +1368,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.2.1'
+TITLE = 'NX Module 4.3.0'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1603,13 +1603,13 @@ def settings_dialog(candidates,job):
     label(10,27,365,'Box를 선택하세요. 같은 부품도 조립 위치별로 구분됩니다.')
     add(0x83,100,10,42,370,85,'',0x00b10101,0x200)
     fields=[('size',101,10,135,105,'목표 요소 크기 (mm)',8.0),
-            ('wall_mm',105,135,135,100,'벽체 두께 (mm)',0.),
-            ('floor_mm',106,250,135,100,'바닥 두께 (mm)',0.)]
+            ('wall_mm',105,135,135,100,'본체 셸 두께 (mm)',0.),
+            ('floor_mm',106,250,135,100,'Foot 셸 두께 (mm)',0.)]
     for key,no,x,y,width,txt,default in fields:
         label(x,y,width,txt)
         add(0x81,no,x,y+13,77,15,'%g'%job.get(key,default),0x10080,0x200)
-    label(10,174,370,'0은 자동 추정입니다. 벽체 두께를 지정하면 네 벽에 같은 값을 적용합니다.')
-    label(10,189,370,'Z축 외곽을 따고 본체와 Foot 높이를 각각 적용합니다.')
+    label(10,174,370,'셸 두께 0은 본체 1 mm, Foot은 실측 높이입니다. CAD 형상은 바뀌지 않습니다.')
+    label(10,189,370,'본체 6면과 Foot 밑면에만 2D 요소를 만듭니다.')
     label(10,210,371,'원본과 Master 연결을 유지하고 DUMMY의 바디만 2D FEM에 사용합니다.')
     label(10,224,371,'2D QUAD4 전용  ·  셸 두께 자동 적용  ·  재질은 NX에서 설정하세요.')
     add(0x80,3,10,244,86,18,'입력 초기화',0x10000)
@@ -2790,7 +2790,7 @@ class LiveReview(object):
             for field,wire in (('wall_mm','step_mm'),('floor_mm','pocket_mm')):
                 value=float(reply.get(wire,0.))
                 if not math.isfinite(value) or value<0:
-                    raise ValueError('벽체·바닥 두께를 확인하세요.')
+                    raise ValueError('본체·Foot 셸 두께를 확인하세요.')
                 job[field]=value
             index=int(reply['index'])
             if not 0<=index<len(rows) or not self.meta['candidates'][index]['ids']:
@@ -3156,7 +3156,7 @@ def _wall_seed(mesh,report,wall_mm,floor_mm):
     views=_outline_views(mesh,basis,lo,hi,tol,report)
     spans=[_broad_span(views,lo,hi,a) for a in XYZ]
     up,sign,score=_opening(views,lo,hi,spans)
-    if score<.08:
+    if score<.08 and not getattr(report,'solid_box',False):
         report.warn('형상 안내 · 개구부가 좁거나 불명확합니다. 승인 전 바닥과 개방 방향을 확인하세요.')
     # Cyclic permutation and a paired reversal keep the frame right-handed.
     order=((up+1)%3,(up+2)%3,up)
@@ -3222,6 +3222,8 @@ def _wall_seed(mesh,report,wall_mm,floor_mm):
         estimates.append('바닥')
     z=(base,base+(bottom or min(fallback,.2*(top-base))),top)
     shell=Shell(axes,tuple(dims[:4]),tuple(dims[4:]),z)
+    if getattr(report,'solid_box',False):
+        return shell
     if estimates:
         report.warn('두께 추정 적용 · '+', '.join(estimates)+' · 치수를 확인하고 필요하면 직접 입력하세요.')
     def reason(manual,value):
@@ -3741,6 +3743,8 @@ def _section_walls(mesh,seed,sides,lo,hi,tol,report):
 
 
 def _outer_box(seed,lo,hi,report):
+    if getattr(report,'solid_box',False):
+        return Shell(seed.axes,*zip(lo,hi))
     # Preserve the measured or entered gauges. Only the inner faces move
     # when a gauge changes. Never reduce an exterior dimension to fit it.
     def walls(a,levels):
@@ -4084,6 +4088,7 @@ def _common_top(mesh,seed,shell,tol,report):
 def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=None):
     if any(t<0 or not math.isfinite(t) for t in (wall_mm,floor_mm)):
         raise ValueError('벽체·바닥 두께는 0 이상의 유한한 수여야 합니다.')
+    solid=getattr(report,'solid_box',False)
     seed=_wall_seed(mesh,report,wall_mm,floor_mm)
     tol=max(.015,max(abs(v) for v in mesh['bounds'])*3.e-7)
     report.plan_outline=False
@@ -4091,7 +4096,7 @@ def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=Non
     result=_projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor,extra)
     if result is not None:
         shell,feet=result
-        return _common_top(mesh,seed,shell,tol,report),feet
+        return (shell if solid else _common_top(mesh,seed,shell,tol,report)),feet
     native=_bolt_bores(body,model,factor,report)
     # The tiny tolerance handles floating-point unit conversion only. A
     # rounded diameter shown in the UI must never promote an undersize bore.
@@ -4126,7 +4131,7 @@ def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=Non
     lo,hi=_body_limits(mesh,seed.axes,masked,masks,tol,report,body,factor)
     _section_walls(mesh,seed,sides,lo,hi,tol,report)
     shell=_outer_box(seed,lo,hi,report)
-    return _common_top(mesh,measured,shell,tol,report),_attached_feet(shell,sides,under,tol,report)
+    return (shell if solid else _common_top(mesh,measured,shell,tol,report)),_attached_feet(shell,sides,under,tol,report)
 
 
 def grid_from_blocks(axes,blocks):
@@ -4213,7 +4218,7 @@ class Runner(object):
             raise RuntimeError('단순화할 Box 본체 솔리드 한 개를 선택하세요.')
         self.occ=solids[0]
 
-    def rebuild(self):
+    def rebuild(self,solid=True):
         occ=self.occ
         body=occ.Prototype if _read(occ,'IsOccurrence',False) else occ
         part=body.OwningPart
@@ -4225,20 +4230,31 @@ class Runner(object):
         if _read(occ,'IsOccurrence',False):
             moved=transform_mesh(mesh,frame,self.report,True) if frame is not None else mesh
             _solid_position(self.uf,occ,moved,unit_factor(self.master))
-        shell,feet=outer_model(mesh,self.report,self.wall_mm,self.floor_mm,body,factor,self.model)
+        self.report.solid_box=solid
+        wall,floor=(0.,0.) if solid else (self.wall_mm,self.floor_mm)
+        shell,feet=outer_model(mesh,self.report,wall,floor,body,factor,self.model)
         if not feet:
             self.report.warn('외곽선과 장착홀에서 Foot을 찾지 못했습니다. 본체만 생성했습니다.')
         placed=positioned_shell(shell,frame)
         shift=tuple(placed[a+1][0]-shell[a+1][0] for a in XYZ)
         def move(p):
             return tuple(p[a]+shift[a] for a in XYZ)
-        blocks=shell_blocks(placed)+[(name,move(lo),move(hi)) for name,lo,hi in feet]
+        base=[('BOX',)+tuple(zip(*placed[1:]))] if solid else shell_blocks(placed)
+        blocks=base+[(name,move(lo),move(hi)) for name,lo,hi in feet]
         grid=grid_from_blocks(placed.axes,blocks)
+        if solid:
+            grid.gauges=(self.wall_mm or 1.,self.floor_mm)
+            return grid,dimension_info(grid)
         method='Z축 외곽선 · Foot 원본 높이' if self.report.plan_outline else '기존 외곽 · 가장자리 볼트홀 Ø5 mm 이상'
         return grid,dimension_info(grid)+'\n'+method
 
 
 def dimension_info(grid):
+    if grid.blocks[0][0]=='BOX':
+        _,p,q=grid.blocks[0]
+        t,f=grid.gauges
+        return ('직육면체 %.6g × %.6g × %.6g mm · Foot %d개\n본체 6면 셸 %.6g mm · Foot 밑면 셸 %s'%(
+            delta(q,p)+(len(grid.blocks)-1,t,'%.6g mm'%f if f else '각 Foot 높이')))
     # The wall blocks sit on top of the floor. Their individual height
     # is smaller than the overall frame height by exactly the floor depth.
     box=_housing(grid)
@@ -4261,10 +4277,14 @@ def require_shell(bodies):
 
 def _split_paths(grid):
     """Extend planar boundaries in the component frame before NX block creation."""
-    _housing(grid)
+    if grid.blocks[0][0]!='BOX':
+        _housing(grid)
     result=[]
     for i,(region,lo,hi) in enumerate(grid.blocks,1):
         cuts=[[lo[k],hi[k]] for k in XYZ]
+        if region=='BOX':
+            for k in XYZ:
+                cuts[k].extend(x for x in grid.levels[k] if lo[k]+EPS<x<hi[k]-EPS)
         if region=='SHELL':
             for k in (0,1):
                 cuts[k].extend(x for x in grid.levels[k] if lo[k]+EPS<x<hi[k]-EPS)
@@ -4285,7 +4305,7 @@ def _split_paths(grid):
     return result
 
 
-def read_box(ip,bodies,model,report):
+def read_box(ip,bodies,model,report,expected=None):
     """Validate every physical piece and reconstruct the logical midsurface owners."""
     split=any(b.Name.count('_')==3 for b in bodies)
     if not split:
@@ -4303,21 +4323,27 @@ def read_box(ip,bodies,model,report):
         edges=body.GetEdges()
         if (len(faces)!=6 or len(edges)!=12 or
                 any(model.AskFaceData(f.Tag)[0]!=PLANE for f in faces)):
-            raise RuntimeError('중공 Box에 직육면체가 아닌 바디가 있습니다. '+name)
+            raise RuntimeError('DUMMY에 직육면체가 아닌 바디가 있습니다. '+name)
         coords[name]=[scaled(as_xyz(v),factor) for e in edges for v in e.GetVertices()]
         groups[int(fields[2])].append(name)
-    if len(groups)<5 or sorted(groups)!=list(range(1,len(groups)+1)):
-        raise RuntimeError('DUMMY 바닥·벽·Foot 그룹 누락')
-    # The world bounding box of a rotated rectangular group shares its centre.
-    def center(i):
-        lo,hi=bounds_of(pt for name in groups[i] for pt in coords[name])
-        return tuple((x+y)*.5 for x,y in zip(lo,hi))
-    x=unit(delta(center(3),center(2)))
-    y=unit(delta(center(5),center(4)))
-    if abs(dot(x,y))>1.e-6 or min(dot(x,x),dot(y,y))<.99:
-        raise RuntimeError('DUMMY PRT의 네 벽 방향이 일치하지 않습니다.')
-    z=unit(cross(x,y))
-    axes=(x,unit(cross(z,x)),z)
+    solid=expected is not None and expected.blocks[0][0]=='BOX'
+    if solid:
+        if sorted(groups)!=list(range(1,len(expected.blocks)+1)):
+            raise RuntimeError('직육면체 Split 또는 Foot 누락')
+        axes=expected.axes
+    else:
+        if len(groups)<5 or sorted(groups)!=list(range(1,len(groups)+1)):
+            raise RuntimeError('DUMMY 바닥·벽·Foot 그룹 누락')
+        # The world bounding box of a rotated rectangular group shares its centre.
+        def center(i):
+            lo,hi=bounds_of(pt for name in groups[i] for pt in coords[name])
+            return tuple((x+y)*.5 for x,y in zip(lo,hi))
+        x=unit(delta(center(3),center(2)))
+        y=unit(delta(center(5),center(4)))
+        if abs(dot(x,y))>1.e-6 or min(dot(x,x),dot(y,y))<.99:
+            raise RuntimeError('DUMMY PRT의 네 벽 방향이 일치하지 않습니다.')
+        z=unit(cross(x,y))
+        axes=(x,unit(cross(z,x)),z)
     blocks=[]
     actual={}
     for i in sorted(groups):
@@ -4329,9 +4355,14 @@ def read_box(ip,bodies,model,report):
                     raise RuntimeError('Box 블록의 방향 또는 꼭짓점이 다릅니다. '+name)
             actual[name]=(lo,hi)
         lo,hi=bounds_of(pt for name in groups[i] for pt in actual[name])
-        blocks.append(('SHELL' if i<=5 else 'FOOT',lo,hi))
+        region=expected.blocks[i-1][0] if solid else ('SHELL' if i<=5 else 'FOOT')
+        blocks.append((region,lo,hi))
     grid=grid_from_blocks(axes,blocks)
-    _housing(grid)
+    if solid:
+        grid.gauges=expected.gauges
+        _same_dummy(expected,grid)
+    else:
+        _housing(grid)
     if split:
         paths=_split_paths(grid)
         if len(paths)!=len(actual):
@@ -4449,7 +4480,22 @@ def _housing(grid):
     return box
 
 
+def _skin(grid):
+    # One closed exterior, independent of the number of saved Split solids.
+    _,lo,hi=grid.blocks[0]
+    t,f=grid.gauges
+    plates=[]
+    for k in XYZ:
+        for sign,z in ((-1,lo[k]),(1,hi[k])):
+            plates.append(_Plate(k,sign,at(lo,k,z),at(hi,k,z),t,'BOX'))
+    for _,p,q in grid.blocks[1:]:
+        plates.append(_Plate(2,-1,p,at(q,2,p[2]),f or q[2]-p[2],'FOOT'))
+    return plates
+
+
 def _shell_plates(grid,target):
+    if grid.blocks[0][0]=='BOX':
+        return _skin(grid)
     box=_housing(grid)
     sides=(box.x,box.y)
     low=tuple(.5*(v[0]+v[1]) for v in sides)
@@ -4497,7 +4543,7 @@ def _plate_tiles(plates):
             lo,hi=(min(range(len(levels[k])),key=lambda i:abs(levels[k][i]-p[k]))
                    for p in (face.lo,face.hi))
             if k!=a and hi<=lo:
-                raise RuntimeError('셸 중립면의 길이가 너무 짧습니다.')
+                raise RuntimeError('셸 면의 길이가 너무 짧습니다.')
             ranges.append(range(lo,lo+1 if k==a else hi))
         for cell in itertools.product(*ranges):
             key=(a,cell)
@@ -4517,7 +4563,7 @@ def _plate_tiles(plates):
             else:
                 tiles[key]=face
             if len(tiles)>500000:
-                raise RuntimeError('중립면 분할 수가 50만 개를 초과합니다.')
+                raise RuntimeError('셸 면 분할 수가 50만 개를 초과합니다.')
     return levels,tiles
 
 
@@ -4618,7 +4664,7 @@ def plan_mesh(grid,target,report):
             upper=[node(c,u,v,i,j+1) for i in range(nu+1)]
             for i in range(nu):
                 if len(elements)%2000==0:
-                    pulse(report,'2D QUAD4 중립면 분할',len(elements),expected,'요소')
+                    pulse(report,'2D QUAD4 외부 면 분할',len(elements),expected,'요소')
                 q=(row[i],row[i+1],upper[i+1],upper[i])
                 elements.append(q if face.sign>0 else q[::-1])
                 regions.append(face.region)
@@ -4773,7 +4819,7 @@ def write_mesh(fem,plan,report):
     mgr=fe.NodeElementMgr
     factor=unit_factor(fem)
     points,elements=plan['points'],plan['elements']
-    report.stage('벽·바닥·Foot 공통 절점 생성')
+    report.stage('본체 6면·Foot 밑면 공통 절점 생성')
     builder=mgr.CreateMultipleNodeCreateBuilder(len(points))
     try:
         builder.StartLabel=1
@@ -5214,10 +5260,10 @@ def _run_design(session,uf,model,source,ipath,final,report):
         file_unchanged(source,initial)
         ip=_new_linked_dummy(session,sf,master,root_solids,cad,report)
         ref=_verify_master(session,sf,ip,master,source,ipath,report)
-        report.stage('DUMMY 바닥·벽 Split 및 Foot 생성')
+        report.stage('직육면체 Split 및 Foot 생성')
         bodies=replace_box(session,ip,solids_of(ip),grid,model,report)
         blank_master(ref,report)
-        _same_dummy(grid,read_box(ip,bodies,model,report))
+        _same_dummy(grid,read_box(ip,bodies,model,report,grid))
         _verify_master(session,sf,ip,master,source,ipath,report)
         report.stage('DUMMY만 저장 · 원본 및 하위 PRT 저장 안 함')
         file_unchanged(source,initial)
@@ -5228,7 +5274,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
         _show_part(session,ip,report)
         _verify_master(session,sf,ip,master,source,ipath,report)
         bodies=solids_of(ip)
-        saved=read_box(ip,bodies,model,report)
+        saved=read_box(ip,bodies,model,report,grid)
         _same_dummy(grid,saved)
         grid=saved
         info+="\nSplit · %d개 → %d개 솔리드"%(len(grid.blocks),len(bodies))
@@ -5261,7 +5307,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             # FinalizeCreation may materialize the new FEM before the mesh save.
             mesh.written=_result_version(final)
             sync_solids(fem,bodies)
-            report.stage('바닥·벽·Foot 공유 절점 2D QUAD4 생성')
+            report.stage('본체 6면·Foot 밑면 공유 절점 2D QUAD4 생성')
             write_mesh(fem,plan,report)
             verify_mesh(fem,sf,plan,report,False)
             file_unchanged(source,initial)
@@ -5279,7 +5325,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.2.1 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.3.0 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise

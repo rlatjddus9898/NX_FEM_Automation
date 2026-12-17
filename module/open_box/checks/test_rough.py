@@ -35,7 +35,7 @@ def interrupted_box():
 
 
 def rebuild(blocks, planes=False, axes=nx.IDENTITY, origin=(0, 0, 0),
-            report=None, wall_mm=0., floor_mm=0., holes=None):
+            report=None, wall_mm=0., floor_mm=0., holes=None, solid=False):
     holes = fixture_holes(blocks, holes)
     def rotate(p):
         return tuple(sum(p[i]*axes[i][j] for i in range(3)) for j in range(3))
@@ -43,12 +43,12 @@ def rebuild(blocks, planes=False, axes=nx.IDENTITY, origin=(0, 0, 0),
     def world(p):
         return tuple(a+b for a, b in zip(rotate(p), origin))
 
-    def solid(p, tag):
+    def inside(p, tag):
         local = nx.project(nx.delta(p, origin), axes)
         return 1 if contains(blocks, local) and not drilled(local, holes) else 2
 
     uf_model = model()
-    uf_model.AskPointContainment = solid
+    uf_model.AskPointContainment = inside
     polygons, faces = [], []
     for i, (normal, corners) in enumerate(exterior(blocks)):
         points = [world(v) for v in corners]
@@ -63,7 +63,7 @@ def rebuild(blocks, planes=False, axes=nx.IDENTITY, origin=(0, 0, 0),
     report = report or nx.ModuleLog('', 'faceted_box.prt')
     with patch.object(nx, 'capture_mesh', return_value=mesh_from_polygons(polygons)):
         grid, _ = nx.Runner(part, NS(), uf_model, [body], report,
-                            wall_mm, floor_mm).rebuild()
+                            wall_mm, floor_mm).rebuild(solid=solid)
     return grid, world
 
 

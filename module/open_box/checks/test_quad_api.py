@@ -119,7 +119,7 @@ class ShellWriter(unittest.TestCase):
             self.verify()
 
     def test_four_foot_mesh_uses_same_node_objects_across_collectors(self):
-        grid, _ = run_fixture(BASE+FEET)
+        grid, _ = run_fixture(BASE+FEET,solid=True)
         self.plan = nx.plan_mesh(grid, 8., self.report)
         fe = self.fem.BaseFEModel
         fe.FenodeLabelMap.NumNodes = len(self.plan['points'])
@@ -127,7 +127,7 @@ class ShellWriter(unittest.TestCase):
         nx.write_mesh(self.fem, self.plan, self.report)
         self.verify()
         self.assertTrue(self.plan['foot_edges'])
-        owners = {'FLOOR': Counter(), 'WALL': Counter(), 'FOOT': Counter()}
+        owners = {'BOX': Counter(), 'FOOT': Counter()}
         for label, element in self.elements.items():
             nodes = element.GetNodes()
             for a, b in zip(nodes, nodes[1:]+nodes[:1]):
@@ -136,12 +136,9 @@ class ShellWriter(unittest.TestCase):
                 self.assertIs(a, self.nodes[a.Label])
                 self.assertIs(b, self.nodes[b.Label])
         # Derive the joints from actual builder node IDs independently of the plan.
-        floor, wall, foot = (owners[key] for key in ('FLOOR', 'WALL', 'FOOT'))
-        boundary = {edge for edge, count in floor.items() if count == 1}
-        self.assertTrue(boundary)
-        self.assertEqual(wall.keys() & floor.keys(), boundary)
-        self.assertTrue(all(wall[edge] == 1 for edge in boundary))
-        roots = foot.keys() & (wall.keys() | floor.keys())
+        box, foot = owners['BOX'],owners['FOOT']
+        self.assertEqual(set(box.values()),{2})
+        roots = foot.keys() & box.keys()
         self.assertCountEqual(self.plan['foot_edges'], roots)
         # Each of the four pads must own a distinct contiguous root segment.
         neighbors = {}

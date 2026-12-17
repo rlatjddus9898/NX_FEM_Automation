@@ -155,7 +155,7 @@ def model():
 
 
 def run_fixture(blocks,units=1,convert=lambda p:p,inverse=lambda p:p,frame=None,mesh=None,
-                holes=None):
+                holes=None,solid=False):
     m=model()
     body=fake_body(m,blocks,units,convert)
     holes=fixture_holes(blocks,holes)
@@ -169,7 +169,7 @@ def run_fixture(blocks,units=1,convert=lambda p:p,inverse=lambda p:p,frame=None,
     uf=NS(Assem=NS(AskTransformOfOcc=lambda tag:frame))
     report=nx.ModuleLog('', 'test.prt')
     with patch.object(nx,'capture_mesh',return_value=mesh or facet_mesh(blocks,convert)):
-        return nx.Runner(body.OwningPart,uf,m,[occ],report).rebuild()
+        return nx.Runner(body.OwningPart,uf,m,[occ],report).rebuild(solid=solid)
 
 
 class TestSilhouette(unittest.TestCase):
@@ -239,7 +239,7 @@ class TestSilhouette(unittest.TestCase):
         mesh=mesh_from_polygons([vs for n,vs in skin.values()])
         runner=nx.Runner(native.OwningPart,NS(),m,[native],nx.ModuleLog('', 'test.prt'))
         with patch.object(nx,'capture_mesh',return_value=mesh):
-            grid,_=runner.rebuild()
+            grid,_=runner.rebuild(solid=False)
         self.assert_pads(grid,FEET)
         self.assertFalse(material((-3,11,1)))
         self.assertTrue(in_grid(grid,(-3,11,1)))
@@ -267,9 +267,9 @@ class TestSilhouette(unittest.TestCase):
         self.assertFalse(in_grid(grid,(-7,30,3)))
 
     def test_native_block_builder_and_mesh_readback(self):
-        grid,_=run_fixture(BASE+FEET)
+        grid,_=run_fixture(BASE+FEET,solid=True)
         m=model()
-        m.AskMassProps3d=lambda *args:([0,volume(BASE+FEET)*1.e-9],[])
+        m.AskMassProps3d=lambda *args:([0,(100*60*30+volume(FEET))*1.e-9],[])
         ip=NS(Bodies=[],PartUnits=1,FullPath='example_i.prt',Tag=77)
         report=nx.ModuleLog('',ip.FullPath)
         session=NS(Parts=NS(Work=ip),SetUndoMark=lambda *args:1,
@@ -306,7 +306,7 @@ class TestSilhouette(unittest.TestCase):
             self.assertGreater(len(bodies),9)
             self.assertEqual({b.Name for b in bodies},{name for name,_,_ in nx._split_paths(grid)})
             self.assertEqual(sum(b.Name.startswith('MODULE_FOOT_') for b in bodies),4)
-            recovered=nx.read_box(ip,bodies[::-1],m,report)
+            recovered=nx.read_box(ip,bodies[::-1],m,report,grid)
             self.assertEqual(recovered.volume(),grid.volume())
             # Axis reversal during independent readback can change the last
             # few bits of equivalent node coordinates (compare to 1 nm).
