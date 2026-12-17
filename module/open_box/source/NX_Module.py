@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.1.1 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.2.0 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_4.1.1.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.2.0.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -736,7 +736,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.1.1  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.2.0  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1368,7 +1368,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.1.1'
+TITLE = 'NX Module 4.2.0'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -4216,38 +4216,87 @@ def require_shell(bodies):
         raise RuntimeError('생성된 솔리드의 수 또는 이름이 중공 Box 형식과 다릅니다. 기존 입력은 유지합니다.')
 
 
+def _split_paths(grid):
+    """Extend planar boundaries in the component frame before NX block creation."""
+    _housing(grid)
+    result=[]
+    for i,(region,lo,hi) in enumerate(grid.blocks,1):
+        cuts=[[lo[k],hi[k]] for k in XYZ]
+        if region=='SHELL':
+            for k in (0,1):
+                cuts[k].extend(x for x in grid.levels[k] if lo[k]+EPS<x<hi[k]-EPS)
+            if i>1:
+                for _,p,q in grid.blocks[5:]:
+                    if _contact(lo,hi,p,q,EPS):
+                        cuts[2].extend(z for z in (p[2],q[2]) if lo[2]+EPS<z<hi[2]-EPS)
+        spans=[]
+        for levels in cuts:
+            values=merged_levels(levels)
+            spans.append(list(zip(values,values[1:])))
+        for j,cell in enumerate(itertools.product(*spans),1):
+            a,b=zip(*cell)
+            result.append(('MODULE_%s_%04d_%04d'%(region,i,j),a,b))
+    total=math.fsum(product3(delta(b,a)) for _,a,b in result)
+    if abs(total-grid.volume())>max(.001,grid.volume()*2.e-5):
+        raise RuntimeError('Split 전후 체적 불일치')
+    return result
+
+
 def read_box(ip,bodies,model,report):
-    """Read back the actual five rectangular solids and any feet."""
-    require_shell(bodies)
+    """Validate every physical piece and reconstruct the logical midsurface owners."""
+    split=any(b.Name.count('_')==3 for b in bodies)
+    if not split:
+        require_shell(bodies)
     factor=unit_factor(ip)
-    # Paired wall centres define the signed X/Y axes independently of order.
-    bodies=sorted(bodies,key=lambda b:int(b.Name.rsplit('_',1)[1]))
-    def center(body):
-        pts=[as_xyz(pt) for e in body.GetEdges() for pt in e.GetVertices()]
-        lo,hi=bounds_of(pts)
+    groups=collections.defaultdict(list)
+    coords={}
+    for i,body in enumerate(bodies):
+        pulse(report,'DUMMY 분할 솔리드 확인',i,len(bodies),'개')
+        name=body.Name
+        fields=name.split('_')
+        if (len(fields)!=(4 if split else 3) or not fields[2].isdigit() or name in coords):
+            raise RuntimeError('분할 바디 이름 중복 또는 누락')
+        faces=body.GetFaces()
+        edges=body.GetEdges()
+        if (len(faces)!=6 or len(edges)!=12 or
+                any(model.AskFaceData(f.Tag)[0]!=PLANE for f in faces)):
+            raise RuntimeError('중공 Box에 직육면체가 아닌 바디가 있습니다. '+name)
+        coords[name]=[scaled(as_xyz(v),factor) for e in edges for v in e.GetVertices()]
+        groups[int(fields[2])].append(name)
+    if len(groups)<5 or sorted(groups)!=list(range(1,len(groups)+1)):
+        raise RuntimeError('DUMMY 바닥·벽·Foot 그룹 누락')
+    # The world bounding box of a rotated rectangular group shares its centre.
+    def center(i):
+        lo,hi=bounds_of(pt for name in groups[i] for pt in coords[name])
         return tuple((x+y)*.5 for x,y in zip(lo,hi))
-    x=unit(delta(center(bodies[2]),center(bodies[1])))
-    y=unit(delta(center(bodies[4]),center(bodies[3])))
+    x=unit(delta(center(3),center(2)))
+    y=unit(delta(center(5),center(4)))
     if abs(dot(x,y))>1.e-6 or min(dot(x,x),dot(y,y))<.99:
         raise RuntimeError('DUMMY PRT의 네 벽 방향이 일치하지 않습니다.')
     z=unit(cross(x,y))
     axes=(x,unit(cross(z,x)),z)
     blocks=[]
-    for i,body in enumerate(bodies):
-        pulse(report,'바닥과 네 벽의 꼭짓점 확인',i,len(bodies),'개')
-        faces=body.GetFaces()
-        edges=body.GetEdges()
-        if (len(faces)!=6 or len(edges)!=12 or
-                any(model.AskFaceData(f.Tag)[0]!=PLANE for f in faces)):
-            raise RuntimeError('중공 Box에 직육면체가 아닌 바디가 있습니다. '+body.Name)
-        pts=[project(scaled(as_xyz(v),factor),axes) for e in edges for v in e.GetVertices()]
-        lo,hi=bounds_of(pts)
-        for corner in itertools.product(*zip(lo,hi)):
-            if not any(max(map(abs,delta(pt,corner)))<=EPS for pt in pts):
-                raise RuntimeError('Box 블록의 방향 또는 꼭짓점이 다릅니다. '+body.Name)
-        blocks.append((body.Name.split('_')[1],lo,hi))
+    actual={}
+    for i in sorted(groups):
+        for name in groups[i]:
+            pts=[project(v,axes) for v in coords[name]]
+            lo,hi=bounds_of(pts)
+            for corner in itertools.product(*zip(lo,hi)):
+                if not any(max(map(abs,delta(pt,corner)))<=EPS for pt in pts):
+                    raise RuntimeError('Box 블록의 방향 또는 꼭짓점이 다릅니다. '+name)
+            actual[name]=(lo,hi)
+        lo,hi=bounds_of(pt for name in groups[i] for pt in actual[name])
+        blocks.append(('SHELL' if i<=5 else 'FOOT',lo,hi))
     grid=grid_from_blocks(axes,blocks)
     _housing(grid)
+    if split:
+        paths=_split_paths(grid)
+        if len(paths)!=len(actual):
+            raise RuntimeError('Split 솔리드 수 불일치')
+        for name,p,q in paths:
+            if name not in actual or any(max(map(abs,delta(u,v)))>EPS
+                                         for u,v in zip(actual[name],(p,q))):
+                raise RuntimeError('Split 경계 불일치 · '+name)
     native=query_mass_volume(model,bodies)
     if not native or abs(grid.volume()/native-1.)>2.e-5:
         raise RuntimeError('새 Box의 NX 체적과 메시 대상 체적이 일치하지 않습니다.')
@@ -4259,14 +4308,14 @@ def replace_box(session,part,old,grid,model,report):
     if any(_read(b,'IsOccurrence',False) or _read(_read(b,'OwningPart'),'Tag')!=part.Tag for b in old):
         raise RuntimeError('DUMMY 이외의 바디는 편집할 수 없습니다.')
     factor=unit_factor(part)
-    paths=grid.blocks
-    _housing(grid)
+    paths=_split_paths(grid)
+    report.row("DUMMY Split","%d개 → %d개 솔리드"%(len(grid.blocks),len(paths)))
     ensure_copy(session,part.FullPath)
     mark=session.SetUndoMark(NXOpen.Session.MarkVisibility.Invisible,'Module Box')
     try:
         created=[]
         for i,(name,lo,hi) in enumerate(paths):
-            pulse(report,'바닥, 네 벽과 사각 Foot 생성',i,len(paths),'개')
+            pulse(report,'Split 솔리드 생성',i,len(paths),'개')
             features=NXOpen.Features
             builder=part.Features.CreateBlockFeatureBuilder(_read(_read(features,'Block'),'Null'))
             try:
@@ -4286,7 +4335,7 @@ def replace_box(session,part,old,grid,model,report):
                 if len(bodies)!=1 or not bodies[0].IsSolidBody:
                     raise RuntimeError('NX 블록 생성 결과가 솔리드 한 개가 아닙니다.')
                 body=bodies[0]
-                body.SetName('MODULE_%s_%04d'%(name,i+1))
+                body.SetName(name)
                 created.append(body.Tag)
                 # Check orientation as well as volume. A default-WCS block can have equal volume.
                 verts=[scaled(as_xyz(pt),factor) for e in body.GetEdges() for pt in e.GetVertices()]
@@ -5122,7 +5171,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
         file_unchanged(source,initial)
         ip=_new_linked_dummy(session,sf,master,root_solids,cad,report)
         ref=_verify_master(session,sf,ip,master,source,ipath,report)
-        report.stage('DUMMY 바닥과 네 벽 및 사각 Foot 생성')
+        report.stage('DUMMY 바닥·벽 Split 및 Foot 생성')
         bodies=replace_box(session,ip,solids_of(ip),grid,model,report)
         blank_master(ref,report)
         _same_dummy(grid,read_box(ip,bodies,model,report))
@@ -5139,6 +5188,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
         saved=read_box(ip,bodies,model,report)
         _same_dummy(grid,saved)
         grid=saved
+        info+="\nSplit · %d개 → %d개 솔리드"%(len(grid.blocks),len(bodies))
         old_ip=sha(ipath)
         file_unchanged(source,initial)
         report.row('DUMMY 확인','Master 연결 유지 · 자체 솔리드 %d개 · '%len(bodies)+ipath)
@@ -5186,7 +5236,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.1.1 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.2.0 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
