@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.0.2 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.0.3 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_4.0.2.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.0.3.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -736,7 +736,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.0.2  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.0.3  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1368,7 +1368,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.0.2'
+TITLE = 'NX Module 4.0.3'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -3450,7 +3450,43 @@ def _peripheral(lo,hi,seed,tol):
                for k,side in enumerate((seed.x,seed.y)))
 
 
-def _side_rectangles(patch,a,side,level,box,tol,strip_flange=True):
+def _pad_valley(strips,l,h,root,tol):
+    # Sweep the projected outside edge at every strip boundary. A bore
+    # inside the pad cannot cause a dip in the outermost reach.
+    import heapq
+    spans=sorted((u,v,t) for u,v,t in strips if v>l and u<h and v-u>1.e-7)
+    edges=sorted({x for u,v,t in spans for x in (u,v)})
+    active=[]
+    j=0
+    profile=[]
+    for x,y in zip(edges,edges[1:]):
+        while j<len(spans) and spans[j][0]<=x:
+            u,v,t=spans[j]
+            heapq.heappush(active,(-t,v))
+            j+=1
+        while active and active[0][1]<=x:
+            heapq.heappop(active)
+        if active:
+            tip=-active[0][0]
+            if profile and abs(profile[-1][0]-tip)<=tol:
+                profile[-1][1]+=y-x
+            else:
+                profile.append([tip,y-x])
+    # Split at the deepest recess with projecting material on both sides.
+    left=root
+    for row in profile:
+        row.append(left)
+        left=max(left,row[0])
+    right=root
+    dips=[]
+    for t,w,left in reversed(profile):
+        if w>tol and root+tol<t<min(left,right)-tol:
+            dips.append(t)
+        right=max(right,t)
+    return min(dips,default=None)
+
+
+def _side_rectangles(patch,a,side,level,box,tol,strip_flange=True,passes=0):
     """Split edge protrusions into rectangular footprints before checking their holes."""
     lo,hi=bounds_of(itertools.chain.from_iterable(patch))
     b=1-a
@@ -3493,23 +3529,26 @@ def _side_rectangles(patch,a,side,level,box,tol,strip_flange=True):
     for l,h,tip in intervals:
         if min(h,wall[-1])-max(l,wall[0])<=tol:
             continue
-        # If a flange reaches both corners, find pads protruding beyond
-        # its common depth. A single wide pad is still eligible itself.
-        if strip_flange and l<=wall[0]+tol and h>=wall[-1]-tol:
+        full_span=strip_flange and l<=wall[0]+tol and h>=wall[-1]-tol
+        cutoff=_pad_valley(strips,l,h,side*level,tol) if len(intervals)==1 and passes<8 else None
+        split=cutoff is not None
+        if full_span and not split:
             samples=[]
             for k in range(35):
                 y=l+(h-l)*(k+.5)/35.
                 samples.append(max((t for u,v,t in strips if u<=y<=v),default=side*level))
             cutoff=sorted(samples)[3]
-            if side*level+tol<cutoff<tip-tol:
-                outer=Patches(a,side*cutoff,side,tol)
-                for face in patch:
-                    outer.add(face)
-                children=[pad for group in outer.groups()
-                          for pad in _side_rectangles(group,a,side,side*cutoff,box,tol,False)]
-                if children:
-                    yield from children
-                    continue
+        if cutoff is not None and side*level+tol<cutoff<tip-tol:
+            outer=Patches(a,side*cutoff,side,tol)
+            for face in patch:
+                outer.add(face)
+            children=[pad for group in outer.groups()
+                      for pad in _side_rectangles(group,a,side,side*cutoff,box,tol,False,passes+1)]
+            children.sort(key=lambda pair:pair[0][b])
+            if children and (full_span or len(children)>1) and all(
+                    r[b]-q[b]>tol for (_,q),(r,_) in zip(children,children[1:])):
+                yield from children
+                continue
         p,q=[0.,0.,lo[2]],[0.,0.,end]
         p[b],q[b]=l,h
         # The hole can cross the low common flange between a strip
@@ -4909,7 +4948,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.0.2 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.0.3 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
