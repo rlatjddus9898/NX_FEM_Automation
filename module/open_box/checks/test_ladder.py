@@ -43,9 +43,10 @@ class Ladder(unittest.TestCase):
         pads=[((-12,4,0),(0,24,5)),((-12,24.4,0),(0,51,5))]
         self.check_shape(pads,[((-3,24,0),(0,24.4,5))])
 
-    def test_only_individually_drilled_teeth(self):
+    def test_projected_ladder_includes_teeth_with_small_bores(self):
         pads=[((-12,y,0),(0,y+10,5)) for y in (3,42)]
-        self.check_shape(pads,[((-2,3,0),(0,52,2)),((-12,22,0),(0,32,5))],
+        # All three protrusions exist in the projected perimeter.
+        self.check_shape(pads+[((-12,22,0),(0,32,5))],[((-2,3,0),(0,52,2))],
                          pad_holes(pads,5.)+[(-6,27,0,5,4.99)])
 
     def test_three_pads_along_y_with_different_ledge_depths(self):

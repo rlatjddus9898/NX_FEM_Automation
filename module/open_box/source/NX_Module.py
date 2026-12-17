@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.0.3 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.1.0 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_4.0.3.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.1.0.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -736,7 +736,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.0.3  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.1.0  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1368,7 +1368,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.0.3'
+TITLE = 'NX Module 4.1.0'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1609,7 +1609,7 @@ def settings_dialog(candidates,job):
         label(x,y,width,txt)
         add(0x81,no,x,y+13,77,15,'%g'%job.get(key,default),0x10080,0x200)
     label(10,174,370,'0은 자동 추정입니다. 벽체 두께를 지정하면 네 벽에 같은 값을 적용합니다.')
-    label(10,189,370,'가장자리의 Ø5 mm 이상 볼트홀로 Foot을 찾고 나머지 최외곽으로 Box를 만듭니다.')
+    label(10,189,370,'Z축 외곽을 따고 본체와 Foot 높이를 각각 적용합니다.')
     label(10,210,371,'원본과 Master 연결을 유지하고 DUMMY의 바디만 2D FEM에 사용합니다.')
     label(10,224,371,'2D QUAD4 전용  ·  셸 두께 자동 적용  ·  재질은 NX에서 설정하세요.')
     add(0x80,3,10,244,86,18,'입력 초기화',0x10000)
@@ -3826,12 +3826,195 @@ def _attached_feet(shell,side_pads,bottom_pads,tol,report):
     return result
 
 
+def _plan_projection(mesh,axes,report):
+    """Z projection. Trace the two extreme edges of each scan line, never hole edges."""
+    from bisect import bisect_left
+    lo,hi=_outline_bounds(mesh,axes,report)
+    n=512
+    step=[(hi[b]-lo[b])/n for b in (0,1)]
+    grid=[[lo[b]+(i+.5)*step[b] for i in range(n)] for b in (0,1)]
+    lows=[[hi[1-b]]*n for b in (0,1)]
+    highs=[[lo[1-b]]*n for b in (0,1)]
+    # Record original breakpoints for snapping the coarse run boundaries.
+    knots=[set(),set()]
+    for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
+        if not i%1024:
+            pulse(report,'Z축 평면 외곽선 추출',i,mesh['triangles'],'면')
+        tri=[project(v[k:k+3],axes) for k in (0,3,6)]
+        for b in (0,1):
+            a=1-b
+            x=grid[b]
+            left,right=lows[b],highs[b]
+            for p,q in zip(tri,tri[1:]+tri[:1]):
+                knots[b].add(p[b])
+                if p[b]>q[b]:
+                    p,q=q,p
+                j=bisect_left(x,p[b])
+                end=bisect_left(x,q[b])
+                if j==end:
+                    continue
+                slope=(q[a]-p[a])/(q[b]-p[b])
+                for k in range(j,end):
+                    y=p[a]+(x[k]-p[b])*slope
+                    if y<left[k]:
+                        left[k]=y
+                    if y>right[k]:
+                        right[k]=y
+    return lo,hi,step,knots,lows,highs
+
+
+def _outline_runs(values,low,step,knots,tol):
+    # Use the inward flat section even when the end bars of an H are
+    # wider than its waist. Narrow notches and bevels cannot set the waist.
+    n=len(values)
+    root=sorted(values)[int(.05*n)]
+    reach=max(values)-root
+    if reach<=tol:
+        return root,[]
+    threshold=root+max(tol,.37*reach)
+    runs=[]
+    for i,d in enumerate(values):
+        if d<=threshold:
+            continue
+        if runs and i-runs[-1][1]<=2:
+            runs[-1][1]=i+1
+        else:
+            runs.append([i,i+1])
+    from bisect import bisect_left
+    coords=sorted(knots)
+    def snap(i):
+        x=low+i*step
+        j=bisect_left(coords,x)
+        near=min(coords[max(0,j-1):j+1],key=lambda t:abs(t-x))
+        return near if abs(near-x)<=step*.55 else x
+    out=[]
+    for i,j in runs:
+        if j-i<4:
+            continue
+        l,h=snap(i),snap(j)
+        if h-l>tol:
+            out.append((l,h,max(values[i:j])))
+    if out:
+        # Discard hairline projections relative to the typical bar width.
+        typical=_median([h-l for l,h,_ in out])
+        out=[r for r in out if r[1]-r[0]>=.16*typical]
+    return root,out
+
+
+def _pad_heights(mesh,axes,pads,tol,report):
+    """Read the broad upper and lower faces beyond each root, in local Z."""
+    bounds=[[float('inf'),-float('inf')] for _ in pads]
+    planes=[collections.defaultdict(float) for _ in pads]
+    for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
+        if i%2048==0:
+            pulse(report,'각 Foot의 원본 높이 측정',i,mesh['triangles'],'면')
+        tri=[project(v[k:k+3],axes) for k in (0,3,6)]
+        low,high=bounds_of(tri)
+        for j,(p,q,a,s) in enumerate(pads):
+            b=1-a
+            root=q[a] if s<0 else p[a]
+            cut=root+s*.25*(q[a]-p[a])
+            if high[b]<=p[b]+tol or low[b]>=q[b]-tol or s*((high[a] if s>0 else low[a])-cut)<=tol:
+                continue
+            poly=clip(clip(clip(tri,a,cut,s),b,p[b],1),b,q[b],-1)
+            if not poly:
+                continue
+            l,h=bounds_of(poly)
+            bounds[j][0]=min(l[2],bounds[j][0])
+            bounds[j][1]=max(h[2],bounds[j][1])
+            if h[2]-l[2]<tol:
+                area=abs(sum(u[0]*w[1]-u[1]*w[0] for u,w in zip(poly,poly[1:]+poly[:1])))
+                if area>EPS:
+                    planes[j][round(l[2],4)]+=area
+    out=[]
+    for (p,q,a,s),(z0,z1),areas in zip(pads,bounds,planes):
+        if z1-z0<=tol:
+            continue
+        # Keep the pad base. A small upper step should not set its thickness.
+        top=max((z for z in areas if z>z0+tol),key=areas.get,default=z1)
+        if abs(top-z1)<=tol:
+            top=z1
+        out.append((at(p,2,z0),at(q,2,top),a,s))
+    return out
+
+
+def _projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor):
+    lo,hi,step,knots,left,right=_plan_projection(mesh,seed.axes,report)
+    choices=[]
+    for b in (0,1):
+        a=1-b
+        groups=[]
+        for sign,edge in ((-1,left[b]),(1,right[b])):
+            root,runs=_outline_runs([sign*t for t in edge],lo[b],step[b],knots[b],tol)
+            groups.append((sign,root,runs))
+        # The cross direction may see short notches at both ends. Choose
+        # the axis with the clearest separated outward bars.
+        count=sum(len(r) for _,_,r in groups)
+        if count<2 or max(len(r) for _,_,r in groups)<2:
+            continue
+        area=sum((h-l)*(tip-root) for _,root,r in groups for l,h,tip in r)
+        choices.append((area,a,groups))
+    if not choices:
+        return None
+    _,a,groups=max(choices)
+    b=1-a
+    pads=[]
+    levels=seed[a+1]
+    for sign,root,runs in groups:
+        if not runs:
+            continue
+        # A thin common step at the root may sit outside the main wall.
+        face=sign*levels[0 if sign<0 else -1]
+        if 0<root-face<.45*max(t-root for _,_,t in runs):
+            root=face
+        (lo if sign<0 else hi)[a]=sign*root
+        for l,h,tip in runs:
+            p,q=list(lo),list(hi)
+            p[b],q[b]=l,h
+            p[a],q[a]=sorted((sign*root,sign*tip))
+            pads.append((tuple(p),tuple(q),a,sign))
+    pads=_pad_heights(mesh,seed.axes,pads,tol,report)
+    if not pads:
+        return None
+    # An isolated fin well above a row of feet does not form a rung.
+    if len(pads)>2:
+        top=_median([q[2] for p,q,_,_ in pads])
+        pads=[pad for pad in pads if pad[0][2]<top+tol]
+    masks=[(k,s,q[k] if s<0 else p[k],at(p,2,lo[2]),at(q,2,hi[2])) for p,q,k,s in pads]
+    # Heights come from the housing alone. Exclude high bosses that
+    # belong solely to a pad, even if they are taller than the wall.
+    masked=set()
+    for v in struct.iter_unpack('<3f',mesh['data']):
+        pt=project(v,seed.axes)
+        if any(s*(pt[k]-root)>tol and l[1-k]-tol<=pt[1-k]<=h[1-k]+tol for k,s,root,l,h in masks):
+            masked.add(pt)
+    rawlo,rawhi=_body_limits(mesh,seed.axes,masked,masks,tol,report,body,factor)
+    lo[2],hi[2]=rawlo[2],rawhi[2]
+    def gauge(k):
+        v=seed[k+1]
+        width=hi[k]-lo[k]
+        def choose(t):
+            if wall_mm:
+                return wall_mm
+            return t if 0<t<.48*width else .03*width
+        return (lo[k],lo[k]+choose(v[1]-v[0]),hi[k]-choose(v[-1]-v[2]),hi[k])
+    z=(lo[2],lo[2]+(floor_mm or seed.z[1]-seed.z[0]),hi[2])
+    shell=_outer_box(Shell(seed.axes,gauge(0),gauge(1),z),lo,hi,report)
+    report.plan_outline=True
+    report.row('Z축 외곽 돌출','Foot %d개 · 높이 %.6g mm'%(len(pads),hi[2]-lo[2]))
+    return shell,_attached_feet(shell,pads,[],tol,report)
+
+
 def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=None):
     if any(t<0 or not math.isfinite(t) for t in (wall_mm,floor_mm)):
         raise ValueError('벽체·바닥 두께는 0 이상의 유한한 수여야 합니다.')
-    native=_bolt_bores(body,model,factor,report)
     seed=_wall_seed(mesh,report,wall_mm,floor_mm)
     tol=max(.015,max(abs(v) for v in mesh['bounds'])*3.e-7)
+    report.plan_outline=False
+    result=_projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor)
+    if result is not None:
+        return result
+    native=_bolt_bores(body,model,factor,report)
     # The tiny tolerance handles floating-point unit conversion only. A
     # rounded diameter shown in the UI must never promote an undersize bore.
     bores=[_Bore(project(b.p,seed.axes),project(b.q,seed.axes),b.diameter)
@@ -3954,7 +4137,8 @@ class Runner(object):
             return tuple(p[a]+shift[a] for a in XYZ)
         blocks=shell_blocks(placed)+[(name,move(lo),move(hi)) for name,lo,hi in feet]
         grid=grid_from_blocks(placed.axes,blocks)
-        return grid,dimension_info(grid)+'\nFoot 판정 · 가장자리 볼트홀 Ø5 mm 이상'
+        method='Z축 외곽선 · Foot 원본 높이' if self.report.plan_outline else '기존 외곽 · 가장자리 볼트홀 Ø5 mm 이상'
+        return grid,dimension_info(grid)+'\n'+method
 
 
 def dimension_info(grid):
@@ -4948,7 +5132,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.0.3 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.1.0 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise

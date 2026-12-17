@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 4.0.3 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 4.1.0 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,9 +12,10 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 4.0.3 호환 파일명
-VERSIONED_EXE = "NX_Module_4.0.3.exe"
-OLD_EXES = {"NX_Module_4.0.2.exe": "NX Module 4.0.2",
+EXE = "NX_Module_37.exe"  # 기존 버전과 4.1.0 호환 파일명
+VERSIONED_EXE = "NX_Module_4.1.0.exe"
+OLD_EXES = {"NX_Module_4.0.3.exe": "NX Module 4.0.3",
+            "NX_Module_4.0.2.exe": "NX Module 4.0.2",
             "NX_Module_4.0.1.exe": "NX Module 4.0.1",
             "NX_Module_4.0.0.exe": "NX Module 4.0.0",
             "NX_Module_3.9.9.exe": "NX Module 3.9.9",
@@ -31,9 +32,10 @@ OLD_EXES = {"NX_Module_4.0.2.exe": "NX Module 4.0.2",
             "NX_Module_3.8.0.exe": "NX Module 3.8.0",
             "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
 EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
-RELEASE_SHA256 = "143f862257f4478f449a9a375ee07f46d3efb59cbd4d5b9f84748b492f1b367f"
+RELEASE_SHA256 = "f07dfeffd2533b3cfb7f9ff8bfdbe22d4b1765fbbac65204d0722be90cd93bfb"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 4.0.3",
+    RELEASE_SHA256: "NX Module 4.1.0",
+    "143f862257f4478f449a9a375ee07f46d3efb59cbd4d5b9f84748b492f1b367f": "NX Module 4.0.3",
     "7d6bb71687768e04ea8c3134efee855526b53237f22cb71ea2a9e568e3a0a94f": "NX Module 4.0.2",
     "07b2200871dc016f2ef638df52e48ac5ae936ae0f7cc1504629fdbdb5758b99c": "NX Module 4.0.1",
     "3d3bc7595227d0a009d29389080e78e33501f21b60f7a696862a26392df6d26e": "NX Module 4.0.0",
@@ -165,7 +167,7 @@ def launch(exe, source, outputs):
 
 
 def inspect_run(exe, source, build):
-    outputs = prepare(source, replace=build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 4.0.2", "NX Module 4.0.1", "NX Module 4.0.0", "NX Module 3.9.9", "NX Module 3.9.8"))
+    outputs = prepare(source, replace=build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 4.0.3", "NX Module 4.0.2", "NX Module 4.0.1", "NX Module 4.0.0", "NX Module 3.9.9", "NX Module 3.9.8"))
     prior = {path: output_stamp(path) for path in outputs}
     before = digest(source)
     old = staging(source.parent)
@@ -200,13 +202,13 @@ def inspect_run(exe, source, build):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 4.0.3 및 이전 버전 동일 폴더 검사")
+    print("NX Module 4.1.0 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")
     build = check_exe(exe)
     print("하위 부품 참조가 연결된 별도 테스트 사본을 선택하면 NX Module이 실행됩니다.")
-    if build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 4.0.2", "NX Module 4.0.1", "NX Module 4.0.0", "NX Module 3.9.9", "NX Module 3.9.8"):
+    if build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 4.0.3", "NX Module 4.0.2", "NX Module 4.0.1", "NX Module 4.0.0", "NX Module 3.9.9", "NX Module 3.9.8"):
         print("기존 _i.prt는 새로 만들며 FEM 생성 승인 시 _i.fem도 갱신합니다.")
     source = choose("테스트 폴더의 원본 조립품 사본 선택 · 선택 즉시 실행", "*.prt")
     checks = inspect_run(exe, source, build)

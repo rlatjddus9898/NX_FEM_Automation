@@ -15,7 +15,7 @@ PREVIOUS = 'a4a73d8aaaf80a519d50a814a88c0218f6e1752d70056382ea9d1da6f276db88'
 
 
 def packed_source():
-    # Go stores the journal as a fixed-size UTF-8 string. Strip standalone
+    # Go stores the journal as a fixed-size UTF-8 string. Compact leading indentation and remove standalone
     # comments only, preserving the header, string literals and line numbers.
     data = SOURCE.read_bytes().replace(b'\r\n', b'\n')
     if not data.startswith(HEADER) or b'\0' in data:
@@ -24,11 +24,21 @@ def packed_source():
             or b'def configure_hexa(' in data or b'CHEXA(8)' in data):
         raise ValueError("Expected the current 2D QUAD4 journal")
     lines = data.split(b'\n')
+    protected = set()
     for token in tokenize.tokenize(io.BytesIO(data).readline):
         line, index = token.start
+        if token.type == tokenize.STRING:
+            protected.update(range(line + 1, token.end[0] + 1))
         if (token.type == tokenize.COMMENT and line > 2 and
                 not token.line[:index].strip()):
             lines[line - 1] = b''
+    # Preserve line numbers for NX diagnostics, and every byte inside strings.
+    if sum(map(len, lines)) + len(lines) - 1 > SIZE:
+        for i, raw in enumerate(lines, 1):
+            if i not in protected:
+                body = raw.lstrip(b' ')
+                n = len(raw) - len(body)
+                lines[i-1] = b' ' * (n//4*2 + n%4) + body
     code = b'\n'.join(lines)
     if len(code) > SIZE:
         raise ValueError('Journal exceeds launcher capacity by %d bytes' % (len(code) - SIZE))
