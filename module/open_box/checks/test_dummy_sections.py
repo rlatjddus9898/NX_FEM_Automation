@@ -68,8 +68,8 @@ class TestDummySections(unittest.TestCase):
         pads = FEET[:3] + [((100, 45, 0), (114.9, 59, 6))]
         self.check_dummy([], pads)
 
-    def test_high_point_sets_one_top_for_all_walls(self):
-        self.check_dummy(RIBS + [((0, 27, 30), (3, 40, 36))], top=36)
+    def test_small_high_point_does_not_raise_walls(self):
+        self.check_dummy(RIBS + [((0, 27, 30), (3, 40, 36))], top=30)
 
     def test_rotated_and_translated_assembly(self):
         axes = ((.8, .6, 0.), (-.48, .64, .6), (.36, -.48, .8))

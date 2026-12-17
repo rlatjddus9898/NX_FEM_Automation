@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.2.0 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.2.1 | Rectangular open box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_4.2.0.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.2.1.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -736,7 +736,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.2.0  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.2.1  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1368,7 +1368,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.2.0'
+TITLE = 'NX Module 4.2.1'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -2958,7 +2958,7 @@ def _outline_bounds(mesh,axes,report):
     return lo,hi
 
 
-def _project_triangle(p,q,r,a,lo,step,buffer):
+def _project_triangle(p,q,r,a,lo,step,buffer,shape=None):
     """Rasterize a triangle in a local orthographic view, retaining depth."""
     b,c=(a+1)%3,(a+2)%3
     u=(p[b]-lo[b])/step[b]-.5
@@ -2968,11 +2968,11 @@ def _project_triangle(p,q,r,a,lo,step,buffer):
     det=s*n-m*t
     if abs(det)<1.e-10:
         return
-    size=OUTLINE_SAMPLES
+    size,rows=shape or (OUTLINE_SAMPLES,OUTLINE_SAMPLES)
     left=max(0,math.ceil(u+min(0,s,m)-1.e-8))
     right=min(size-1,math.floor(u+max(0,s,m)+1.e-8))
     bottom=max(0,math.ceil(v+min(0,t,n)-1.e-8))
-    top=min(size-1,math.floor(v+max(0,t,n)+1.e-8))
+    top=min(rows-1,math.floor(v+max(0,t,n)+1.e-8))
     if left>right or bottom>top:
         return
     du,dv=q[a]-p[a],r[a]-p[a]
@@ -4040,6 +4040,47 @@ def _projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor,extra):
     return shell,_attached_feet(shell,pads,[],tol,report)
 
 
+def _common_top(mesh,seed,shell,tol,report):
+    """Vote by physical perimeter length, independent of triangle count and wall gauge."""
+    bands=[]
+    for a,wall in enumerate((seed.x,seed.y)):
+        along=seed[2-a]
+        for start,end in (wall[:2],wall[2:]):
+            shape=(3,161) if a==0 else (161,3)
+            low=at((along[0],along[0]),a,start)
+            length=along[-1]-along[0]
+            step=at((length/161.,length/161.),a,(end-start)/3.)
+            bands.append((low,step,[[] for _ in range(483)],shape,length/483.))
+    for i,v in enumerate(struct.iter_unpack('<9f',mesh['data'])):
+        if not i%2048:
+            pulse(report,'네 벽의 공통 높이 측정',i,mesh['triangles'],'면')
+        p,q,r=(project(v[k:k+3],seed.axes) for k in (0,3,6))
+        for low,step,hits,shape,_ in bands:
+            _project_triangle(p,q,r,2,low,step,hits,shape)
+    samples=[]
+    for _,_,hits,_,weight in bands:
+        for ray in hits:
+            if ray:
+                z=max(ray)
+                if max(seed.z[1],shell.z[1])+tol<z<=shell.z[2]+tol:
+                    samples.append((z,weight))
+    if not samples:
+        report.warn('벽 높이 표본 없음 · 본체 외곽 높이 적용')
+        return shell
+    groups=[]
+    for z,w in sorted(samples):
+        if not groups or z-groups[-1][0][0]>tol:
+            groups.append([])
+        groups[-1].append((z,w))
+    def span(group):
+        return math.fsum(w for z,w in group)
+    best=max(groups,key=span)
+    top=_median([z for z,w in best])
+    report.row('네 벽 공통 높이','%.6g mm · 외벽 표본 길이 %.1f%% · 이전 외곽 %.6g mm'%(
+        top-shell.z[0],100.*span(best)/span(samples),shell.z[2]-shell.z[0]))
+    return shell._replace(z=at(shell.z,2,top))
+
+
 def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=None):
     if any(t<0 or not math.isfinite(t) for t in (wall_mm,floor_mm)):
         raise ValueError('벽체·바닥 두께는 0 이상의 유한한 수여야 합니다.')
@@ -4049,7 +4090,8 @@ def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=Non
     extra=[]
     result=_projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor,extra)
     if result is not None:
-        return result
+        shell,feet=result
+        return _common_top(mesh,seed,shell,tol,report),feet
     native=_bolt_bores(body,model,factor,report)
     # The tiny tolerance handles floating-point unit conversion only. A
     # rounded diameter shown in the UI must never promote an undersize bore.
@@ -4075,6 +4117,7 @@ def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=Non
             if any(s*(pt[k]-root)>tol and l[1-k]-tol<=pt[1-k]<=h[1-k]+tol
                    and l[2]-tol<=pt[2]<=h[2]+tol for k,s,root,l,h in recovered):
                 masked.add(pt)
+    measured=seed
     if wall_mm or floor_mm:
         def override(v):
             return (v[0],v[0]+wall_mm,v[3]-wall_mm,v[3]) if wall_mm else v
@@ -4083,7 +4126,7 @@ def outer_model(mesh,report,wall_mm=0.,floor_mm=0.,body=None,factor=1.,model=Non
     lo,hi=_body_limits(mesh,seed.axes,masked,masks,tol,report,body,factor)
     _section_walls(mesh,seed,sides,lo,hi,tol,report)
     shell=_outer_box(seed,lo,hi,report)
-    return shell,_attached_feet(shell,sides,under,tol,report)
+    return _common_top(mesh,measured,shell,tol,report),_attached_feet(shell,sides,under,tol,report)
 
 
 def grid_from_blocks(axes,blocks):
@@ -5236,7 +5279,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.2.0 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.2.1 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise

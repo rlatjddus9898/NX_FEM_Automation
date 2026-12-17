@@ -15,10 +15,10 @@ class ShellSeams(unittest.TestCase):
         grid, _ = rebuild(BASE + FEET + details)
         self.assertEqual(len(grid.blocks), 9)
         # The 2 mm flange does not move the mounting plane or trim the pads.
-        body = 100*60*38 - 92*50*(38-2.5)
+        body = 100*60*30 - 92*50*(30-2.5)
         pads = volume(FEET)
         self.assertAlmostEqual(grid.volume(), body + pads)
-        self.assertEqual(nx._housing(grid).z[2], 38.)
+        self.assertEqual(nx._housing(grid).z[2], 30.)
         self.check_seams(grid, left=1.5)
 
     def test_saved_stepped_foot_and_stacked_lip_are_refused(self):

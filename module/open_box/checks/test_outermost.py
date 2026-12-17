@@ -1,4 +1,4 @@
-"""Test full Foot reach, highest edge and the outer limits on unmounted sides."""
+"""Test full Foot reach, common height and the outer limits on unmounted sides."""
 import itertools
 import math
 import unittest
@@ -49,18 +49,18 @@ class OutermostBox(unittest.TestCase):
                                     and a[1]-.001 <= points[k][1] <= b[1]+.001
                                     for k in edge) for edge in joints), (a, b))
 
-    def test_single_narrow_raised_edge_on_17_mm_frame_sets_30_mm_height(self):
+    def test_single_narrow_raised_edge_on_17_mm_frame_keeps_17_mm_height(self):
         low = [(a, (x, y, min(z, 17))) for a, (x, y, z) in BASE]
         edge = [((.25, 22.1, 17), (1.25, 22.35, 30))]
         grid, _ = rebuild(low + FEET + edge)
-        self.check_bounds(grid, tuple, (0, 0, 0), (100, 60, 30))
-        self.assertTrue(in_grid(grid, (99, 32, 29.99)))
-        self.assertFalse(in_grid(grid, (50, 30, 29.99)))
+        self.check_bounds(grid, tuple, (0, 0, 0), (100, 60, 17))
+        self.assertTrue(in_grid(grid, (99, 32, 16.99)))
+        self.assertFalse(in_grid(grid, (50, 30, 16.99)))
 
-    def test_upper_fins_extend_unmounted_sides_and_ledge_sets_every_wall_height(self):
+    def test_upper_fins_extend_unmounted_sides_but_ledge_does_not_raise_walls(self):
         grid, _ = rebuild(BASE + FINS + LEDGE + FEET)
-        self.check_bounds(grid, tuple, (0, -3, 0), (100, 64, 31.25))
-        for p in ((.01, 17, 31), (99.99, 17, 31), (70, -2.99, 31), (70, 63.99, 31)):
+        self.check_bounds(grid, tuple, (0, -3, 0), (100, 64, 30))
+        for p in ((.01, 17, 29.99), (99.99, 17, 29.99), (70, -2.99, 29.99), (70, 63.99, 29.99)):
             self.assertTrue(in_grid(grid, p))
         for p in ((-.01, 30, 1), (100.01, 30, 1), (50, 30, 15)):
             self.assertFalse(in_grid(grid, p))
@@ -74,7 +74,7 @@ class OutermostBox(unittest.TestCase):
         self.assertTrue(in_grid(grid, (.01, 30, 28)))
         self.assertFalse(in_grid(grid, (-.01, 30, 3)))
 
-    def test_rotated_housing_keeps_boss_height_and_foot_tips_with_manual_gauges(self):
+    def test_rotated_housing_ignores_boss_height_and_foot_tips_with_manual_gauges(self):
         a, b = math.radians(31), math.radians(-26)
         ca, sa, cb, sb = math.cos(a), math.sin(a), math.cos(b), math.sin(b)
         axes = ((ca, sa, 0.), (-sa*cb, ca*cb, sb), (sa*sb, -ca*sb, cb))
@@ -86,18 +86,18 @@ class OutermostBox(unittest.TestCase):
         def local(p):
             return tuple(sum((p[i]-origin[i])*v[i] for i in range(3)) for v in axes)
 
-        self.check_bounds(grid, local, (0, -3, 0), (100, 64, 38))
-        self.assertTrue(in_grid(grid, world((2.24, 25, 37.99))))
-        self.assertFalse(in_grid(grid, world((2.26, 25, 37.99))))
+        self.check_bounds(grid, local, (0, -3, 0), (100, 64, 30))
+        self.assertTrue(in_grid(grid, world((2.24, 25, 29.99))))
+        self.assertFalse(in_grid(grid, world((2.26, 25, 29.99))))
         self.assertFalse(in_grid(grid, world((47, 23, 3))))
         self.assertTrue(in_grid(grid, world((47, 23, 1.74))))
         self.assertFalse(in_grid(grid, world((47, 23, 1.76))))
 
-    def test_native_edges_restore_a_narrow_ledge_omitted_from_display(self):
+    def test_native_edges_ignore_a_narrow_ledge_omitted_from_display(self):
         blocks = BASE + FEET
         tab = ((0, 21, 30), (1, 21.05, 33.75))
         grid, _ = run_fixture(blocks + [tab], mesh=facet_mesh(blocks))
-        self.check_bounds(grid, tuple, (0, 0, 0), (100, 60, 33.75))
+        self.check_bounds(grid, tuple, (0, 0, 0), (100, 60, 30))
 
     def test_tall_boss_bonded_only_to_foot_does_not_count_toward_box(self):
         boss = ((-9, 5, 5), (-3, 10, 36))

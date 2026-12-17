@@ -49,7 +49,7 @@ class MeasuredThickness(unittest.TestCase):
         self.assertEqual(nx._housing(grid).z, (0., 30., 85.))
         self.assertAlmostEqual(grid.volume(), volume(blocks))
         self.assertFalse(in_grid(grid, (65, 32.5, 80)))
-        self.assertTrue(in_grid(grid, (65, 29.99, 80)))
+        self.assertTrue(in_grid(grid, (65, 16.99, 80)))
 
     def test_thinner_seventeen_mm_sections_are_not_expanded(self):
         self.check_box(85, 17, 17, 17)
@@ -65,23 +65,23 @@ class FrameHeight(unittest.TestCase):
                  for x, y in self.CORNERS[:count]]
         return self.LOW + posts + FEET
 
-    def test_common_top_at_all_corners_preserves_cad_and_mesh_height(self):
+    def test_corner_posts_do_not_raise_cad_or_mesh(self):
         for size in (2, 4, 8):
             with self.subTest(size=size):
                 grid, _ = rebuild(self.frame(size))
-                self.assertAlmostEqual(grid.volume(), volume(BASE+FEET))
-                self.assertTrue(in_grid(grid, (1, 30, 29.99)))
-                self.assertFalse(in_grid(grid, (1, 30, 30.01)))
-                self.assertFalse(in_grid(grid, (7, 7, 29.99)))
+                self.assertAlmostEqual(grid.volume(), volume(self.LOW+FEET))
+                self.assertTrue(in_grid(grid, (1, 30, 16.99)))
+                self.assertFalse(in_grid(grid, (1, 30, 17.01)))
+                self.assertFalse(in_grid(grid, (7, 7, 16.99)))
                 self.assertEqual(len(grid.blocks), 9)
                 plan = nx.plan_mesh(grid, 8., None)
-                self.assertEqual(max(p[2] for p in plan['points']), 30.)
+                self.assertEqual(max(p[2] for p in plan['points']), 17.)
                 self.assertTrue(plan['foot_edges'])
 
-    def test_one_corner_is_enough_to_determine_the_outer_height(self):
+    def test_local_corners_do_not_set_height(self):
         for count in (1, 2, 3):
             grid, _ = rebuild(self.frame(8, count))
-            self.assertEqual(nx._housing(grid).z, (0., 2.5, 30.))
+            self.assertEqual(nx._housing(grid).z, (0., 2.5, 17.))
             self.assertEqual(len(grid.blocks), 9)
 
     def test_rotated_upside_down_frame_keeps_height_but_removes_boss(self):
@@ -89,10 +89,23 @@ class FrameHeight(unittest.TestCase):
         axes = ((c, 0., -s), (0., -1., 0.), (-s, 0., -c))
         grid, world = rebuild(self.frame(8) + [((45, 22, 2.5), (53, 34, 52))],
                               axes=axes, origin=(140., -75., 23.))
-        self.assertTrue(in_grid(grid, world((1, 26, 51.99))))
-        self.assertFalse(in_grid(grid, world((1, 26, 52.01))))
+        self.assertTrue(in_grid(grid, world((1, 26, 16.99))))
+        self.assertFalse(in_grid(grid, world((1, 26, 17.01))))
         self.assertFalse(in_grid(grid, world((50, 25, 47))))
         self.assertEqual(len(grid.blocks), 9)
+
+    def test_two_long_high_walls_outweigh_short_low_walls(self):
+        raised=[((3,0,17),(95,4,30)),((3,54,17),(95,60,30))]
+        for feet in ([],FEET):
+            grid,_=rebuild(self.LOW+raised+feet)
+            self.assertEqual(nx._housing(grid).z,(0.,2.5,30.))
+            self.assertAlmostEqual(grid.volume(),volume(BASE+feet))
+
+    def test_isolated_high_wall_does_not_raise_split_or_mesh(self):
+        grid,_=rebuild(self.LOW+[((3,0,17),(95,4,30))]+FEET)
+        self.assertEqual(nx._housing(grid).z,(0.,2.5,17.))
+        self.assertEqual(max(q[2] for name,p,q in nx._split_paths(grid)),17.)
+        self.assertEqual(max(p[2] for p in nx.plan_mesh(grid,8.,None)['points']),17.)
 
     def test_clear_height_and_total_height_labelled_separately(self):
         blocks = [((x, y, 13 if z else 0), (a, b, c if z else 13))

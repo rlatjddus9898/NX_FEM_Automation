@@ -171,14 +171,14 @@ class TestRoughEnvelope(unittest.TestCase):
                 self.assertFalse(in_grid(grid, (10, 30, -depth/2)))
                 self.assertTrue(in_grid(grid, (1, 30, 29)))
 
-    def test_tall_divider_sets_height_without_retaining_internal_plate(self):
+    def test_tall_divider_does_not_set_height(self):
         grid, world = rebuild(BASE + FEET + [((50, 0, 2.5), (53, 60, 58))])
         self.assert_envelope(grid, world)
-        self.assert_floor_and_opening(grid, 58)
+        self.assert_floor_and_opening(grid, 30)
         self.assertFalse(in_grid(grid, (51, 30, 40)))
         for x, y in ((1, 30), (99, 30), (25, 1), (25, 59)):
-            self.assertTrue(in_grid(grid, (x, y, 57.99)))
-            self.assertFalse(in_grid(grid, (x, y, 58.01)))
+            self.assertTrue(in_grid(grid, (x, y, 29.99)))
+            self.assertFalse(in_grid(grid, (x, y, 30.01)))
 
     def test_upper_boss_and_side_fins_are_not_feet(self):
         details = [((-7, 19, 16), (0, 26, 25)), ((100, 23, 12), (108, 26, 30)),
