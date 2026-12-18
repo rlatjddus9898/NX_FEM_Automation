@@ -38,7 +38,7 @@ class TestFolderLifetime(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('module_folder', test_workflow.SOURCE)
         nx = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nx)
-        for key in ('NXOpen', 'Runner', 'replace_box', 'read_box', 'write_mesh', 'verify_mesh'):
+        for key in ('NXOpen', 'Runner', 'replace_box', 'read_box', '_space_new', 'write_mesh', 'verify_mesh'):
             setattr(nx, key, getattr(fixture.nx, key))
         fixture.nx = nx
         nx.NXOpen.LoadOptions = NS(

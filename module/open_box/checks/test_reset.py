@@ -90,7 +90,7 @@ class TestReset(unittest.TestCase):
                 v.event('review',True)
             job={}
             selected=v.choose([src],job,False)
-            self.assertEqual(job,dict(size=8,wall_mm=0,floor_mm=0))
+            self.assertEqual(job,dict(size=8))
             return selected
         with patch.object(nx,'_reset_button',button), patch.object(nx,'choose_interactive',select), \
                 patch.object(nx,'run_module',transaction):

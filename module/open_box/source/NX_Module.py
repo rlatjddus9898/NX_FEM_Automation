@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.3.0 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
-One assembly -> Master-linked DUMMY PRT -> associated 2D CQUAD4 shell FEM.
-Run NX_Module_4.3.0.exe or use Tools > Journal > Play on this file in NX.
+"""NX Module 4.4.0 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
+Run NX_Module_4.4.0.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -591,16 +591,16 @@ def _idealized_document(session,sf,master,solids,fem_path,ip_path,report):
     fem = None
     create = _read(sf,'CreateFem')
     tags = [s.Tag for s in solids]
-    if callable(create):
+    if callable(create) and not callable(_read(session.Parts,'FileNew')):
         report.row('생성 API','UF.Sf.CreateFem · Box 솔리드 %d개 · 임시 FEM' % len(tags))
         try:
             handle = create(fem_path,master.Tag,ip_path,False,len(tags),tags,
-                            'NX NASTRAN','Structural',0,[])
+                            _SPACE,'Thermal',0,[])
         except TypeError:
             # Some Python UF wrappers derive the counts from the two arrays.
             if os.path.exists(ip_path) or os.path.exists(fem_path) or _by_path(session,ip_path) or _by_path(session,fem_path):
                 raise
-            handle = create(fem_path,master.Tag,ip_path,False,tags,'NX NASTRAN','Structural',[])
+            handle = create(fem_path,master.Tag,ip_path,False,tags,_SPACE,'Thermal',[])
         fem = _native_tag_object(session,handle) if handle else None
         if fem is None:
             fem = _by_path(session,fem_path)
@@ -609,7 +609,7 @@ def _idealized_document(session,sf,master,solids,fem_path,ip_path,report):
         if cae is None:
             raise RuntimeError('NXOpen.CAE 및 UF.Sf.CreateFem을 찾지 못했습니다.')
         report.row('생성 API','CAE.FemCreationOptions.SetCadData · 임시 FEM')
-        fem = session.Parts.NewBaseDisplay(fem_path,master.PartUnits)
+        fem = _space_new(session,fem_path,master.PartUnits,report)
         opts = fem.NewFemCreationOptions()
         sync = fem.NewFemSynchronizeOptions()
         try:
@@ -618,7 +618,7 @@ def _idealized_document(session,sf,master,solids,fem_path,ip_path,report):
             opts.SetGeometryOptions(_enum_group(cae,'FemCreationOptions','UseBodiesOption').SelectedBodies,solids,sync)
             ax = _native_enum(_enum_group(cae,'BaseFemPart','AxisymAbstractionType'),
                               ('None','NoneValue','None_','_None','NotSet'))
-            opts.SetSolverOptions('NX NASTRAN','Structural',ax)
+            opts.SetSolverOptions(_SPACE,'Thermal',ax)
             opts.SetDescription([])
             fem.FinalizeCreation(opts)
         finally:
@@ -628,6 +628,8 @@ def _idealized_document(session,sf,master,solids,fem_path,ip_path,report):
                     release()
     if fem is None or fem.Tag==master.Tag or _native_path(fem.FullPath)!=_native_path(fem_path):
         raise RuntimeError('임시 FEM 문서를 식별하지 못했습니다.')
+    if callable(_read(fem,'GetSolverAndAnalysisType')):
+        _check_space(fem)
     ip = _resolve_ideal(session,sf,fem,master,ip_path,previous,names,report)
     return fem,ip
 
@@ -736,7 +738,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.3.0  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.4.0  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1368,7 +1370,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.3.0'
+TITLE = 'NX Module 4.4.0'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1602,16 +1604,14 @@ def settings_dialog(candidates,job):
     label(10,9,376,os.path.basename(job['input'])+'    →    '+os.path.basename(job['ip'])+'    +    '+os.path.basename(job['fem']))
     label(10,27,365,'Box를 선택하세요. 같은 부품도 조립 위치별로 구분됩니다.')
     add(0x83,100,10,42,370,85,'',0x00b10101,0x200)
-    fields=[('size',101,10,135,105,'목표 요소 크기 (mm)',8.0),
-            ('wall_mm',105,135,135,100,'본체 셸 두께 (mm)',0.),
-            ('floor_mm',106,250,135,100,'Foot 셸 두께 (mm)',0.)]
+    fields=[('size',101,10,135,105,'목표 요소 크기 (mm)',8.0)]
     for key,no,x,y,width,txt,default in fields:
         label(x,y,width,txt)
         add(0x81,no,x,y+13,77,15,'%g'%job.get(key,default),0x10080,0x200)
-    label(10,174,370,'셸 두께 0은 본체 1 mm, Foot은 실측 높이입니다. CAD 형상은 바뀌지 않습니다.')
+    label(10,174,370,'Space Systems Thermal mm · Mesh Mating · Glue Coincident')
     label(10,189,370,'본체 6면과 Foot 밑면에만 2D 요소를 만듭니다.')
     label(10,210,371,'원본과 Master 연결을 유지하고 DUMMY의 바디만 2D FEM에 사용합니다.')
-    label(10,224,371,'2D QUAD4 전용  ·  셸 두께 자동 적용  ·  재질은 NX에서 설정하세요.')
+    label(10,224,371,'2D QUAD4 전용  ·  셸 물성과 재질은 NX에서 설정하세요.')
     add(0x80,3,10,244,86,18,'입력 초기화',0x10000)
     add(0x80,1,223,244,78,18,'외곽 만들기',0x10001)
     add(0x80,2,308,244,72,18,'취소',0x10000)
@@ -2785,13 +2785,9 @@ class LiveReview(object):
             raise ValueError('목표 요소 크기를 확인하세요.')
         job['size']=size
         if not resume:
-            # The existing desktop launcher serializes the two zero-default
-            # numeric controls with the original field names.
-            for field,wire in (('wall_mm','step_mm'),('floor_mm','pocket_mm')):
-                value=float(reply.get(wire,0.))
-                if not math.isfinite(value) or value<0:
-                    raise ValueError('본체·Foot 셸 두께를 확인하세요.')
-                job[field]=value
+            # Legacy numeric fields are inactive in the Thermal workflow.
+            job.pop('wall_mm',None)
+            job.pop('floor_mm',None)
             index=int(reply['index'])
             if not 0<=index<len(rows) or not self.meta['candidates'][index]['ids']:
                 raise RuntimeError('선택된 Box의 미리보기와 원본이 일치하지 않습니다.')
@@ -2816,7 +2812,7 @@ class LiveReview(object):
         self.event('pair')
     def approve(self,grid,plan):
         self.meta.update(volume=grid.volume(),elements=len(plan['elements']),nodes=len(plan['points']),
-                         aspect=plan['aspect'],summary='2D QUAD4 · Foot 공유 모서리 %d개 · PSHELL 두께 적용'%len(plan['foot_edges']))
+                         aspect=plan['aspect'],summary='Thermal 예상 · Foot 공유 모서리 %d개 · Mesh Mating'%len(plan['foot_edges']))
         reply=self.event('review',True)
         if reply.get('action') not in ('approve','cad'):
             raise StopRequested('승인 요청을 취소했습니다.')
@@ -4252,9 +4248,8 @@ class Runner(object):
 def dimension_info(grid):
     if grid.blocks[0][0]=='BOX':
         _,p,q=grid.blocks[0]
-        t,f=grid.gauges
-        return ('직육면체 %.6g × %.6g × %.6g mm · Foot %d개\n본체 6면 셸 %.6g mm · Foot 밑면 셸 %s'%(
-            delta(q,p)+(len(grid.blocks)-1,t,'%.6g mm'%f if f else '각 Foot 높이')))
+        return ('직육면체 %.6g × %.6g × %.6g mm · Foot %d개\nSpace Systems Thermal · 본체 6면 및 Foot 밑면'%(
+            delta(q,p)+(len(grid.blocks)-1,)))
     # The wall blocks sit on top of the floor. Their individual height
     # is smaller than the overall frame height by exactly the floor depth.
     box=_housing(grid)
@@ -4736,175 +4731,306 @@ def check_solids(fem,bodies):
             opts.Dispose()
 
 
-def configure_quad(builder,collector,name):
-    cae=NXOpen.CAE
-    builder.MeshName=name
-    builder.NewMeshOption=_enum_group(cae,'MultipleElementCreateBuilder','NewMeshType').Create
-    el=builder.ElementType
-    el.ElementDimension=_enum_group(cae,'ElementTypeBuilder','ElementType').QuadShell
-    el.ElementOrder=_enum_group(cae,'ElementTypeBuilder','ElementOrderType').Linear
-    names=list(el.GetElementTypeNames() or [])
-    # Never fall back to a triangle, a parabolic quad or a solid.
-    choices={re.sub('[^0-9A-Z]','',n.upper()):n for n in names}
-    selected=choices.get('CQUAD4') or choices.get('QUAD4')
-    if names and not selected:
-        raise RuntimeError('NX Nastran 선형 CQUAD4를 사용할 수 없습니다. '+', '.join(names[:12]))
-    el.ElementTypeName=selected or 'CQUAD4'
-    el.DestinationCollector.AutomaticMode=False
-    el.DestinationCollector.ElementContainer=collector
+_SPACE='NX SPACE SYSTEMS THERMAL'
+_METRIC='femspacesysthermalmetric.fem'
 
 
-def _shell_key(table):
-    if callable(_read(table,'GetPropertyCount')):
-        keys=[table.GetPropertyNameByIndex(i) for i in range(table.GetPropertyCount())]
-        by_name={re.sub('[^a-z0-9]','',k.lower()):k for k in keys}
-        for key in ('elementthickness','shellthickness','thickness','t'):
-            if key in by_name:
-                return by_name[key]
-    return 'element thickness'
+def _key(name):
+    return re.sub('[^A-Z0-9]','',str(name).upper())
 
 
-def _check_pshell(fem,prop,t):
-    table=prop.PropertyTable
-    value,unit=table.GetBaseScalarWithDataPropertyValue(_shell_key(table))
-    mm=fem.UnitCollection.FindObject('MilliMeter')
-    measured=fem.UnitCollection.Convert(unit,mm,value)
-    if not math.isfinite(measured) or abs(measured-t)>1.e-6*max(1.,t):
-        raise RuntimeError('PSHELL 두께 불일치 · %.8g mm / 계획 %.8g mm'%(measured,t))
+def _check_space(fem):
+    solver,analysis=fem.GetSolverAndAnalysisType()
+    if (_key(solver) not in ('NXSPACESYSTEMSTHERMAL','SPACESYSTEMSTHERMAL',
+            'SIMCENTERSPACESYSTEMSTHERMAL','SIMCENTER3DSPACESYSTEMSTHERMAL')
+            or _key(analysis)!='THERMAL' or unit_factor(fem)!=1.):
+        raise RuntimeError('Space Systems Thermal mm 설정 불일치 · %s / %s'%(solver,analysis))
 
 
-def _shell_collector(fem,name,t):
-    try:
-        prop=fem.PhysicalPropertyTables.CreatePhysicalPropertyTable(
-            'PSHELL','NX NASTRAN - Structural','NX NASTRAN',name,0)
-        table=prop.PropertyTable
-        key=_shell_key(table)
-        mm=fem.UnitCollection.FindObject('MilliMeter')
+def _metric_template():
+    folders=[]
+    for key in ('UGII_BASE_DIR','UGII_ROOT_DIR','UGII_TEMPLATE_DIR'):
+        for raw in os.getenv(key,'').split(';'):
+            root=os.path.expandvars(raw.strip().strip('"'))
+            if not os.path.isabs(root):
+                continue
+            if key=='UGII_ROOT_DIR':
+                root=os.path.dirname(os.path.normpath(root))
+            folders.append(root if key=='UGII_TEMPLATE_DIR' else os.path.join(root,'simulation','templates'))
+    folders.append(r'C:\Program Files\Siemens\NX2007\simulation\templates')
+    for folder in folders:
+        path=os.path.join(folder,_METRIC)
+        if os.path.isfile(path):
+            return path
+    raise RuntimeError('Thermal FEM 템플릿 누락 · '+_METRIC+' · '+' / '.join(folders))
+
+
+def _palette(source):
+    import xml.etree.ElementTree as ET
+    folder=os.path.dirname(source)
+    labels=set()
+    for name in os.listdir(folder):
+        if not name.lower().endswith('.pax'):
+            continue
+        path=os.path.join(folder,name)
         try:
-            table.SetBaseScalarWithDataPropertyValue(key,t,mm)
-        except TypeError:
-            table.SetBaseScalarWithDataPropertyValue(key,'%.12g'%t,mm)
-        _check_pshell(fem,prop,t)
-        manager=fem.BaseFEModel.MeshManager
-        cb=manager.CreateCollectorBuilder(_read(NXOpen.CAE.MeshCollector,'Null'),'ThinShell')
+            if os.path.islink(path) or os.path.getsize(path)>8388608:
+                continue
+            with open(path,'rb') as f:
+                data=f.read()
+            if b'<!ENTITY' in data.upper():
+                continue
+            root=ET.fromstring(data)
+        except (OSError,ET.ParseError,ValueError):
+            continue
+        for entry in root.iter():
+            if entry.tag.split('}')[-1].lower()!='paletteentry':
+                continue
+            fields={x.tag.split('}')[-1].lower():x for x in entry.iter()}
+            if not {'filename','units','presentation'}<=fields.keys():
+                continue
+            if ((fields['filename'].text or '').strip().lower()==_METRIC and
+                    _key(fields['units'].text) in ('METRIC','MM','MILLIMETER','MILLIMETERS')):
+                label=fields['presentation'].get('name','').strip()
+                if label and _key(label).endswith('SPACESYSTEMSTHERMAL'):
+                    labels.add(label)
+    return labels.pop() if len(labels)==1 else None
+
+
+def _space_new(session,path,units,report):
+    if units!=NXOpen.BasePart.Units.Millimeters:
+        raise RuntimeError('Space Systems Thermal mm용 원본 파트가 필요합니다.')
+    source=_metric_template()
+    if _native_path(source)==_native_path(path):
+        raise RuntimeError('템플릿과 FEM 저장 경로가 같습니다.')
+    for native,key in ((False,_METRIC),(False,source),(True,_METRIC),(True,source),(False,None)):
+        palette=key is None
+        if palette:
+            key=_palette(source)
+            if not key:
+                break
+        new=session.Parts.FileNew()
         try:
-            cb.CollectorName=name
-            cb.PropertyTable.SetNamedPropertyTablePropertyValue('Shell Property',prop)
-            result=cb.Commit()
-            if result is None:
-                raise RuntimeError('셸 컬렉터 생성 실패')
-            return result
+            report.row('Thermal FileNew',key)
+            if not native:
+                new.ApplicationName='FemTemplate'
+            new.UseBlankTemplate=False
+            new.Units=units
+            if palette:
+                new.TemplatePresentationName=key
+            else:
+                new.TemplateFileName=key
+            new.MakeDisplayedPart=True
+            new.NewFileName=path
+            post=_read(new,'AllowTemplatePostPartCreationAction')
+            if callable(post):
+                post(False)
+            fem=new.Commit()
+            if not fem or _native_path(fem.FullPath)!=_native_path(path) or unit_factor(fem)!=1.:
+                raise RuntimeError('Thermal FEM 경로 또는 단위 불일치')
+            return fem
+        except Exception as exc:
+            report.row('FileNew',one_line(exc))
+            if (os.path.exists(path) or _by_path(session,path) or _read(exc,'ErrorCode')==906 or
+                    not re.search('template|템플',str(exc),re.I)):
+                raise
+            last=exc
         finally:
-            cb.Destroy()
-    except Exception as exc:
-        raise RuntimeError('PSHELL 두께 지정 실패 · %s · %.8g mm · %s'%(name,t,one_line(exc))) from exc
+            new.Destroy()
+    raise RuntimeError('Thermal 템플릿 선택 실패 · '+source+' · '+one_line(last))
 
 
-def _shell_groups(plan):
-    elements=plan['elements']
-    if not elements or len(elements)!=len(plan['thickness']) or len(elements)!=len(plan['regions']):
-        raise RuntimeError('2D 요소별 영역 또는 두께가 누락되었습니다.')
-    groups={}
-    for i,(conn,region,t) in enumerate(zip(elements,plan['regions'],plan['thickness'])):
-        if (len(conn)!=4 or len(set(conn))!=4 or min(conn)<0 or max(conn)>=len(plan['points']) or
-                not math.isfinite(t) or t<=0):
-            raise RuntimeError('CQUAD4 절점 또는 두께가 잘못되었습니다. 요소 %d'%(i+1))
-        groups.setdefault((region,round(t,6)),[]).append(i)
-    return groups
+def _items(collection):
+    method=_read(collection,'ToArray')
+    return list(method() if callable(method) else collection)
+
+
+def _mate_count(fe):
+    return sum(1 for m in _items(fe.MeshControls) if isinstance(m,NXOpen.CAE.MeshMate))
+
+
+def _mate(fe,bodies):
+    if len(bodies)==1:
+        return 0
+    if not bodies or _mate_count(fe):
+        raise RuntimeError('Mesh Mating 대상 또는 기존 연결 확인 필요')
+    b=fe.MeshControls.CreateMmcCreateBuilder(None)
+    try:
+        def enum(name):
+            return _enum_group(NXOpen.CAE,'MMCCreateBuilder',name)
+        b.Type=enum('Types').AutoCreate
+        b.MeshMatingOption=enum('MeshMatingType').GlueCoincident
+        b.FaceSearchOption=enum('FaceSearchType').AllPairs
+        b.DistTolerance.RightHandSide='0.0001'
+        for body in bodies:
+            b.AutoSelection.Add(body)
+        if b.AutoSelection.Size!=len(bodies):
+            raise RuntimeError('Mesh Mating 대상 누락')
+        commit=_read(b,'CommitMmcsAndReturnStatus')
+        if callable(commit):
+            pair=commit()
+            mates,ok=pair[::-1] if isinstance(pair[0],bool) else pair
+            if not ok:
+                raise RuntimeError('Mesh Mating 접촉면 일부 누락')
+        else:
+            mates=b.CommitMmcs()
+        if not mates or any(m is None for m in mates):
+            raise RuntimeError('Glue Coincident 결과 없음')
+    finally:
+        b.Destroy()
+    fe.UpdateFemodel()
+    if _mate_count(fe)!=len(mates):
+        raise RuntimeError('저장 전 MeshMate 개수 불일치')
+    return len(mates)
+
+
+def _skin_faces(fem,sf,plan):
+    # Identify CAD faces of each split block before resolving polygon tags.
+    grid=plan['grid']
+    _,lo,hi=grid.blocks[0]
+    wanted=set()
+    for body in plan['bodies']:
+        foot=body.Name.startswith('MODULE_FOOT_')
+        bottom=grid.blocks[int(body.Name.split('_')[2])-1][1][2]
+        for face in body.GetFaces():
+            pts=[project(as_xyz(v),grid.axes) for e in face.GetEdges() for v in e.GetVertices()]
+            cuts=[(2,bottom)] if foot else [(k,z) for k in XYZ for z in (lo[k],hi[k])]
+            if pts and any(all(abs(p[k]-z)<=EPS for p in pts) for k,z in cuts):
+                wanted.add(face.Tag)
+    selected={}
+    found=set()
+    for body in _items(fem.Bodies):
+        count,tags=sf.BodyAskFaces(body.Tag)
+        if count!=len(tags):
+            raise RuntimeError('CAE 면 개수 불일치')
+        for tag in tags:
+            face=_native_tag_object(None,tag)
+            if face is None:
+                raise RuntimeError('CAE 면 조회 실패 · '+str(tag))
+            cad={v.Tag for v in face.GetUgfaces()}
+            if wanted.intersection(cad):
+                if cad-wanted:
+                    raise RuntimeError('외부 면과 제외 면이 한 CAE 면에 섞여 있습니다.')
+                selected[tag]=face
+                found.update(cad)
+    if found!=wanted or not selected:
+        raise RuntimeError('DUMMY 외부 면 연결 누락 · %d/%d'%(len(found),len(wanted)))
+    return list(selected.values())
+
+
+def _quad_settings(fem,b,size):
+    el=b.ElementType
+    el.ElementDimension=_enum_group(NXOpen.CAE,'ElementTypeBuilder','ElementType').QuadShell
+    el.ElementOrder=_enum_group(NXOpen.CAE,'ElementTypeBuilder','ElementOrderType').Linear
+    names=list(el.GetElementTypeNames() or [])
+    name=next((v for v in names if _key(v) in ('QUAD4','QUAD','CQUAD4','SHELL4','QD4')),None)
+    if not name:
+        name=el.ElementTypeName
+    if not name or (names and name not in names) or 'TRI' in _key(name):
+        raise RuntimeError('Thermal 선형 QUAD4 없음 · '+str(names))
+    el.ElementTypeName=name
+    el.DestinationCollector.AutomaticMode=True
+    table=b.PropertyTable
+    keys={_key(k):k for k in (table.GetPropertyNameByIndex(i) for i in range(table.GetPropertyCount()))}
+    for k in ('AUTOMATICELEMENTSIZEBOOL','AUTOMATICSIZEOPTIONBOOL','MESHINDIVIDUALFACESOPTIONBOOL',
+              'USEAUTOMATICELEMENTSIZE','AUTOMATICELEMENTSIZEOPTIONBOOL','ALLOWTRIANGLESBOOL'):
+        if k in keys:
+            table.SetBooleanPropertyValue(keys[k],False)
+    key=next((keys[k] for k in ('ELEMENTSIZE','MESHSIZE','GLOBALELEMENTSIZE') if k in keys),None)
+    if key is None:
+        raise RuntimeError('2D 메시 크기 속성 없음 · '+str(list(keys.values())))
+    table.SetBaseScalarWithDataPropertyValue(key,size,fem.UnitCollection.GetBase('Length'))
+    if abs(table.GetBaseScalarWithDataPropertyValue(key)[0]-size)>EPS:
+        raise RuntimeError('2D 메시 크기 불일치')
 
 
 def write_mesh(fem,plan,report):
-    groups=_shell_groups(plan)
+    _check_space(fem)
     fe=fem.BaseFEModel
-    mgr=fe.NodeElementMgr
-    factor=unit_factor(fem)
-    points,elements=plan['points'],plan['elements']
-    report.stage('본체 6면·Foot 밑면 공통 절점 생성')
-    builder=mgr.CreateMultipleNodeCreateBuilder(len(points))
+    polygon=_read(fem,'PolygonGeometryMgr')
+    if polygon is not None:
+        high=_enum_group(NXOpen.CAE,'PolygonGeometryManager','PolygonBodyResolutionType').High
+        polygon.SetPolygonBodyResolutionOnFemBodies(high)
+        polygon.SetPolygonBodyResolutionWithRecreate(high,_items(fem.Bodies))
+        fe.UpdateFemodel()
+    bodies=_items(fem.Bodies)
+    if len(bodies)!=len(plan['bodies']) or any(b.IsSheetBody for b in bodies):
+        raise RuntimeError('Split 솔리드와 CAE Body 불일치')
+    report.stage('Mesh Mating · Glue Coincident')
+    plan['mates']=_mate(fe,bodies)
+    faces=_skin_faces(fem,plan['sf'],plan)
+    report.row('Mesh Mating','%d개 · CAE 대상 면 %d개'%(plan['mates'],len(faces)))
+    report.stage('Space Systems Thermal · 2D QUAD4 CommitMesh')
+    b=fe.MeshManager.CreateMesh2dBuilder(None)
     try:
-        builder.StartLabel=1
-        builder.LabelIncrement=1
-        for i in range(0,len(points),8192):
-            pulse(report,'NX CAE 절점 생성',i,len(points),'개')
-            builder.AddNodes([NXOpen.Point3d(*scaled(p,1./factor)) for p in points[i:i+8192]])
-        nodes=sorted(builder.CommitNodes(),key=lambda n:n.Label)
+        for face in faces:
+            b.SelectionList.Add(face)
+        _quad_settings(fem,b,plan['size'])
+        if b.SelectionList.Size!=len(faces) or not b.Validate():
+            raise RuntimeError('Thermal 2D 대상 면 또는 Builder 검증 실패')
+        if not b.CommitMesh():
+            raise RuntimeError('Thermal 2D 메시 생성 결과 없음')
     finally:
-        builder.Destroy()
-    if len(nodes)!=len(points) or any(n.Label!=i+1 for i,n in enumerate(nodes)):
-        raise RuntimeError('NX 절점 수 또는 번호가 일치하지 않습니다.')
-    report.stage('공유 절점 2D CQUAD4 및 영역별 PSHELL 두께 생성')
-    count=0
-    for number,((region,t),indices) in enumerate(groups.items(),1):
-        name='MODULE_%s_%04d'%(region,number)
-        collector=_shell_collector(fem,name,t)
-        builder=mgr.CreateMultipleElementCreateBuilder(len(indices))
-        try:
-            configure_quad(builder,collector,name+'_QUAD4')
-            for i in indices:
-                if count%250==0:
-                    pulse(report,'NX CAE CQUAD4 생성',count,len(elements),'개')
-                # Elements are grouped by thickness, labels stay in original order.
-                builder.AddElement([nodes[j] for j in elements[i]],i+1)
-                count+=1
-            created=builder.CommitElements()
-            if len(created)!=len(indices) or {e.Label-1 for e in created}!=set(indices):
-                raise RuntimeError('CQUAD4 생성 개수 또는 번호 불일치 · '+name)
-        finally:
-            builder.Destroy()
+        b.Destroy()
     fe.UpdateFemodel()
 
 
 def verify_mesh(fem,sf,plan,report,full):
-    counts=(int(_tag_value(sf.CountAllNodesOfValidElements())),int(_tag_value(sf.CountAllValidElements())))
-    expected=len(plan['points']),len(plan['elements'])
-    if counts!=expected:
-        raise RuntimeError('유효 절점·요소 수 불일치 · NX %s / 계획 %s'%(counts,expected))
-    if not full:
-        return
+    _check_space(fem)
     fe=fem.BaseFEModel
-    factor=unit_factor(fem)
-    nodes=fe.FenodeLabelMap
+    if _mate_count(fe)!=plan['mates']:
+        raise RuntimeError('Mesh Mating 연결 수 불일치')
+    grid=plan['grid']
+    plates=_skin(grid)
+    areas=[0.]*len(plates)
+    regions=[]
+    elems=[]
+    positions={}
+    # Native labels and counts need not match the rectangular estimate.
+    cells=fe.FeelementLabelMap
     try:
-        if nodes.NumNodes!=expected[0]:
-            raise RuntimeError('미사용 또는 중복 절점이 있습니다.')
-        for i,pt in enumerate(plan['points']):
-            if i%500==0:
-                pulse(report,'저장된 절점 위치 검증',i,expected[0],'개')
-            xyz=scaled(as_xyz(nodes.GetNode(i+1).Coordinates),factor)
-            if not all(math.isfinite(d) and abs(d)<=EPS for d in delta(xyz,pt)):
-                raise RuntimeError('조립 좌표와 절점 위치가 다릅니다. 절점 %d'%(i+1))
+        label=0
+        for i in range(cells.NumElements):
+            if i%1000==0:
+                pulse(report,'Thermal QUAD4 면과 연결 확인',i,cells.NumElements,'요소')
+            label=cells.AskNextElementLabel(label)
+            e=cells.GetElement(label)
+            ns=e.GetNodes()
+            if e.Shape!=_enum_group(NXOpen.CAE,'ElementTypes','Shape').Quad or len(ns)!=4:
+                raise RuntimeError('QUAD4 이외의 요소 · '+str(label))
+            pts=[project(as_xyz(n.Coordinates),grid.axes) for n in ns]
+            if not all(math.isfinite(x) for p in pts for x in p):
+                raise RuntimeError('유효하지 않은 절점 좌표')
+            lo,hi=bounds_of(pts)
+            match=[j for j,f in enumerate(plates) if all(f.lo[k]-EPS<=lo[k] and hi[k]<=f.hi[k]+EPS for k in XYZ)]
+            if len(match)!=1:
+                raise RuntimeError('내부 또는 Foot 윗면·옆면 요소 · '+str(label))
+            j=match[0]
+            f=plates[j]
+            corners=[cross(delta(pts[(k+1)%4],p),delta(pts[k-1],p))[f.axis] for k,p in enumerate(pts)]
+            if min(corners)<=0<=max(corners):
+                raise RuntimeError('뒤틀리거나 퇴화한 요소 · '+str(label))
+            areas[j]+=abs(sum(corners))/4.
+            regions.append(f.region)
+            elems.append(tuple(n.Label for n in ns))
+            positions.update((n.Label,p) for n,p in zip(ns,pts))
     finally:
-        nodes.Dispose()
-    elements=fe.FeelementLabelMap
-    try:
-        quad=_enum_group(NXOpen.CAE,'ElementTypes','Shape').Quad
-        if elements.NumElements!=expected[1]:
-            raise RuntimeError('전체 요소 수 불일치')
-        seen={}
-        for i,conn in enumerate(plan['elements']):
-            if i%250==0:
-                pulse(report,'저장된 CQUAD4 연결과 PSHELL 두께 검증',i,expected[1],'개')
-            e=elements.GetElement(i+1)
-            if e.Shape!=quad or e.NumberOfCornerNodes!=4:
-                raise RuntimeError('4절점 사각형이 아닌 요소가 있습니다. 요소 %d'%(i+1))
-            if tuple(n.Label-1 for n in e.GetNodes())!=tuple(conn):
-                raise RuntimeError('공유 절점 또는 요소 방향 불일치 · 요소 %d'%(i+1))
-            collector=e.Mesh.MeshCollector
-            key=plan['regions'][i],round(plan['thickness'][i],6)
-            if collector.Tag not in seen:
-                cb=fe.MeshManager.CreateCollectorBuilder(collector,'ThinShell')
-                try:
-                    prop=cb.PropertyTable.GetNamedPropertyTablePropertyValue('Shell Property')
-                    if prop is None:
-                        raise RuntimeError('저장된 셸에 PSHELL이 없습니다. 요소 %d'%(i+1))
-                    _check_pshell(fem,prop,key[1])
-                finally:
-                    cb.Destroy()
-                seen[collector.Tag]=key
-            if seen[collector.Tag]!=key:
-                raise RuntimeError('서로 다른 영역 또는 두께가 같은 셸 컬렉터에 있습니다. 요소 %d'%(i+1))
-    finally:
-        elements.Dispose()
+        cells.Dispose()
+    for f,area in zip(plates,areas):
+        expected=math.prod(f.hi[k]-f.lo[k] for k in XYZ if k!=f.axis)
+        if abs(expected-area)>max(.001,expected*1.e-5) or not area:
+            raise RuntimeError('Thermal 면적 불일치 · %s %.6g / %.6g'%(f.region,area,expected))
+    joints=_check_shell_edges(elems,regions,report)
+    # Every exterior BOX edge must have two owner elements even at a Foot root.
+    incidence=collections.Counter(tuple(sorted((u,v))) for r,q in zip(regions,elems)
+                                  if r=='BOX' for u,v in zip(q,q[1:]+q[:1]))
+    if any(n!=2 for n in incidence.values()):
+        raise RuntimeError('본체 6면의 공통 절점 또는 Mesh Mating 연결 누락')
+    counts=(len(elems),len(positions),len(joints))
+    if full and counts!=plan['actual']:
+        raise RuntimeError('재열기 후 요소·절점·접합부 개수 변경')
+    plan['actual']=counts
+    report.row('Space Systems Thermal','QUAD4 %d · 절점 %d · 공통 모서리 %d'%counts)
 
 
 # ---------- Transaction boundaries ----------
@@ -5084,7 +5210,7 @@ def from_approved(fem,ip,bodies):
         cleanup.callback(sync.Dispose)
         ax=_native_enum(_enum_group(cae,'BaseFemPart','AxisymAbstractionType'),
                         ('None','NoneValue','None_','_None','NotSet'))
-        opts.SetSolverOptions('NX NASTRAN','Structural',ax)
+        opts.SetSolverOptions(_SPACE,'Thermal',ax)
         opts.SetAutoGenIdeal(False)
         opts.SetCadData(ip,'')
         opts.SetGeometryOptions(_enum_group(cae,'FemCreationOptions','UseBodiesOption').SelectedBodies,
@@ -5104,7 +5230,7 @@ def confirm_cad(job,report,grid,plan,bodies,info):
     lines.extend(report.warnings)
     lines+=['','승인하고 '+os.path.basename(job['fem'])+'을 생성하시겠습니까?',
             '아니요를 누르면 새 PRT만 저장합니다. 다음 실행 시 원본부터 다시 계산합니다.',
-            'PSHELL 두께를 적용합니다. 재질과 해석 조건은 별도로 지정하세요.']
+            '예상 수량입니다. Thermal 셸 물성과 재질은 NX에서 지정하세요.']
     return message('\n'.join(lines),0x124,TITLE+'  |  CAD 승인')==6
 
 
@@ -5300,7 +5426,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             cad.accepted=False
         report.stage('승인된 DUMMY에 2D FEM 연결')
         _verify_master(session,sf,ip,master,source,ipath,report)
-        fem=mesh.create(session,report,session.Parts.NewBaseDisplay,ip.PartUnits)
+        fem=mesh.create(session,report,lambda path,u:_space_new(session,path,u,report),ip.PartUnits)
         try:
             from_approved(fem,ip,bodies)
             activate_fem(session,sf,fem,ip,master,report)
@@ -5308,13 +5434,14 @@ def _run_design(session,uf,model,source,ipath,final,report):
             mesh.written=_result_version(final)
             sync_solids(fem,bodies)
             report.stage('본체 6면·Foot 밑면 공유 절점 2D QUAD4 생성')
+            plan.update(sf=sf,grid=grid,bodies=bodies,size=job['size'])
             write_mesh(fem,plan,report)
             verify_mesh(fem,sf,plan,report,False)
             file_unchanged(source,initial)
             file_unchanged(ipath,old_ip)
             report.stage('2D FEM 저장 · DUMMY 및 원본 저장 안 함')
             mesh.save(session)
-            report.stage('2D FEM 다시 열기 및 CAD 연결·절점·두께 검사')
+            report.stage('2D FEM 다시 열기 및 Thermal·Mesh Mating·요소 검사')
             fem=mesh.reopen(session,report,session.Parts.OpenBaseDisplay)
             activate_fem(session,sf,fem,ip,master,report)
             check_solids(fem,bodies)
@@ -5325,14 +5452,14 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.3.0 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.4.0 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
         cad.accepted=mesh.accepted=True
         return dict(state='ok',ip=ipath,fem=final,
-            message='2D QUAD4 %s개  ·  절점 %s개  ·  Foot 공유 모서리 %d개\n셸 두께 적용 완료 · 재질과 해석 조건은 NX에서 지정하세요.'%(
-                format(len(plan['elements']),','),format(len(plan['points']),','),len(plan['foot_edges'])))
+            message='Space Systems Thermal · QUAD4 %d개 · 절점 %d개 · Foot 공유 모서리 %d개 · MeshMate %d개\n셸 물성과 재질은 NX에서 지정하세요.'%(
+                plan['actual']+(plan['mates'],)))
     finally:
         # Only exact new output paths are owned. Inputs stay in their session.
         mesh.finish(session,report,True)

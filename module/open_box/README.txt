@@ -1,4 +1,4 @@
-﻿NX Module 4.3.0  |  Solid Box · 2D QUAD4
+﻿NX Module 4.4.0  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
 
 Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 유지합니다.
 
@@ -12,9 +12,18 @@ Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 
   각 Foot에는 로컬 Z가 가장 낮은 면에만 2D QUAD4를 만듭니다. 측면과 윗면에는 요소가 없습니다.
   본체 접합선에서 두 절점을 공유합니다. 본체보다 아래로 내려가 밑면이 본체에 닿지 않는
   받침은 이 방식으로 연결되지 않아 메시 연결 검사에서 중단될 수 있습니다.
-• 입력값은 mm 단위의 해석용 PSHELL 두께입니다. CAD 치수나 메시 좌표에는 영향을 주지 않습니다.
-  본체 셸t가 0이면 임시값 1 mm, Foot 셸t가 0이면 각 Foot의 실제 높이를 적용합니다.
-  실체의 질량이나 강성을 자동 환산하지 않습니다. 해석 전 셸 두께와 재질을 검토하세요.
+Thermal FEM
+• 원본과 DUMMY는 mm 단위로 사용합니다. 임시 FEM과 최종 FEM은 NX SPACE SYSTEMS THERMAL 및
+  Thermal을 요청합니다. NX FileNew에서 femspacesysthermalmetric.fem을 선택합니다.
+  UGII_BASE_DIR, UGII_ROOT_DIR, UGII_TEMPLATE_DIR 및 C:\Program Files\Siemens\NX2007\simulation\templates를
+  확인합니다. 파일명과 전체 경로, 설치 카탈로그 항목을 순서대로 시도합니다.
+• DUMMY의 분할 솔리드 전체에 Glue Coincident, All Pairs, 공차 0.0001 mm를 적용합니다.
+  단일 솔리드는 Mesh Mating이 필요 없습니다. 외부 면과 Foot 밑면만 Mesh2dBuilder에 넘기고
+  PropertyTable에 목표 크기를 설정해 CommitMesh로 생성합니다.
+• 승인 전 수량은 예상치입니다. 저장 전과 다시 열었을 때 솔버, 단위, MeshMate 수,
+  4절점 사각형, 면별 면적과 공통 절점을 확인합니다. 실제 수량은 완료 메시지를 확인하세요.
+• Thermal 기본 컬렉터를 사용합니다. 구조용 PSHELL은 생성하지 않습니다.
+  해석 전 열물성, 두께와 경계조건을 NX에서 별도 설정하세요.
 
 4.1.1 평면 외곽선 우선
 • 부품의 로컬 Z 방향에서 평면을 보고, 서로 직교하는 두 방향에서 각각 512개 선을 따라
@@ -94,7 +103,7 @@ Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 
   표시되지 않습니다. NX 저널 직접 실행에서는 설정 창에 있습니다. 원본 PRT와 저장된
   결과는 삭제하지 않습니다. 이미 열린 사용자 문서와 수정된 문서는 닫지 않습니다.
 실행
-1. NX_Module_4.3.0.exe에 원본 조립품 PRT를 끌어 놓습니다.
+1. NX_Module_4.4.0.exe에 원본 조립품 PRT를 끌어 놓습니다.
    NX 위치를 물으면 NXBIN 폴더의 run_journal.exe를 지정합니다.
 2. 예를 들어 A 폴더에서 PPU_PCU_ASSY.prt를 선택하면 A 폴더를 먼저 검색하고,
    다음으로 PRT가 있는 하위 폴더를 확인합니다. 참조 폴더를 따로
@@ -102,7 +111,7 @@ Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 
    NX의 검색 및 로드 설정은 작업 후 복원합니다.
 3. 왼쪽에 조립 경로와 실제 부품 파일명이 표시됩니다. Box 후보가 위에 표시됩니다.
    본체와 Foot을 포함하는 바디 하나를 선택합니다. 목표 요소 크기 기본값은 8 mm입니다.
-   본체 셸t와 Foot 셸t를 입력하거나 0으로 두어 위 기본값을 사용합니다.
+   기존 두께 입력 두 칸은 미사용으로 표시되며 무시합니다.
 4. [외곽 만들기] 후 본체 및 Foot 치수를 확인하고 [승인 후 FEM 생성]을 누릅니다.
 5. 같은 A 폴더에 PPU_PCU_ASSY_i.prt와 PPU_PCU_ASSY_i.fem이 저장됩니다.
    재질, 하중, 구속 등 해석 조건은 NX에서 별도로 지정합니다.
@@ -135,10 +144,10 @@ test_quad_api.py는 모의 NX 환경에서 전체 처리와 요소 저장을 확
 
 개발
 source/NX_Module.py는 EXE에 포함된 Python 저널 원본입니다. NX_Module_37.exe는
-4.3.0과 내용이 같은 호환 파일입니다. 4.2.1, 4.2.0, 4.1.1, 4.1.0, 4.0.3, 4.0.2, 4.0.1, 4.0.0, 3.9.9, 3.9.8, 3.9.7, 3.9.6, 3.9.5, 3.9.4, 3.9.3, 3.9.2, 3.9.0, 3.8.1, 3.8.0, 3.7.8 실행 파일은 이전 버전입니다.
+4.4.0과 내용이 같은 호환 파일입니다. 4.3.0, 4.2.1, 4.2.0, 4.1.1, 4.1.0, 4.0.3, 4.0.2, 4.0.1, 4.0.0, 3.9.9, 3.9.8, 3.9.7, 3.9.6, 3.9.5, 3.9.4, 3.9.3, 3.9.2, 3.9.0, 3.8.1, 3.8.0, 3.7.8 실행 파일은 이전 버전입니다.
 기준 실행기는 커밋 e3659ab 또는 3eb1ec75의 module/NX_Module_37.exe입니다.
 기준 실행기를 별도 파일 Original.exe로 준비한 뒤 module/open_box 폴더에서 실행합니다.
   python tools/build.py build --base Original.exe
   python tools/build.py verify
   python -B -m unittest discover -s checks -v
-  NX_Module_4.3.0.exe --self-test
+  NX_Module_4.4.0.exe --self-test

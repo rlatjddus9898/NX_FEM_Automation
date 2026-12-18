@@ -80,7 +80,11 @@ class Workflow(unittest.TestCase):
         nx.Runner.return_value.rebuild.return_value = self.grid, 'Box + Foot'
         nx.replace_box = Mock(side_effect=self.rebuild)
         nx.read_box = Mock(return_value=self.grid)
-        nx.write_mesh = Mock()
+        self.native_new=nx._space_new
+        nx._space_new = lambda session,path,u,report: session.Parts.NewBaseDisplay(path,u)
+        def generated(fem,plan,report):
+            plan.update(actual=(len(plan['elements']),len(plan['points']),len(plan['foot_edges'])),mates=3)
+        nx.write_mesh = Mock(side_effect=generated)
         nx.verify_mesh = Mock()
         self.revert_on_reopen = self.revert_on_save = False
 
@@ -123,6 +127,7 @@ class Workflow(unittest.TestCase):
         return ref
 
     def create_idealized(self, path, tag, target, auto, count, tags, *args):
+        self.assertEqual(args[:2],('NX SPACE SYSTEMS THERMAL','Thermal'))
         self.assertEqual((tag, Path(target), auto, count, list(tags)),
                          (self.master.Tag, self.ipath, False, 1, [10]))
         self.assertEqual(Path(path).parent, self.source.parent)
@@ -167,7 +172,7 @@ class Workflow(unittest.TestCase):
             self.assertIs(options, opts)
             opts.SetAutoGenIdeal.assert_called_once_with(False)
             opts.SetCadData.assert_called_once_with(self.ip, '')
-            opts.SetSolverOptions.assert_called_once_with('NX NASTRAN', 'Structural', 'none')
+            opts.SetSolverOptions.assert_called_once_with('NX SPACE SYSTEMS THERMAL', 'Thermal', 'none')
             selection = opts.SetGeometryOptions.call_args.args
             self.assertEqual(selection[0], 'new selected')
             self.assertEqual(list(selection[1]), self.blocks)
@@ -214,6 +219,40 @@ class Workflow(unittest.TestCase):
 
     def execute(self):
         return self.nx.run_module(self.session, self.uf, NS(), str(self.source), self.report)['state']
+
+    def test_metric_filenew_for_seed_and_final(self):
+        nx=self.nx
+        nx._space_new=self.native_new
+        nx._metric_template=lambda:str(self.source.parent/nx._METRIC)
+        created=[]
+        def new():
+            builder=NS(Destroy=Mock())
+            def commit():
+                path=builder.NewFileName
+                created.append(path)
+                self.assertEqual(builder.TemplateFileName,nx._METRIC)
+                self.assertEqual(builder.ApplicationName,'FemTemplate')
+                self.assertFalse(builder.UseBlankTemplate)
+                if Path(path)==self.final:
+                    return self.create_fem(path,builder.Units)
+                self.create_idealized(path,1,str(self.ipath),False,1,[10],nx._SPACE,'Thermal')
+                opts=Mock()
+                self.seed.NewFemCreationOptions=lambda:opts
+                self.seed.NewFemSynchronizeOptions=lambda:NS(Dispose=Mock())
+                self.seed.GetSolverAndAnalysisType=lambda:(nx._SPACE,'Thermal')
+                def finalize(opt):
+                    opt.SetSolverOptions.assert_called_once_with(nx._SPACE,'Thermal','none')
+                    opt.SetCadData.assert_called_once_with(self.master,str(self.ipath))
+                self.seed.FinalizeCreation=finalize
+                return self.seed
+            builder.Commit=commit
+            return builder
+        self.parts.FileNew=new
+        self.assertEqual(self.execute(),'ok')
+        self.assertEqual(len(created),2)
+        self.assertEqual(Path(created[1]),self.final)
+        self.parts.NewBaseDisplay.assert_not_called()
+        self.uf.Sf.CreateFem.assert_not_called()
 
     def test_only_rebuilt_solids_are_approved_and_meshed(self):
         self.assertEqual(self.execute(), 'ok')

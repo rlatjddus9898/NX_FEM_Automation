@@ -1,4 +1,4 @@
-"""Set NX Module 4.3.0 window captions and Windows file details, preserving layout."""
+"""Set NX Module 4.4.0 window captions and Windows file details, preserving layout."""
 import hashlib
 import struct
 
@@ -6,7 +6,7 @@ import struct
 # original unsigned e3659ab launcher, including the version-resource layout.
 BASE = 'e34a5f6bd1faac6722863b264421ff2aaa1196db176d44db2ad9f81e5809f709'
 START, SIZE = 2553920, 207861
-VERSION = '4.3.0'
+VERSION = '4.4.0'
 FILENAME = 'NX_Module_' + VERSION + '.exe'
 TITLE = 'NX Module ' + VERSION + ' | 2D QUAD4 FEM'
 
@@ -51,9 +51,9 @@ def versioned(data):
         (0x160f9f, '홀 최대 지름', '홀 입력 무시'),
         (0x160a7f, '블렌드 반경', '블렌드 무시'),
         (0x15fc9c, '음각 깊이', '음각 무시'),
-        (0x15fca9, '단차 높이', '본체 셸t'),
-        (0x15fcb6, '포켓 깊이', 'Foot 셸t'),
-        (0x1687a0, '0인 항목은 제거하지 않습니다.', '셸t 0 = 본체 1mm / Foot 실측'),
+        (0x15fca9, '단차 높이', '미사용 1'),
+        (0x15fcb6, '포켓 깊이', '미사용 2'),
+        (0x1687a0, '0인 항목은 제거하지 않습니다.', 'Thermal · 셸 물성은 NX에서'),
         (0x160abf, '이상화 시작', '외곽 만들기'),
         (0x160acf, '이상화 결과', 'DUMMY 형상'),
         (0x16c0d4, 'PRT만 저장했습니다. 같은 원본을 다시 열면 FEM 단계부터 이어집니다.',

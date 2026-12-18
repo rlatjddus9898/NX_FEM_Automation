@@ -282,9 +282,12 @@ class TestRoughEnvelope(unittest.TestCase):
         ui.event = lambda name, wait: reply
         job = {}
         self.assertEqual(ui.choose(['test'], job, False), 'test')
-        self.assertEqual(job, dict(size=8., wall_mm=2.25, floor_mm=3.25))
+        self.assertEqual(job,dict(size=8.))
+        reply.update(step_mm=16.,pocket_mm=1.)
+        self.assertEqual(ui.choose(['test'],job,False),'test')
+        self.assertEqual(job,dict(size=8.))
         for invalid in (-1., math.nan, math.inf):
-            reply['step_mm'] = invalid
+            reply['size'] = invalid
             with self.assertRaises(ValueError):
                 ui.choose(['test'], {}, False)
         for wall, floor in ((35., 1.), (1., 30.)):
