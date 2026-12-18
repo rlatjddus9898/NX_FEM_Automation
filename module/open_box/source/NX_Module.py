@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.5.3 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.6.0 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
-Run NX_Module_4.5.3.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.6.0.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -712,8 +712,11 @@ def _save_native(ip,path):
                 raise RuntimeError('NX 문서 저장 실패 · 저장되지 않은 파트나 객체가 있습니다.')
         finally:
             status.Dispose()
-    if not os.path.isfile(path) or os.stat(path).st_size<=0:
-        raise RuntimeError('저장된 NX 문서 파일을 찾지 못했습니다.')
+    for _ in range(20):
+        if os.path.isfile(path) and os.stat(path).st_size>0:
+            return
+        time.sleep(.1)
+    raise RuntimeError('저장 파일 없음 또는 빈 파일 · '+path)
 
 
 def choose_interactive():
@@ -738,7 +741,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.5.3  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.6.0  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1370,7 +1373,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.5.3'
+TITLE = 'NX Module 4.6.0'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1564,7 +1567,7 @@ def _default_edits(c,w,u,owner):
 @contextlib.contextmanager
 def _reset_button(viewer):
     button=None
-    if os.name=='nt':
+    if os.name=='nt' and not getattr(viewer.report,'tabs',False):
         try:
             button=_InputButton(viewer)
         except Exception as exc:
@@ -4939,6 +4942,7 @@ def _skin_faces(fem,sf,plan):
     grid=plan['grid']
     _,lo,hi=grid.blocks[0]
     selected={}
+    plan['face_groups']={}
     cache={}
     seen={}
     feet=set()
@@ -4983,6 +4987,7 @@ def _skin_faces(fem,sf,plan):
                     if face is None or face.Tag!=tag:
                         raise _SkinError('CAE 면 조회 실패 · '+str(tag))
                     selected[tag]=face
+                    plan['face_groups'][tag]='BOX' if foot is None else 'FOOT'
                 break
     if len(sides)!=6 or len(feet)!=len(grid.blocks)-1:
         raise _SkinError('DUMMY 외곽 누락 · 본체 %d/6 · Foot %d/%d'%(
@@ -5174,6 +5179,24 @@ def _trial_mesh(fem,plan,report,size):
     except Exception as exc:
         raise _SkinError('CAE 외곽 조회 · '+one_line(exc)) from exc
     report.row('CAE 외곽면','%d개 · 본체 6방향 및 Foot 밑면'%len(faces))
+    if plan.get('tabs'):
+        for key in ('BOX','FOOT'):
+            if key=='FOOT' and len(plan['grid'].blocks)>1:
+                faces=_skin_faces(fem,plan['sf'],plan)
+            subset=[face for face in faces if plan['face_groups'][face.Tag]==key]
+            if subset:
+                report.row('2D 영역',key+' · '+str(len(subset)))
+                _commit_skin(fem,subset,size,report)
+                fe.UpdateFemodel()
+    else:
+        _commit_skin(fem,faces,size,report)
+    report.stage('2D QUAD4 · FE 갱신 및 전체 요소 검사')
+    fe.UpdateFemodel()
+    verify_mesh(fem,plan["sf"],plan,report,False)
+
+
+def _commit_skin(fem,faces,size,report):
+    fe=fem.BaseFEModel
     report.stage('2D QUAD4 · 면 선택 및 크기 속성 설정 · %.10g mm'%size)
     b=fe.MeshManager.CreateMesh2dBuilder(None)
     try:
@@ -5219,9 +5242,6 @@ def _trial_mesh(fem,plan,report,size):
         raise
     else:
         b.Destroy()
-    report.stage('2D QUAD4 · FE 갱신 및 전체 요소 검사')
-    fe.UpdateFemodel()
-    verify_mesh(fem,plan["sf"],plan,report,False)
 
 
 def verify_mesh(fem,sf,plan,report,full):
@@ -5238,6 +5258,7 @@ def verify_mesh(fem,sf,plan,report,full):
     # Native labels and counts need not match the rectangular estimate.
     cells=fe.FeelementLabelMap
     signature=hashlib.sha256()
+    owners={}
     try:
         label=0
         for i in range(cells.NumElements):
@@ -5269,6 +5290,10 @@ def verify_mesh(fem,sf,plan,report,full):
                 raise RuntimeError('뒤틀리거나 퇴화한 요소 · '+str(label))
             areas[j]+=abs(sum(corners))/4.
             regions.append(f.region)
+            if plan.get('tabs'):
+                mesh=e.Mesh
+                if mesh is None or owners.setdefault(mesh.Tag,(f.region,mesh))[0]!=f.region:
+                    raise RuntimeError('본체와 Foot이 동일한 메시를 사용합니다.')
             q=tuple(n.Label for n in ns)
             elems.append(q)
             signature.update(struct.pack('<5q',label,*min(q[k:]+q[:k] for k in range(4))))
@@ -5296,8 +5321,260 @@ def verify_mesh(fem,sf,plan,report,full):
     if full and signature.digest()!=plan['mesh_hash']:
         raise RuntimeError('재열기 후 절점 좌표 또는 요소 연결 변경')
     plan['mesh_hash']=signature.digest()
+    plan['owners']=owners
     plan['actual']=counts
     report.row('Space Systems Thermal','QUAD4 %d · 절점 %d · 공통 모서리 %d'%counts)
+
+
+# Thermal shell cards. Values on the UI wire are always SI except thickness in mm.
+_FIELDS={
+ 't':'THICKNESS SHELLTHICKNESS ELEMENTTHICKNESS WALLTHICKNESS THICKSHELL MEMBRANETHICKNESS',
+ 'rho':'MASSDENSITY DENSITY RHO',
+ 'cp':'SPECIFICHEAT SPECIFICHEATCAPACITY SPECIFICHEATATCONSTANTPRESSURE CP SPHEAT',
+ 'k':'THERMALCONDUCTIVITY CONDUCTIVITY K',
+ 'alpha':'SOLARABSORPTIVITY SOLARABSORPTANCE SOLARABSORPTION SOLARABSORPTIONCOEFFICIENT ABSORPTIVITY ABSORPTANCE SOLARALPHA',
+ 'epsilon':'IREMISSIVITY INFRAREDEMISSIVITY EMISSIVITY THERMALEMISSIVITY HEMISPHERICALEMISSIVITY INFRAREDEMITTANCE'}
+_SI={'rho':'KilogramPerCubicMeter KilogramPerMeterCubed kg/m3',
+     'cp':'JoulePerKilogramCelsius JoulePerKilogramKelvin J/(kg*K) J/kg/K J/(kg*C)',
+     'k':'WattPerMeterCelsius WattPerMeterKelvin W/(m*K) W/m/K W/(m*C)'}
+
+
+def _material_specs(values,has_foot):
+    specs={}
+    for zone in (('BOX','FOOT') if has_foot else ('BOX',)):
+        data=values[zone]
+        name=str(data.get('name') or '').strip()
+        if not name or len(name)>50 or any(c in name for c in '\r\n\t'):
+            raise ValueError(zone+' 재질 이름 확인')
+        spec={'name':'MOD_'+zone+'_'+name}
+        for key in _FIELDS:
+            v=float(data[key])
+            if not math.isfinite(v) or (not 0<=v<=1 if key in ('alpha','epsilon') else v<=0):
+                raise ValueError(zone+' 입력 범위 오류 · '+key)
+            spec[key]=v
+        specs[zone]=spec
+    return specs
+
+
+def _unit_for(fem,field):
+    if field=='t':
+        return fem.UnitCollection.GetBase('Length')
+    if field not in _SI:
+        return None
+    names=_SI[field].split()
+    for name in names:
+        try:
+            u=fem.UnitCollection.FindObject(name)
+            if u is not None:
+                return u
+        except Exception:
+            pass
+    for u in _items(fem.UnitCollection):
+        if any(_key(_read(u,attr,'')) in [_key(n) for n in names] for attr in ('TypeName','Abbreviation')):
+            return u
+    raise RuntimeError('열물성 SI 단위 없음 · '+names[0])
+
+
+def _fields(t):
+    return [t.GetPropertyNameByIndex(i) for i in range(t.GetPropertyCount())]
+
+
+def _thermal_scalar(fem,t,field,value,write):
+    key=next((k for k in _fields(t) if _key(k) in _FIELDS[field].split()),None)
+    if not key:
+        raise RuntimeError('열물성 항목 없음 · '+field+' · '+str(_fields(t)))
+    unit=_unit_for(fem,field)
+    kind=_key(t.GetBasePropertyType(key))
+    if kind.endswith('SCALARFIELDWRAPPER'):
+        if write:
+            expr=fem.Expressions.CreateSystemExpressionWithUnits(format(value,'.16g'),unit)
+            t.SetScalarFieldWrapperPropertyValue(key,fem.FieldManager.CreateScalarFieldWrapperWithExpression(expr))
+        expr=t.GetScalarFieldWrapperPropertyValue(key).GetExpression()
+        actual=expr.Units
+        result=expr.GetValueUsingUnits(_enum_group(NXOpen,'Expression','UnitsOption').Expression)
+    elif unit is None and kind.endswith('DOUBLE'):
+        if write:
+            t.SetDoublePropertyValue(key,value)
+        result=t.GetDoublePropertyValue(key)
+    else:
+        if write:
+            try:
+                t.SetBaseScalarWithDataPropertyValue(key,value,unit)
+            except TypeError:
+                t.SetBaseScalarWithDataPropertyValue(key,format(value,'.16g'),unit)
+        result,actual=t.GetBaseScalarWithDataPropertyValue(key)
+    if unit is not None:
+        if actual is None:
+            raise RuntimeError('열물성 단위 누락 · '+key)
+        result=fem.UnitCollection.Convert(actual,unit,result)
+    if not math.isclose(result,value,rel_tol=1.e-6,abs_tol=1.e-10):
+        raise RuntimeError('%s 물성 불일치 · 요청 %g / NX %g'%(key,value,result))
+
+
+def _new_material(fem,spec):
+    factory=fem.MaterialManager.PhysicalMaterials
+    b=factory.CreatePhysicalMaterialBuilder(_enum_group(NXOpen,'PhysicalMaterial','Type').Isotropic)
+    try:
+        b.ItemName=spec['name']
+        for field in _SI:
+            _thermal_scalar(fem,b.ItemPropertyTable,field,spec[field],True)
+        return b.Commit()
+    finally:
+        b.Destroy()
+
+
+def _shell_tables(fem,mesh,zone,write,report):
+    tables={}
+    def visit(t):
+        if t is None or t.Tag in tables:
+            return
+        tables[t.Tag]=t
+        report.row(zone+' 물성 필드',str(_fields(t)))
+        for k in _fields(t):
+            if _key(t.GetPropertyType(k)).endswith('NAMEDPROPERTYTABLE'):
+                child=t.GetNamedPropertyTablePropertyValue(k)
+                if child is not None:
+                    visit(child.PropertyTable)
+    visit(mesh.MeshCollector.ElementPropertyTable)
+    visit(mesh.ElementPropertyTable)
+    def locate(field):
+        for t in tables.values():
+            for k in _fields(t):
+                if field=='mat':
+                    if _key(t.GetPropertyType(k)).endswith('PHYSICALMATERIAL'):
+                        return t,k
+                elif _key(k) in _FIELDS[field].split():
+                    return t,k
+        return None
+    def create(optical):
+        solver=fem.GetSolverAndAnalysisType()[0]
+        keys=('OPTIC',) if optical else ('PHYSICAL','SHELLPROPERTY')
+        for t in list(tables.values()):
+            for k in _fields(t):
+                if not any(a in _key(k) for a in keys) or not _key(t.GetPropertyType(k)).endswith('NAMEDPROPERTYTABLE'):
+                    continue
+                if t.GetNamedPropertyTablePropertyValue(k) is not None:
+                    continue
+                choices=['Thermo-Optical Properties','Thermo Optical Properties','Optical Properties'] if optical else ['Shell Property','Shell']
+                factory=(fem.ModelingObjectPropertyTables.CreateModelingObjectPropertyTable if optical
+                         else fem.PhysicalPropertyTables.CreatePhysicalPropertyTable)
+                for desc in [t.GetPropertyDescriptorName(k),k]+choices:
+                    if not desc:
+                        continue
+                    try:
+                        item=factory(desc,solver,solver,'MOD_'+zone+'_'+uuid.uuid4().hex[:8],0)
+                    except Exception as exc:
+                        report.row('물성 카드 '+desc,one_line(exc))
+                        continue
+                    if item is not None:
+                        t.SetNamedPropertyTablePropertyValue(k,item)
+                        visit(item.PropertyTable)
+                        return
+    if write and (not locate('mat') or not locate('t')):
+        create(False)
+    if write and (not locate('alpha') or not locate('epsilon')):
+        create(True)
+    result={field:locate(field) for field in ('mat','t','alpha','epsilon')}
+    missing=[k for k,v in result.items() if v is None]
+    if missing:
+        raise RuntimeError(zone+' NX 물성 카드 없음 · '+str(missing))
+    return result
+
+
+def _assign_shells(fem,plan,specs,write,report):
+    manager=fem.BaseFEModel.MeshManager
+    meshes=list(plan['owners'].values())
+    if {zone for zone,m in meshes}!=set(specs):
+        raise RuntimeError('물성 대상 영역 불일치')
+    box={m.MeshCollector.Tag for zone,m in meshes if zone=='BOX'}
+    clones={}
+    for zone,m in meshes:
+        c=m.MeshCollector
+        if zone=='FOOT' and c.Tag in box:
+            if not write:
+                raise RuntimeError('본체와 Foot의 Collector가 분리되지 않았습니다.')
+            if c.Tag not in clones:
+                clones[c.Tag]=manager.MeshCollectorClone(c)
+            manager.MoveMeshToNewCollector(m,True,c,clones[c.Tag])
+    if clones:
+        fem.BaseFEModel.UpdateFemodel()
+    cards={}
+    owners={}
+    for zone,m in meshes:
+        report.stage(zone+' · 2D 열물성 '+('설정' if write else '재확인'))
+        collector=m.MeshCollector
+        if owners.setdefault(collector.Tag,zone)!=zone:
+            raise RuntimeError('본체와 Foot의 Collector 중복')
+        fields=_shell_tables(fem,m,zone,write,report)
+        for t,k in fields.values():
+            if owners.setdefault(t.Tag,zone)!=zone:
+                raise RuntimeError('본체와 Foot의 물성 카드 중복 · '+k)
+        cards[m.Tag]=fields
+    materials={}
+    for zone,m in meshes:
+        spec=specs[zone]
+        fields=cards[m.Tag]
+        t,k=fields['mat']
+        if write:
+            if zone not in materials:
+                materials[zone]=_new_material(fem,spec)
+            opt=fem.NewMaterialOptions()
+            try:
+                opt.MaterialInherited=False
+                opt.Material=materials[zone]
+                t.SetPhysicalMaterialPropertyValue(k,opt)
+            finally:
+                opt.Dispose()
+        opt=t.GetPhysicalMaterialPropertyValue(k)
+        try:
+            if opt.MaterialInherited or opt.Material is None or opt.Material.Name!=spec['name']:
+                raise RuntimeError(zone+' 재질 연결 확인 실패')
+            for field in _SI:
+                _thermal_scalar(fem,opt.Material.GetPropTable(),field,spec[field],False)
+        finally:
+            opt.Dispose()
+        for field in ('t','alpha','epsilon'):
+            _thermal_scalar(fem,fields[field][0],field,spec[field],write)
+    report.row('물성 확인',str(specs))
+
+
+def _publish_properties(session,slot,ip,master,plan,report,values):
+    import shutil
+    specs=_material_specs(values,len(plan['grid'].blocks)>1)
+    path=slot.path
+    backup=path+'.'+uuid.uuid4().hex+'.before-properties.bak'
+    saved=False
+    if _result_version(path)!=slot.written:
+        raise RuntimeError('물성 입력 중 FEM이 변경되었습니다.')
+    with open(path,'rb') as src,open(backup,'xb') as dst:
+        shutil.copyfileobj(src,dst)
+    if sha(path)!=sha(backup):
+        raise RuntimeError('물성 적용 전 FEM 백업 확인 실패')
+    try:
+        fem=slot.doc
+        _assign_shells(fem,plan,specs,True,report)
+        fem.BaseFEModel.UpdateFemodel()
+        verify_mesh(fem,plan['sf'],plan,report,True)
+        _assign_shells(fem,plan,specs,False,report)
+        report.stage('물성 적용 FEM 저장')
+        saved=True
+        slot.save(session)
+        fem=slot.reopen(session,report,session.Parts.OpenBaseDisplay)
+        activate_fem(session,plan['sf'],fem,ip,master,report)
+        check_solids(fem,plan['bodies'])
+        verify_mesh(fem,plan['sf'],plan,report,True)
+        _assign_shells(fem,plan,specs,False,report)
+    except Exception:
+        report.warn('물성 적용 실패 · 검증된 메시 백업 '+backup)
+        slot.close()
+        if saved and _by_path(session,path) is None and _result_version(path)==slot.written:
+            os.replace(backup,path)
+            report.warnings[-1]='물성 적용 실패 · 기존 메시 복원 '+path
+        raise
+    try:
+        os.remove(backup)
+    except OSError:
+        report.warn('백업 보관 '+backup)
 
 
 # ---------- Transaction boundaries ----------
@@ -5541,7 +5818,7 @@ def confirm_cad(job,report,grid,plan,bodies,info):
     lines.extend(report.warnings)
     lines+=['','승인하고 '+os.path.basename(job['fem'])+'을 생성하시겠습니까?',
             '아니요를 누르면 새 PRT만 저장합니다. 다음 실행 시 원본부터 다시 계산합니다.',
-            '예상 수량입니다. Thermal 셸 물성과 재질은 NX에서 지정하세요.']
+            '예상 수량입니다. Thermal 열해석 경계조건을 확인하세요.']
     return message('\n'.join(lines),0x124,TITLE+'  |  CAD 승인')==6
 
 
@@ -5746,7 +6023,19 @@ def _run_design(session,uf,model,source,ipath,final,report):
         cad.accepted=True
         report.saved_ip=ipath
         report.stage('CAD 사용자 승인 대기')
-        approved=viewer.approve(grid,plan) if viewer else confirm_cad(job,report,grid,plan,bodies,info)
+        tabs=getattr(report,'tabs',False) is True
+        if tabs:
+            viewer.meta.update(info=info,ip=ipath,foot=len(grid.blocks)-1,
+                               elements=len(plan['elements']),nodes=len(plan['points']))
+            choice=viewer.event('review',True)
+            if choice['action'] not in ('approve','cad'):
+                raise StopRequested('취소')
+            approved=choice['action']=='approve'
+            job['size']=float(choice.get('size',0))
+            if approved and job['size']:
+                plan=plan_mesh(grid,job['size'],report)
+        else:
+            approved=viewer.approve(grid,plan) if viewer else confirm_cad(job,report,grid,plan,bodies,info)
         if not approved:
             return dict(state='cad',ip=ipath,message='Master 연결을 유지한 DUMMY PRT만 저장했습니다.')
         file_unchanged(source,initial)
@@ -5780,7 +6069,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             mesh.written=_result_version(final)
             sync_solids(fem,bodies)
             report.stage('본체 6면·Foot 밑면 공유 절점 2D QUAD4 생성')
-            plan.update(sf=sf,grid=grid,bodies=bodies,size=job['size'],session=session)
+            plan.update(sf=sf,grid=grid,bodies=bodies,size=job['size'],session=session,tabs=tabs)
             write_mesh(fem,plan,report)
             report.stage('2D FEM 저장 전 DUMMY 및 동기화 바디 검사')
             activate_fem(session,sf,fem,ip,master,report)
@@ -5800,13 +6089,25 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.5.3 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.6.0 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
         cad.accepted=mesh.accepted=True
+        status='물성 미적용'
+        if tabs:
+            viewer.meta.update(fem=final,size=plan['size'],elements=plan['actual'][0],
+                               nodes=plan['actual'][1],mates=plan['mates'])
+            reply=viewer.event('properties',True)
+            if reply.get('action')=='apply':
+                file_unchanged(source,initial)
+                file_unchanged(ipath,old_ip)
+                _publish_properties(session,mesh,ip,master,plan,report,reply['values'])
+                file_unchanged(source,initial)
+                file_unchanged(ipath,old_ip)
+                status='물성 저장 및 재검증 완료'
         return dict(state='ok',ip=ipath,fem=final,
-            message=os.path.basename(final)+'\n'+('목표 %.8g mm · '%plan['size'])+'Space Systems Thermal · QUAD4 %d개 · 절점 %d개 · Foot 공유 모서리 %d개 · MeshMate %d개\n셸 물성과 재질은 NX에서 지정하세요.'%(
+            message=status+'\n'+os.path.basename(final)+'\n'+('목표 %.8g mm · '%plan['size'])+'Space Systems Thermal · QUAD4 %d개 · 절점 %d개 · Foot 공유 모서리 %d개 · MeshMate %d개\n열해석 경계조건을 확인하세요.'%(
                 plan['actual']+(plan['mates'],)))
     finally:
         # Only exact new output paths are owned. Inputs stay in their session.
@@ -5892,6 +6193,7 @@ def main():
                 return
         report=ModuleLog(path,src)
         if path and request.get("review")==1:
+            report.tabs=request.get('tabs')==1
             report.viewer=LiveReview(report,src)
             report.viewer.input_path(src)
         import NXOpen
