@@ -11,9 +11,9 @@ using System.Globalization;
 using System.Web.Script.Serialization;
 using System.Collections.Generic;
 using D=System.Collections.Generic.Dictionary<string,object>;
-[assembly:AssemblyTitle("NX Module 4.6.0")]
-[assembly:AssemblyVersion("4.6.0.0")]
-[assembly:AssemblyFileVersion("4.6.0.0")]
+[assembly:AssemblyTitle("NX Module 4.6.1")]
+[assembly:AssemblyVersion("4.6.1.0")]
+[assembly:AssemblyFileVersion("4.6.1.0")]
 
 static class Bridge {
     public static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=16000000};
@@ -110,11 +110,11 @@ class Desk:Form {
         if(last!=msg){trace.AppendText(msg+Environment.NewLine);last=msg;}
     }
     public Desk(string arg){
-        Text="NX Module 4.6.0   |   Space Systems Thermal";Font=new Font("Malgun Gothic",10);
+        Text="NX Module 4.6.1   |   Space Systems Thermal";Font=new Font("Malgun Gothic",10);
         AutoScaleMode=AutoScaleMode.None; BackColor=Color.FromArgb(239,244,248);
         ClientSize=new Size(1040,735);MinimumSize=new Size(800,600);AutoScroll=true;
         StartPosition=FormStartPosition.CenterScreen;
-        L(this,"NX MODULE    /    4.6.0",20,12,200,35,true);
+        L(this,"NX MODULE    /    4.6.1",20,12,200,35,true);
         Put(this,src,222,17,538,28).ReadOnly=true;
         browse=B(this,"PRT 열기",771,11,110,Pick,true);
         B(this,"입력 초기화",890,11,128,Reset);

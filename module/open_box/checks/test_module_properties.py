@@ -82,6 +82,59 @@ class TestCards(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'불일치'):
             nx._assign_shells(self.fem,self.plan,self.spec,False,self.log)
 
+    def test_commit_hides_meshed_faces_from_polygon_scan(self):
+        # Simulate the post-commit polygon set losing the upper BOX faces.
+        c=self.case
+        self.plan['size']=453.609
+        c.builder.PropertyTable.GetBaseScalarWithDataPropertyValue=lambda k:(453.609,'mm')
+        top=self.plan['grid'].blocks[0][2][2]
+        def commit():
+            if len(self.selections)==1:
+                for tags in c.tags.values():
+                    tags[:]=[t for t in tags if not all(abs(nx.project(p,c.grid.axes)[2]-top)<nx.EPS
+                             for edge in c.boundaries[t] for p in c.edges[edge])]
+            return [1]
+        c.builder.CommitMesh.side_effect=commit
+        with patch.object(nx,'_skin_faces',wraps=nx._skin_faces) as scan:
+            c.run_mesh()
+            scan.assert_called_once()
+        self.assertEqual([len(s) for s in self.selections],[46,4])
+        self.assertEqual(self.plan['actual'],(342,354,8))
+        nx._assign_shells(self.fem,self.plan,self.spec,True,self.log)
+        nx.verify_mesh(self.fem,None,self.plan,self.log,True)
+        nx._assign_shells(self.fem,self.plan,self.spec,False,self.log)
+
+    def test_auto_retry_gets_fresh_faces_once_per_trial(self):
+        c=self.case
+        sizes,session=c.auto_fixture(13.7)
+        fe=c.fem.BaseFEModel
+        counts=[]
+        def undo(*args):
+            fe.FeelementLabelMap.NumElements=0
+            for tag,face in list(c.faces.items()):
+                c.faces[tag]=NS(Tag=tag,cad=face.cad)
+        session.UndoToMark.side_effect=undo
+        commit=c.builder.CommitMesh.side_effect
+        def checked():
+            for face in c.builder.SelectionList:
+                self.assertIs(c.faces[face.Tag],face)
+            counts.append(len(c.builder.SelectionList))
+            return commit()
+        c.builder.CommitMesh.side_effect=checked
+        with patch.object(nx,'_skin_faces',wraps=nx._skin_faces) as scan:
+            c.run_mesh()
+            self.assertEqual(scan.call_count*2,len(sizes))
+            self.assertGreater(scan.call_count,1)
+            self.assertEqual(counts,[46,4]*scan.call_count)
+        nx.verify_mesh(self.fem,None,self.plan,self.log,True)
+
+    def test_missing_foot_elements_still_fail(self):
+        c=self.case
+        box_count=c.plan['regions'].count('BOX')
+        c.fem.BaseFEModel.FeelementLabelMap.NumElements=box_count
+        with self.assertRaisesRegex(RuntimeError,'면적 불일치'):
+            c.run_mesh()
+
     def test_forbid_shared_card(self):
         self.case.run_mesh()
         self.foot.MeshCollector=NS(Tag=2,ElementPropertyTable=self.box.MeshCollector.ElementPropertyTable)

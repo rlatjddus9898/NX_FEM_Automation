@@ -10,7 +10,7 @@ from update_reference import HEADER, sha
 
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE=ROOT/'source'/'NX_Module.py'
-VERSION='4.6.0'
+VERSION='4.6.1'
 FILENAME='NX_Module_'+VERSION+'.exe'
 ALIAS='NX_Module_37.exe'
 

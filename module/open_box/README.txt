@@ -1,4 +1,4 @@
-﻿NX Module 4.6.0  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
+﻿NX Module 4.6.1  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
 
 Windows 64비트, .NET Framework 4.8 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 유지합니다.
 
@@ -29,7 +29,9 @@ Thermal FEM
   PropertyTable에 목표 크기를 설정해 CommitMesh로 생성합니다.
 • 승인 전 수량은 예상치입니다. 저장 전과 다시 열었을 때 솔버, 단위, MeshMate 수,
   4절점 사각형, 면별 면적과 공통 절점을 확인합니다. 실제 수량은 완료 메시지를 확인하세요.
-• EXE에서는 본체와 Foot을 각각 CommitMesh 처리하고 공통 절점을 검증합니다.
+• 4.6.1은 크기 시험마다 첫 CommitMesh 전에 본체와 Foot 대상 면을 한 번에 선택합니다.
+  본체와 Foot은 별도로 CommitMesh 처리한 뒤 FE 모델을 한 번 갱신합니다.
+  요소별 면적 합계와 공통 절점을 검사합니다. 원복 후에는 대상 면을 다시 선택합니다.
   같은 Collector를 쓸 경우 물성 적용 시 복제 후 Foot 메시를 옮깁니다. 서로 다른 영역이
   하나의 물성 카드를 공유하면 저장을 중단해 한쪽 설정이 반대쪽을 덮어쓰지 않게 합니다.
   열해석 경계조건은 NX에서 지정하세요.
@@ -107,7 +109,7 @@ Thermal FEM
   이상화, FEM 저장과 재열기 검증이 끝난 후 원래 NX 검색 설정을 복원합니다.
 
 실행 및 결과 확인
-1. NX_Module_4.6.0.exe에 원본 PRT를 끌어 놓거나 [PRT 열기]로 선택합니다.
+1. NX_Module_4.6.1.exe에 원본 PRT를 끌어 놓거나 [PRT 열기]로 선택합니다.
    NX 위치를 물으면 NXBIN의 run_journal.exe를 지정합니다.
 2. [이상화]에서 해당 Box를 선택하고 [외곽 만들기]를 누릅니다. 원본과 DUMMY는
    드래그로 회전, 휠로 확대, 더블클릭으로 화면 맞춤이 가능합니다.
@@ -158,9 +160,9 @@ test_quad_api.py는 모의 NX 환경에서 전체 처리와 요소 저장을 확
 
 개발
 source/Module.cs는 Windows Forms 실행기, source/NX_Module.py는 내장 저널입니다.
-NX_Module_37.exe는 4.6.0과 같은 호환 파일입니다. 저널 직접 실행에는 탭이 없습니다.
+NX_Module_37.exe는 4.6.1과 같은 호환 파일입니다. 저널 직접 실행에는 탭이 없습니다.
 .NET Framework 컴파일러 csc 또는 Mono mcs를 PATH에 두거나 CSC 환경 변수에 경로를 지정합니다.
   python tools/build.py build
   python tools/build.py verify
   python -B -m unittest discover -s checks -v
-  NX_Module_4.6.0.exe --self-test
+  NX_Module_4.6.1.exe --self-test

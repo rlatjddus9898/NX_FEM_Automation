@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.6.0 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.6.1 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
-Run NX_Module_4.6.0.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.6.1.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -741,7 +741,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.6.0  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.6.1  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1373,7 +1373,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.6.0'
+TITLE = 'NX Module 4.6.1'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -5179,25 +5179,30 @@ def _trial_mesh(fem,plan,report,size):
     except Exception as exc:
         raise _SkinError('CAE 외곽 조회 · '+one_line(exc)) from exc
     report.row('CAE 외곽면','%d개 · 본체 6방향 및 Foot 밑면'%len(faces))
+    # Freeze both selections before the first CommitMesh. Once a region
+    # is meshed, NX may omit its faces in subsequent polygon queries.
+    # Undo invalidates handles, so never reuse a selection across trials.
     if plan.get('tabs'):
-        for key in ('BOX','FOOT'):
-            if key=='FOOT' and len(plan['grid'].blocks)>1:
-                faces=_skin_faces(fem,plan['sf'],plan)
-            subset=[face for face in faces if plan['face_groups'][face.Tag]==key]
-            if subset:
-                report.row('2D 영역',key+' · '+str(len(subset)))
-                _commit_skin(fem,subset,size,report)
-                fe.UpdateFemodel()
+        groups={'BOX':[],'FOOT':[]}
+        for face in faces:
+            groups[plan['face_groups'][face.Tag]].append(face)
+        if not groups['BOX'] or (len(plan['grid'].blocks)>1 and not groups['FOOT']):
+            raise _SkinError('메시 생성 전 본체 또는 Foot 선택 누락')
+        report.row('생성 전 선택','본체 %d면 · Foot 밑면 %d면'%(
+            len(groups['BOX']),len(groups['FOOT'])))
     else:
-        _commit_skin(fem,faces,size,report)
+        groups={'외곽':faces}
+    for key,subset in groups.items():
+        if subset:
+            _commit_skin(fem,subset,size,report,key)
     report.stage('2D QUAD4 · FE 갱신 및 전체 요소 검사')
     fe.UpdateFemodel()
     verify_mesh(fem,plan["sf"],plan,report,False)
 
 
-def _commit_skin(fem,faces,size,report):
+def _commit_skin(fem,faces,size,report,zone):
     fe=fem.BaseFEModel
-    report.stage('2D QUAD4 · 면 선택 및 크기 속성 설정 · %.10g mm'%size)
+    report.stage('%s · 2D QUAD4 · 면 선택 및 크기 설정 · %.10g mm'%(zone,size))
     b=fe.MeshManager.CreateMesh2dBuilder(None)
     try:
         for face in faces:
@@ -5210,7 +5215,7 @@ def _commit_skin(fem,faces,size,report):
             raise
         except Exception as exc:
             raise _QuadConfigError('2D 설정 · '+one_line(exc)) from exc
-        report.stage('2D QUAD4 · Validate 및 CommitMesh · %.10g mm'%size)
+        report.stage('%s · 2D QUAD4 · Validate 및 CommitMesh · %.10g mm'%(zone,size))
         try:
             valid=b.Validate()
         except Exception as exc:
@@ -6089,7 +6094,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.6.0 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.6.1 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
