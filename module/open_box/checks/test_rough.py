@@ -278,14 +278,20 @@ class TestRoughEnvelope(unittest.TestCase):
         ui = nx.LiveReview.__new__(nx.LiveReview)
         ui.report = nx.ModuleLog('', 'test.prt')
         ui.meta = {'candidates': [{'ids': [0]}]}
-        reply = dict(action='start', index=0, size=8, step_mm=2.25, pocket_mm=3.25)
+        reply = dict(action='start', index=0, size=8, step_mm=1., pocket_mm=3.25)
         ui.event = lambda name, wait: reply
         job = {}
         self.assertEqual(ui.choose(['test'], job, False), 'test')
         self.assertEqual(job,dict(size=8.))
-        reply.update(step_mm=16.,pocket_mm=1.)
+        reply.update(step_mm=0.,pocket_mm=1.)
         self.assertEqual(ui.choose(['test'],job,False),'test')
-        self.assertEqual(job,dict(size=8.))
+        self.assertEqual(job,dict(size=0.))
+        reply.update(step_mm=2.)
+        with self.assertRaises(ValueError):
+            ui.choose(['test'],job,False)
+        reply.update(step_mm=1.,size=11.)
+        self.assertEqual(ui.choose(['test'],job,False),'test')
+        self.assertEqual(job,dict(size=11.))
         for invalid in (-1., math.nan, math.inf):
             reply['size'] = invalid
             with self.assertRaises(ValueError):

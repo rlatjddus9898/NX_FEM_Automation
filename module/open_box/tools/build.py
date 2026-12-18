@@ -38,7 +38,7 @@ def packed_source():
             if i not in protected:
                 body = raw.lstrip(b' ')
                 n = len(raw) - len(body)
-                lines[i-1] = b' ' * (n//4*2 + n%4) + body
+                lines[i-1] = b' ' * (n//4 + n%4) + body
     code = b'\n'.join(lines)
     if len(code) > SIZE:
         raise ValueError('Journal exceeds launcher capacity by %d bytes' % (len(code) - SIZE))
@@ -63,7 +63,7 @@ def verify():
     if ((ROOT / ALIAS).read_bytes() != data or journal(data) != packed_source()
             or FILENAME.encode('utf-16le') not in launcher or TITLE.encode() not in launcher
             or b'HEXA8' in launcher or launcher.count('CAD 체적'.encode()) != 2
-            or any(label.encode() not in launcher for label in ('미사용 1','미사용 2','Thermal · 셸 물성은 NX에서'))):
+            or any(label.encode() not in launcher for label in ('수동=1','미사용 2','0 자동 최대 / 1 수동'))):
         raise ValueError('Release, alias, version or journal mismatch')
     expected = ''.join(sha(data) + '  ' + name + '\n' for name in (FILENAME, ALIAS))
     if (ROOT / 'SHA256SUMS').read_text() != expected:

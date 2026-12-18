@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.4.1 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.5.0 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
-Run NX_Module_4.4.1.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.5.0.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -738,7 +738,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.4.1  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.5.0  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1370,7 +1370,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.4.1'
+TITLE = 'NX Module 4.5.0'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1604,7 +1604,7 @@ def settings_dialog(candidates,job):
     label(10,9,376,os.path.basename(job['input'])+'    →    '+os.path.basename(job['ip'])+'    +    '+os.path.basename(job['fem']))
     label(10,27,365,'Box를 선택하세요. 같은 부품도 조립 위치별로 구분됩니다.')
     add(0x83,100,10,42,370,85,'',0x00b10101,0x200)
-    fields=[('size',101,10,135,105,'목표 요소 크기 (mm)',8.0)]
+    fields=[('size',101,10,135,300,'목표 요소 크기 (mm) · 0은 자동 최대',0.0)]
     for key,no,x,y,width,txt,default in fields:
         label(x,y,width,txt)
         add(0x81,no,x,y+13,77,15,'%g'%job.get(key,default),0x10080,0x200)
@@ -1647,7 +1647,7 @@ def settings_dialog(candidates,job):
                     read(hwnd,no,b,len(b))
                     try:
                         val=float(b.value.replace(',','.'))
-                        if not math.isfinite(val) or val<0 or (key=='size' and val<=0):
+                        if not math.isfinite(val) or val<0:
                             raise ValueError
                     except ValueError:
                         message(txt+' 값을 확인하세요.',48)
@@ -2783,7 +2783,10 @@ class LiveReview(object):
         size=float(reply['size'])
         if not math.isfinite(size) or size<=0:
             raise ValueError('목표 요소 크기를 확인하세요.')
-        job['size']=size
+        mode=float(reply.get('step_mm',0))
+        if mode not in (0,1):
+            raise ValueError('수동=1 칸에 자동 최대는 0, 수동은 1을 입력하세요.')
+        job['size']=size if mode else 0.
         if not resume:
             # Legacy numeric fields are inactive in the Thermal workflow.
             job.pop('wall_mm',None)
@@ -4959,9 +4962,77 @@ def write_mesh(fem,plan,report):
         raise RuntimeError('Split 솔리드와 CAE Body 불일치')
     report.stage('Mesh Mating · Glue Coincident')
     plan['mates']=_mate(fe,bodies)
+    report.row('Mesh Mating','%d개'%plan['mates'])
+    if plan['size']:
+        _trial_mesh(fem,plan,report,plan['size'])
+    else:
+        _largest_mesh(fem,plan,report)
+    report.row('채택한 QUAD4 목표 크기','%.10g mm'%plan['size'])
+
+
+def _upper_size(grid):
+    return max(math.dist(lo,hi) for _,lo,hi in _split_paths(grid))
+
+
+def _largest_mesh(fem,plan,report):
+    session=plan['session']
+    fe=fem.BaseFEModel
+    def trial(size,keep=False):
+        mark=session.SetUndoMark(NXOpen.Session.MarkVisibility.Invisible,'Module QUAD4')
+        accepted=False
+        try:
+            try:
+                _trial_mesh(fem,plan,report,size)
+            except (StopRequested,AttributeError,TypeError,MemoryError):
+                raise
+            except Exception as exc:
+                report.row('QUAD4 실패','%.10g mm · %s'%(size,one_line(exc)))
+                if size<=minimum or keep and size!=upper:
+                    raise
+                return False
+            accepted=keep
+            report.row('QUAD4 통과','%.10g mm'%size)
+            return True
+        finally:
+            try:
+                if not accepted:
+                    session.UndoToMark(mark,None)
+                    fe.UpdateFemodel()
+                    plan.pop('actual',None)
+                    cells=fe.FeelementLabelMap
+                    try:
+                        if cells.NumElements or _mate_count(fe)!=plan['mates']:
+                            raise RuntimeError('QUAD4 시험 후 원복 실패 · 요소 또는 Mesh Mating 확인')
+                    finally:
+                        cells.Dispose()
+            finally:
+                session.DeleteUndoMark(mark,None)
+
+    upper=_upper_size(plan['grid'])
+    minimum=upper/1024.
+    if trial(upper,True):
+        return
+    high=upper
+    low=high*.5
+    while not trial(low):
+        high=low
+        low*=.5
+    for _ in range(12):
+        if high-low<=max(.001,low*.0005):
+            break
+        mid=(high+low)*.5
+        if trial(mid):
+            low=mid
+        else:
+            high=mid
+    trial(low,True)
+
+
+def _trial_mesh(fem,plan,report,size):
+    plan['size']=size
+    fe=fem.BaseFEModel
     faces=_skin_faces(fem,plan['sf'],plan)
-    report.row('Mesh Mating','%d개 · CAE 대상 면 %d개'%(plan['mates'],len(faces)))
-    report.stage('Space Systems Thermal · 2D QUAD4 CommitMesh')
+    report.stage('Space Systems Thermal · 2D QUAD4 CommitMesh · %.10g mm'%size)
     b=fe.MeshManager.CreateMesh2dBuilder(None)
     try:
         for face in faces:
@@ -4974,6 +5045,7 @@ def write_mesh(fem,plan,report):
     finally:
         b.Destroy()
     fe.UpdateFemodel()
+    verify_mesh(fem,plan["sf"],plan,report,False)
 
 
 def verify_mesh(fem,sf,plan,report,full):
@@ -5344,7 +5416,7 @@ def run_module(session,uf,model,src,report):
 
 
 def _run_design(session,uf,model,source,ipath,final,report):
-    job=dict(input=source,reference_dir=report.reference_dir,ip=ipath,fem=final,size=8.)
+    job=dict(input=source,reference_dir=report.reference_dir,ip=ipath,fem=final,size=0.)
     sf=uf.Sf
     viewer=getattr(report,'viewer',None)
     initial=sha(source)
@@ -5382,7 +5454,8 @@ def _run_design(session,uf,model,source,ipath,final,report):
             info+='\n참조 미해결 %d종 제외 · 선택한 Box만 처리'%len(report.unresolved)
         report.row('외곽 재구성',note)
         report.stage('CAD 생성 전 2D QUAD4 접합선 검사')
-        plan_mesh(grid,job['size'],report)
+        target=job['size'] or _upper_size(grid)
+        plan_mesh(grid,target,report)
         report.stage('원본 ASSY와 연결된 DUMMY 준비')
         file_unchanged(source,initial)
         ip=_new_linked_dummy(session,sf,master,root_solids,cad,report)
@@ -5413,7 +5486,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
         if viewer:
             viewer.after(ip,uf,bodies,info)
         report.stage('저장된 DUMMY에서 최종 2D 메시 계획 수립')
-        plan=plan_mesh(grid,job['size'],report)
+        plan=plan_mesh(grid,job['size'] or _upper_size(grid),report)
         cad.accepted=True
         report.saved_ip=ipath
         report.stage('CAD 사용자 승인 대기')
@@ -5435,9 +5508,8 @@ def _run_design(session,uf,model,source,ipath,final,report):
             mesh.written=_result_version(final)
             sync_solids(fem,bodies)
             report.stage('본체 6면·Foot 밑면 공유 절점 2D QUAD4 생성')
-            plan.update(sf=sf,grid=grid,bodies=bodies,size=job['size'])
+            plan.update(sf=sf,grid=grid,bodies=bodies,size=job['size'],session=session)
             write_mesh(fem,plan,report)
-            verify_mesh(fem,sf,plan,report,False)
             file_unchanged(source,initial)
             file_unchanged(ipath,old_ip)
             report.stage('2D FEM 저장 · DUMMY 및 원본 저장 안 함')
@@ -5453,13 +5525,13 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.4.1 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.5.0 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
         cad.accepted=mesh.accepted=True
         return dict(state='ok',ip=ipath,fem=final,
-            message='Space Systems Thermal · QUAD4 %d개 · 절점 %d개 · Foot 공유 모서리 %d개 · MeshMate %d개\n셸 물성과 재질은 NX에서 지정하세요.'%(
+            message=('목표 %.8g mm · '%plan['size'])+'Space Systems Thermal · QUAD4 %d개 · 절점 %d개 · Foot 공유 모서리 %d개 · MeshMate %d개\n셸 물성과 재질은 NX에서 지정하세요.'%(
                 plan['actual']+(plan['mates'],)))
     finally:
         # Only exact new output paths are owned. Inputs stay in their session.

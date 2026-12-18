@@ -176,3 +176,67 @@ class Thermal(unittest.TestCase):
                                             for j,(x,y) in enumerate([(-16,0),(0,0),(0,12),(-16,12)])]
         with self.assertRaisesRegex(RuntimeError,'Foot'):
             nx.verify_mesh(self.fem,None,self.plan,self.report,True)
+
+    def auto_fixture(self,limit):
+        nx.NXOpen.Session=NS(MarkVisibility=NS(Invisible=0))
+        fe=self.fem.BaseFEModel
+        labels=fe.FeelementLabelMap
+        labels.NumElements=0
+        session=Mock()
+        session.UndoToMark.side_effect=lambda *args:setattr(labels,'NumElements',0)
+        self.plan.update(size=0.,session=session)
+        sizes=[]
+        def commit():
+            size=self.plan['size']
+            sizes.append(size)
+            labels.NumElements=len(self.cells)
+            self.cells[2].Shape='Tri' if size>limit else 'Quad'
+            return [1]
+        self.builder.CommitMesh.side_effect=commit
+        self.builder.PropertyTable.GetBaseScalarWithDataPropertyValue=lambda k:(self.plan['size'],'mm')
+        def builder(_):
+            self.builder.SelectionList=Selection()
+            return self.builder
+        fe.MeshManager.CreateMesh2dBuilder=builder
+        return sizes,session
+
+    def test_auto_upper_accepted_once(self):
+        sizes,s=self.auto_fixture(float('inf'))
+        nx.write_mesh(self.fem,self.plan,self.report)
+        self.assertEqual(sizes,[nx._upper_size(self.grid)])
+        s.UndoToMark.assert_not_called()
+        s.DeleteUndoMark.assert_called_once()
+
+    def test_auto_triangle_rejected_then_refine_and_rebuild(self):
+        sizes,s=self.auto_fixture(13.7)
+        nx.write_mesh(self.fem,self.plan,self.report)
+        self.assertGreater(sizes[0],13.7)
+        self.assertEqual(sizes[-1],max(x for x in sizes[:-1] if x<=13.7))
+        self.assertAlmostEqual(sizes[-1],13.7,delta=.007)
+        self.assertEqual(s.UndoToMark.call_count,len(sizes)-1)
+        self.assertEqual(s.DeleteUndoMark.call_count,len(sizes))
+        self.mmc.CommitMmcsAndReturnStatus.assert_called_once()
+        nx.verify_mesh(self.fem,None,self.plan,self.report,True)
+
+    def test_auto_exhaustion_cleans_all_trials(self):
+        sizes,s=self.auto_fixture(0)
+        with self.assertRaisesRegex(RuntimeError,'QUAD4'):
+            nx.write_mesh(self.fem,self.plan,self.report)
+        self.assertEqual(len(sizes),11)
+        self.assertEqual(s.UndoToMark.call_count,11)
+        self.assertEqual(self.fem.BaseFEModel.FeelementLabelMap.NumElements,0)
+
+    def test_auto_does_not_stack_trials(self):
+        sizes,s=self.auto_fixture(0)
+        s.UndoToMark.side_effect=None
+        with self.assertRaisesRegex(RuntimeError,'원복'):
+            nx.write_mesh(self.fem,self.plan,self.report)
+        self.assertEqual(len(sizes),1)
+
+    def test_manual_never_retries(self):
+        sizes,s=self.auto_fixture(5.)
+        self.plan['size']=8.
+        with self.assertRaisesRegex(RuntimeError,'QUAD4'):
+            nx.write_mesh(self.fem,self.plan,self.report)
+        self.assertEqual(sizes,[8.])
+        s.SetUndoMark.assert_not_called()
