@@ -332,3 +332,118 @@ class Thermal(unittest.TestCase):
         sf.BodyAskFaces.assert_called_once()
         session.UndoToMark.assert_called_once()
         self.builder.CommitMesh.assert_not_called()
+
+    def test_nx_quad_overall_edge_size(self):
+        names=['automatic size option bool','quad mesh overall edge size',
+               'mesh size variation','successful element size','element size on cylinder height',
+               'split poor quads bool','midnodes','automatic sizing bool','element size']
+        calls=[]
+        def put(key,x,u):
+            if not isinstance(x,str):
+                raise TypeError('expected string')
+            calls.append((key,float(x),u))
+        table=self.builder.PropertyTable
+        table.GetPropertyCount=lambda:len(names)
+        table.GetPropertyNameByIndex=names.__getitem__
+        table.SetBooleanPropertyValue=lambda k,v:calls.append((k,v))
+        table.SetIntegerPropertyValue=lambda k,v:calls.append((k,v))
+        table.GetBasePropertyType=lambda k:'Integer' if k in ('midnodes','automatic sizing bool') else 'Boolean'
+        table.SetBaseScalarWithDataPropertyValue=put
+        table.GetBaseScalarWithDataPropertyValue=lambda k:calls[-1][1:]
+        self.run_mesh()
+        self.assertEqual(calls[-1],(names[1],8.,'mm'))
+        self.assertCountEqual(calls[:-1],[(names[0],False),(names[5],False),(names[6],0),(names[7],0)])
+
+    def test_nx_quad_size_only(self):
+        table=self.builder.PropertyTable
+        table.GetPropertyNameByIndex=lambda i:'quad mesh overall edge size'
+        self.run_mesh()
+        table.SetBaseScalarWithDataPropertyValue.assert_called_once_with('quad mesh overall edge size',8.,'mm')
+
+    def test_no_guess_from_output_or_local_size(self):
+        sizes,s=self.auto_fixture(100.)
+        self.builder.PropertyTable.GetPropertyNameByIndex=lambda i:'successful element size'
+        with self.assertRaisesRegex(RuntimeError,'successful element size'):
+            self.run_mesh()
+        s.SetUndoMark.assert_called_once()
+        self.builder.CommitMesh.assert_not_called()
+
+    def test_mismatching_size_unit(self):
+        self.builder.PropertyTable.GetBaseScalarWithDataPropertyValue=lambda k:(8.,'inch')
+        with self.assertRaisesRegex(RuntimeError,'단위'):
+            self.run_mesh()
+        self.builder.CommitMesh.assert_not_called()
+
+    def test_commit_missing_or_invalid_entry(self):
+        self.builder.CommitMesh.return_value=[None]
+        with self.assertRaisesRegex(RuntimeError,'누락'):
+            self.run_mesh()
+
+    def test_invalid_mesh_property(self):
+        self.builder.CommitMesh.return_value=[NS(IsValid=False)]
+        with self.assertRaisesRegex(RuntimeError,'유효'):
+            self.run_mesh()
+
+    def test_invalid_element_label(self):
+        self.fem.BaseFEModel.FeelementLabelMap.AskNextElementLabel=lambda i:2
+        with self.assertRaisesRegex(RuntimeError,'요소 번호'):
+            self.run_mesh()
+
+    def test_reopen_detects_same_count_different_labels(self):
+        self.run_mesh()
+        nodes={n.Label:n for c in self.cells.values() for n in c.GetNodes()}
+        for node in nodes.values():
+            node.Label+=2000
+        with self.assertRaisesRegex(RuntimeError,'좌표 또는 요소 연결'):
+            nx.verify_mesh(self.fem,None,self.plan,self.report,True)
+
+    def test_nx_legacy_scalar_method(self):
+        table=self.builder.PropertyTable
+        table.GetPropertyNameByIndex=lambda i:'overall edge size'
+        table.SetBaseScalarWithDataPropertyValue=None
+        table.SetScalarWithDataPropertyValue=Mock()
+        table.GetScalarWithDataPropertyValue=lambda k:(8.,'mm')
+        self.run_mesh()
+        table.SetScalarWithDataPropertyValue.assert_called_once_with('overall edge size',8.,'mm')
+
+    def test_mating_quad_save_close_and_reopen(self):
+        import json
+        from test_workflow import Parts
+        parts=Parts()
+        session=NS(Parts=parts)
+        no=NS(FalseValue=False)
+        nx.NXOpen.BasePart=NS(Units=nx.NXOpen.BasePart.Units,SaveComponents=no,
+            CloseAfterSave=no,CloseWholeTree=no,CloseModified=NS(CloseModified=0))
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'box_i_thermal.fem'
+            fem=self.fem
+            fem.Tag=800
+            fem.FullPath=str(path)
+            fem.Close=lambda *_:parts.SetDisplay(None) or parts.remove(fem)
+            status=NS(NumberUnsavedParts=0,NumberUnsavedObjects=0,Dispose=Mock())
+            def save(components,close):
+                self.assertFalse(components or close)
+                rows=[[i,[[n.Label,*nx.as_xyz(n.Coordinates)] for n in cell.GetNodes()]]
+                      for i,cell in self.cells.items()]
+                path.write_text(json.dumps(rows))
+                return status
+            fem.Save=save
+            parts.SetDisplay(fem)
+            slot=nx._ResultSlot(str(path),'.bak')
+            slot.bind(fem,set())
+            self.builder.PropertyTable.GetPropertyNameByIndex=lambda i:'quad mesh overall edge size'
+            nx.write_mesh(fem,self.plan,self.report)
+            slot.save(session)
+            status.Dispose.assert_called_once()
+            def reopen(filename):
+                self.assertFalse(parts)
+                self.cells.clear()
+                for label,row in json.loads(Path(filename).read_text()):
+                    ns=[NS(Label=n,Coordinates=NS(X=x,Y=y,Z=z)) for n,x,y,z in row]
+                    self.cells[label]=NS(Label=label,Shape='Quad',GetNodes=lambda a=ns:a[1:]+a[:1])
+                fem.Tag=801
+                parts.SetDisplay(fem)
+                return fem,None
+            reopened=slot.reopen(session,self.report,reopen)
+            nx.verify_mesh(reopened,None,self.plan,self.report,True)
+            self.assertEqual(self.plan['actual'],(342,354,8))

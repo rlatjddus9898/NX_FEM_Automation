@@ -1,4 +1,4 @@
-"""Set NX Module 4.5.2 window captions and Windows file details, preserving layout."""
+"""Set NX Module 4.5.3 window captions and Windows file details, preserving layout."""
 import hashlib
 import struct
 
@@ -6,7 +6,7 @@ import struct
 # original unsigned e3659ab launcher, including the version-resource layout.
 BASE = 'e34a5f6bd1faac6722863b264421ff2aaa1196db176d44db2ad9f81e5809f709'
 START, SIZE = 2553920, 207861
-VERSION = '4.5.2'
+VERSION = '4.5.3'
 FILENAME = 'NX_Module_' + VERSION + '.exe'
 TITLE = 'NX Module ' + VERSION + ' | 2D QUAD4 FEM'
 

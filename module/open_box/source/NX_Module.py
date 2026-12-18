@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.5.2 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.5.3 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
-Run NX_Module_4.5.2.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.5.3.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -738,7 +738,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.5.2  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.5.3  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1370,7 +1370,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.5.2'
+TITLE = 'NX Module 4.5.3'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -4990,6 +4990,75 @@ def _skin_faces(fem,sf,plan):
     return list(selected.values())
 
 
+class _QuadConfigError(RuntimeError):
+    pass
+
+
+def _quad_size(fem,table,size,report):
+    def properties():
+        return {_key(k):k for k in (table.GetPropertyNameByIndex(i)
+                for i in range(table.GetPropertyCount())) if k}
+    keys=properties()
+    report.row('2D PropertyTable',', '.join(keys.values()))
+    kind=_read(table,'GetBasePropertyType')
+    for k in ('AUTOMATICELEMENTSIZEBOOL','AUTOMATICSIZEOPTIONBOOL','AUTOMATICSIZINGBOOL',
+              'AUTOMATICSIZEBOOL','USEAUTOMATICELEMENTSIZE','AUTOMATICELEMENTSIZEOPTIONBOOL',
+              'MESHINDIVIDUALFACESOPTIONBOOL','ALLOWTRIANGLESBOOL','SPLITPOORQUADSBOOL',
+              'MOVENODESOFFGEOMETRYBOOL','MIDNODES'):
+        if k not in keys:
+            continue
+        key=keys[k]
+        typ=''
+        if callable(kind):
+            try:
+                typ=_key(kind(key))
+            except Exception as exc:
+                if str(_read(exc,'ErrorCode'))!='3520035':
+                    raise
+        integer=typ.endswith('INTEGER') or (k=='MIDNODES' and not typ.endswith('BOOLEAN'))
+        setter=table.SetIntegerPropertyValue if integer else table.SetBooleanPropertyValue
+        setter(key,0 if integer else False)
+    # Options may change dependent properties. Never use a result, local
+    # cylinder length, variation, curvature limit or scale factor as size.
+    keys=properties()
+    names=('QUADMESHOVERALLEDGESIZE','OVERALLEDGESIZE','QUADMESHELEMENTSIZE',
+           'QUADMESHSIZE','2DMESHOVERALLEDGESIZE','ELEMENTSIZE','MESHSIZE',
+           'GLOBALELEMENTSIZE','GLOBALMESHSIZE','ELEMENTEDGELENGTH',
+           'SOURCEFACEELEMENTSIZE','SOURCEELEMENTSIZE','SOURCEFACEMESHSIZE',
+           'SOURCEMESHSIZE','SOURCEELEMENTEDGELENGTH','SOURCEMESHOVERALLEDGESIZE',
+           'SOURCEFACEOVERALLEDGESIZE')
+    key=next((keys[k] for k in names if k in keys),None)
+    if not key:
+        raise _QuadConfigError('2D 메시 크기 속성 없음 · '+str(list(keys.values())))
+    mm=fem.UnitCollection.GetBase('Length')
+    report.row('QUAD4 크기 설정','%s · %.12g mm'%(key,size))
+    for stem in ('BaseScalarWithData','ScalarWithData'):
+        put=_read(table,'Set'+stem+'PropertyValue')
+        get=_read(table,'Get'+stem+'PropertyValue')
+        if not callable(put) or not callable(get):
+            continue
+        try:
+            try:
+                put(key,float(size),mm)
+            except TypeError:
+                put(key,format(size,'.16g'),mm)
+            actual,units=get(key)
+            break
+        except Exception as exc:
+            if stem!='BaseScalarWithData' or not (isinstance(exc,TypeError) or str(_read(exc,'ErrorCode'))=='3520035'):
+                raise
+    else:
+        raise _QuadConfigError('NX 단위 포함 크기 설정 API 없음 · '+key)
+    if units is None or mm is None or (units!=mm and
+            not (_read(mm,'Tag') and _read(mm,'Tag')==_read(units,'Tag')) and
+            not (_read(mm,'TypeName') and _read(mm,'TypeName')==_read(units,'TypeName'))):
+        raise _QuadConfigError('2D 크기 단위 불일치 · '+key)
+    actual=float(actual)
+    if not math.isfinite(actual) or not math.isclose(actual,size,rel_tol=1.e-7,abs_tol=1.e-8):
+        raise _QuadConfigError('2D 크기 불일치 · %s 요청 %.12g / NX %.12g'%(key,size,actual))
+    report.row('QUAD4 크기 재확인','%.12g mm'%actual)
+
+
 def _quad_settings(fem,b,size,report):
     el=b.ElementType
     el.ElementDimension=_enum_group(NXOpen.CAE,'ElementTypeBuilder','ElementType').QuadShell
@@ -5009,18 +5078,7 @@ def _quad_settings(fem,b,size,report):
         raise RuntimeError('Thermal 선형 QUAD4 없음 · '+str(names))
     el.ElementTypeName=name
     el.DestinationCollector.AutomaticMode=True
-    table=b.PropertyTable
-    keys={_key(k):k for k in (table.GetPropertyNameByIndex(i) for i in range(table.GetPropertyCount()))}
-    for k in ('AUTOMATICELEMENTSIZEBOOL','AUTOMATICSIZEOPTIONBOOL','MESHINDIVIDUALFACESOPTIONBOOL',
-              'USEAUTOMATICELEMENTSIZE','AUTOMATICELEMENTSIZEOPTIONBOOL','ALLOWTRIANGLESBOOL'):
-        if k in keys:
-            table.SetBooleanPropertyValue(keys[k],False)
-    key=next((keys[k] for k in ('ELEMENTSIZE','MESHSIZE','GLOBALELEMENTSIZE') if k in keys),None)
-    if key is None:
-        raise RuntimeError('2D 메시 크기 속성 없음 · '+str(list(keys.values())))
-    table.SetBaseScalarWithDataPropertyValue(key,size,fem.UnitCollection.GetBase('Length'))
-    if abs(table.GetBaseScalarWithDataPropertyValue(key)[0]-size)>EPS:
-        raise RuntimeError('2D 메시 크기 불일치')
+    _quad_size(fem,b.PropertyTable,size,report)
 
 
 def write_mesh(fem,plan,report):
@@ -5058,7 +5116,7 @@ def _largest_mesh(fem,plan,report):
         try:
             try:
                 _trial_mesh(fem,plan,report,size)
-            except (StopRequested,_SkinError,AttributeError,TypeError,MemoryError):
+            except (StopRequested,_SkinError,_QuadConfigError,AttributeError,TypeError,MemoryError):
                 raise
             except Exception as exc:
                 if _storage_error(exc) or _name_collision(exc) or str(_read(exc,'ErrorCode'))=='3520035':
@@ -5116,14 +5174,20 @@ def _trial_mesh(fem,plan,report,size):
     except Exception as exc:
         raise _SkinError('CAE 외곽 조회 · '+one_line(exc)) from exc
     report.row('CAE 외곽면','%d개 · 본체 6방향 및 Foot 밑면'%len(faces))
-    report.stage('Space Systems Thermal · 2D QUAD4 CommitMesh · %.10g mm'%size)
+    report.stage('2D QUAD4 · 면 선택 및 크기 속성 설정 · %.10g mm'%size)
     b=fe.MeshManager.CreateMesh2dBuilder(None)
     try:
         for face in faces:
             b.SelectionList.Add(face)
-        _quad_settings(fem,b,plan['size'],report)
         if b.SelectionList.Size!=len(faces):
-            raise RuntimeError('Thermal 2D 대상 면 누락')
+            raise _SkinError('Thermal 2D 대상 면 누락')
+        try:
+            _quad_settings(fem,b,size,report)
+        except (StopRequested,MemoryError,_QuadConfigError):
+            raise
+        except Exception as exc:
+            raise _QuadConfigError('2D 설정 · '+one_line(exc)) from exc
+        report.stage('2D QUAD4 · Validate 및 CommitMesh · %.10g mm'%size)
         try:
             valid=b.Validate()
         except Exception as exc:
@@ -5133,10 +5197,29 @@ def _trial_mesh(fem,plan,report,size):
             valid=True
         if not valid:
             raise RuntimeError('Thermal 2D 대상 면 또는 Builder 검증 실패')
-        if not b.CommitMesh():
+        meshes=b.CommitMesh()
+        if not meshes:
             raise RuntimeError('Thermal 2D 메시 생성 결과 없음')
-    finally:
+        for mesh in meshes:
+            if mesh is None:
+                raise RuntimeError('CommitMesh 결과 일부 누락')
+            try:
+                valid=getattr(mesh,'IsValid',None)
+                if valid is not None and not (valid() if callable(valid) else valid):
+                    raise RuntimeError('CommitMesh 유효하지 않은 메시')
+            except Exception as exc:
+                if str(_read(exc,'ErrorCode'))!='3520035':
+                    raise
+                report.row('NX 3520035','Mesh.IsValid 미지원 · 전체 요소 검사')
+    except BaseException:
+        try:
+            b.Destroy()
+        except Exception as exc:
+            report.row('Builder 정리',one_line(exc))
+        raise
+    else:
         b.Destroy()
+    report.stage('2D QUAD4 · FE 갱신 및 전체 요소 검사')
     fe.UpdateFemodel()
     verify_mesh(fem,plan["sf"],plan,report,False)
 
@@ -5154,14 +5237,22 @@ def verify_mesh(fem,sf,plan,report,full):
     positions={}
     # Native labels and counts need not match the rectangular estimate.
     cells=fe.FeelementLabelMap
+    signature=hashlib.sha256()
     try:
         label=0
         for i in range(cells.NumElements):
             if i%1000==0:
                 pulse(report,'Thermal QUAD4 면과 연결 확인',i,cells.NumElements,'요소')
-            label=cells.AskNextElementLabel(label)
+            nxt=cells.AskNextElementLabel(label)
+            if nxt<=label:
+                raise _QuadConfigError('요소 번호 탐색 오류 · '+str(nxt))
+            label=nxt
             e=cells.GetElement(label)
+            if e is None or getattr(e,'Label',label)!=label:
+                raise _QuadConfigError('요소 번호 불일치 · '+str(label))
             ns=e.GetNodes()
+            if not ns or any(n is None for n in ns):
+                raise RuntimeError('요소 절점 누락 · '+str(label))
             if e.Shape!=_enum_group(NXOpen.CAE,'ElementTypes','Shape').Quad or len(ns)!=4:
                 raise RuntimeError('QUAD4 이외의 요소 · '+str(label))
             pts=[project(as_xyz(n.Coordinates),grid.axes) for n in ns]
@@ -5178,8 +5269,13 @@ def verify_mesh(fem,sf,plan,report,full):
                 raise RuntimeError('뒤틀리거나 퇴화한 요소 · '+str(label))
             areas[j]+=abs(sum(corners))/4.
             regions.append(f.region)
-            elems.append(tuple(n.Label for n in ns))
-            positions.update((n.Label,p) for n,p in zip(ns,pts))
+            q=tuple(n.Label for n in ns)
+            elems.append(q)
+            signature.update(struct.pack('<5q',label,*min(q[k:]+q[:k] for k in range(4))))
+            for node,point in zip(q,pts):
+                if node<=0 or (node in positions and math.dist(positions[node],point)>EPS):
+                    raise RuntimeError('공유 절점 번호 또는 좌표 불일치 · '+str(node))
+                positions[node]=point
     finally:
         cells.Dispose()
     for f,area in zip(plates,areas):
@@ -5195,6 +5291,11 @@ def verify_mesh(fem,sf,plan,report,full):
     counts=(len(elems),len(positions),len(joints))
     if full and counts!=plan['actual']:
         raise RuntimeError('재열기 후 요소·절점·접합부 개수 변경')
+    for label in sorted(positions):
+        signature.update(struct.pack('<q3q',label,*(round(v/EPS) for v in positions[label])))
+    if full and signature.digest()!=plan['mesh_hash']:
+        raise RuntimeError('재열기 후 절점 좌표 또는 요소 연결 변경')
+    plan['mesh_hash']=signature.digest()
     plan['actual']=counts
     report.row('Space Systems Thermal','QUAD4 %d · 절점 %d · 공통 모서리 %d'%counts)
 
@@ -5681,6 +5782,9 @@ def _run_design(session,uf,model,source,ipath,final,report):
             report.stage('본체 6면·Foot 밑면 공유 절점 2D QUAD4 생성')
             plan.update(sf=sf,grid=grid,bodies=bodies,size=job['size'],session=session)
             write_mesh(fem,plan,report)
+            report.stage('2D FEM 저장 전 DUMMY 및 동기화 바디 검사')
+            activate_fem(session,sf,fem,ip,master,report)
+            check_solids(fem,bodies)
             file_unchanged(source,initial)
             file_unchanged(ipath,old_ip)
             report.stage('2D FEM 저장 · DUMMY 및 원본 저장 안 함')
@@ -5696,7 +5800,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.5.2 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.5.3 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise

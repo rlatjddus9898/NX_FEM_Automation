@@ -1,4 +1,4 @@
-﻿NX Module 4.5.2  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
+﻿NX Module 4.5.3  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
 
 Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 유지합니다.
 
@@ -13,6 +13,10 @@ Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 
   본체 접합선에서 두 절점을 공유합니다. 본체보다 아래로 내려가 밑면이 본체에 닿지 않는
   받침은 이 방식으로 연결되지 않아 메시 연결 검사에서 중단될 수 있습니다.
 Thermal FEM
+• 4.5.3은 QUAD 전역 크기 속성 quad mesh overall edge size를 우선 적용합니다.
+  자동 크기 옵션을 먼저 설정하고 목표 크기와 단위를 다시 읽습니다. 크기 속성이 없으면
+  원본 폴더의 로그에 NX 속성 목록을 남깁니다. 속성 오류는 크기 탐색으로 반복하지 않습니다.
+  CommitMesh 결과와 요소 번호, 절점 연결 및 저장 전후 요소별 좌표를 검사합니다.
 • 4.5.2에서는 Mesh Mating 후 CAE 면의 모서리 좌표를 DUMMY 좌표계로 변환해 외곽을 판정합니다.
   GetUgfaces 호출을 제거했습니다. 면 판정 오류 때는 메시 크기를 바꿔 재시도하지 않습니다.
 • 4.4.1에서 임시 FEM과 최종 FEM의 FileNew 단위 형식 오류를 수정했습니다. 원본 단위는 BasePart.Units로 검사하고 FileNew에는 Part.Units.Millimeters를 지정합니다.
@@ -106,7 +110,7 @@ Thermal FEM
   표시되지 않습니다. NX 저널 직접 실행에서는 설정 창에 있습니다. 원본 PRT와 저장된
   결과는 삭제하지 않습니다. 이미 열린 사용자 문서와 수정된 문서는 닫지 않습니다.
 실행
-1. NX_Module_4.5.2.exe에 원본 조립품 PRT를 끌어 놓습니다.
+1. NX_Module_4.5.3.exe에 원본 조립품 PRT를 끌어 놓습니다.
    NX 위치를 물으면 NXBIN 폴더의 run_journal.exe를 지정합니다.
 2. 예를 들어 A 폴더에서 PPU_PCU_ASSY.prt를 선택하면 A 폴더를 먼저 검색하고,
    다음으로 PRT가 있는 하위 폴더를 확인합니다. 참조 폴더를 따로
@@ -151,10 +155,10 @@ test_quad_api.py는 모의 NX 환경에서 전체 처리와 요소 저장을 확
 
 개발
 source/NX_Module.py는 EXE에 포함된 Python 저널 원본입니다. NX_Module_37.exe는
-4.5.2와 내용이 같은 호환 파일입니다. 4.5.1, 4.5.0, 4.4.1, 4.4.0, 4.3.0, 4.2.1, 4.2.0, 4.1.1, 4.1.0, 4.0.3, 4.0.2, 4.0.1, 4.0.0, 3.9.9, 3.9.8, 3.9.7, 3.9.6, 3.9.5, 3.9.4, 3.9.3, 3.9.2, 3.9.0, 3.8.1, 3.8.0, 3.7.8 실행 파일은 이전 버전입니다.
+4.5.3과 내용이 같은 호환 파일입니다. 4.5.2, 4.5.1, 4.5.0, 4.4.1, 4.4.0, 4.3.0, 4.2.1, 4.2.0, 4.1.1, 4.1.0, 4.0.3, 4.0.2, 4.0.1, 4.0.0, 3.9.9, 3.9.8, 3.9.7, 3.9.6, 3.9.5, 3.9.4, 3.9.3, 3.9.2, 3.9.0, 3.8.1, 3.8.0, 3.7.8 실행 파일은 이전 버전입니다.
 기준 실행기는 커밋 e3659ab 또는 3eb1ec75의 module/NX_Module_37.exe입니다.
 기준 실행기를 별도 파일 Original.exe로 준비한 뒤 module/open_box 폴더에서 실행합니다.
   python tools/build.py build --base Original.exe
   python tools/build.py verify
   python -B -m unittest discover -s checks -v
-  NX_Module_4.5.2.exe --self-test
+  NX_Module_4.5.3.exe --self-test
