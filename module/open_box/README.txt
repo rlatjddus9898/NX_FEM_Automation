@@ -1,4 +1,4 @@
-﻿NX Module 4.4.0  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
+﻿NX Module 4.4.1  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
 
 Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 유지합니다.
 
@@ -13,6 +13,7 @@ Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 
   본체 접합선에서 두 절점을 공유합니다. 본체보다 아래로 내려가 밑면이 본체에 닿지 않는
   받침은 이 방식으로 연결되지 않아 메시 연결 검사에서 중단될 수 있습니다.
 Thermal FEM
+• 4.4.1에서 임시 FEM과 최종 FEM의 FileNew 단위 형식 오류를 수정했습니다. 원본 단위는 BasePart.Units로 검사하고 FileNew에는 Part.Units.Millimeters를 지정합니다.
 • 원본과 DUMMY는 mm 단위로 사용합니다. 임시 FEM과 최종 FEM은 NX SPACE SYSTEMS THERMAL 및
   Thermal을 요청합니다. NX FileNew에서 femspacesysthermalmetric.fem을 선택합니다.
   UGII_BASE_DIR, UGII_ROOT_DIR, UGII_TEMPLATE_DIR 및 C:\Program Files\Siemens\NX2007\simulation\templates를
@@ -103,7 +104,7 @@ Thermal FEM
   표시되지 않습니다. NX 저널 직접 실행에서는 설정 창에 있습니다. 원본 PRT와 저장된
   결과는 삭제하지 않습니다. 이미 열린 사용자 문서와 수정된 문서는 닫지 않습니다.
 실행
-1. NX_Module_4.4.0.exe에 원본 조립품 PRT를 끌어 놓습니다.
+1. NX_Module_4.4.1.exe에 원본 조립품 PRT를 끌어 놓습니다.
    NX 위치를 물으면 NXBIN 폴더의 run_journal.exe를 지정합니다.
 2. 예를 들어 A 폴더에서 PPU_PCU_ASSY.prt를 선택하면 A 폴더를 먼저 검색하고,
    다음으로 PRT가 있는 하위 폴더를 확인합니다. 참조 폴더를 따로
@@ -144,10 +145,10 @@ test_quad_api.py는 모의 NX 환경에서 전체 처리와 요소 저장을 확
 
 개발
 source/NX_Module.py는 EXE에 포함된 Python 저널 원본입니다. NX_Module_37.exe는
-4.4.0과 내용이 같은 호환 파일입니다. 4.3.0, 4.2.1, 4.2.0, 4.1.1, 4.1.0, 4.0.3, 4.0.2, 4.0.1, 4.0.0, 3.9.9, 3.9.8, 3.9.7, 3.9.6, 3.9.5, 3.9.4, 3.9.3, 3.9.2, 3.9.0, 3.8.1, 3.8.0, 3.7.8 실행 파일은 이전 버전입니다.
+4.4.1과 내용이 같은 호환 파일입니다. 4.4.0, 4.3.0, 4.2.1, 4.2.0, 4.1.1, 4.1.0, 4.0.3, 4.0.2, 4.0.1, 4.0.0, 3.9.9, 3.9.8, 3.9.7, 3.9.6, 3.9.5, 3.9.4, 3.9.3, 3.9.2, 3.9.0, 3.8.1, 3.8.0, 3.7.8 실행 파일은 이전 버전입니다.
 기준 실행기는 커밋 e3659ab 또는 3eb1ec75의 module/NX_Module_37.exe입니다.
 기준 실행기를 별도 파일 Original.exe로 준비한 뒤 module/open_box 폴더에서 실행합니다.
   python tools/build.py build --base Original.exe
   python tools/build.py verify
   python -B -m unittest discover -s checks -v
-  NX_Module_4.4.0.exe --self-test
+  NX_Module_4.4.1.exe --self-test

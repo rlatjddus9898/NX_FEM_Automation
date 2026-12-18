@@ -223,6 +223,7 @@ class Workflow(unittest.TestCase):
     def test_metric_filenew_for_seed_and_final(self):
         nx=self.nx
         nx._space_new=self.native_new
+        nx.NXOpen.Part.Units=NS(Millimeters=object())
         nx._metric_template=lambda:str(self.source.parent/nx._METRIC)
         created=[]
         def new():
@@ -233,8 +234,9 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(builder.TemplateFileName,nx._METRIC)
                 self.assertEqual(builder.ApplicationName,'FemTemplate')
                 self.assertFalse(builder.UseBlankTemplate)
+                self.assertIs(builder.Units,nx.NXOpen.Part.Units.Millimeters)
                 if Path(path)==self.final:
-                    return self.create_fem(path,builder.Units)
+                    return self.create_fem(path,self.ip.PartUnits)
                 self.create_idealized(path,1,str(self.ipath),False,1,[10],nx._SPACE,'Thermal')
                 opts=Mock()
                 self.seed.NewFemCreationOptions=lambda:opts

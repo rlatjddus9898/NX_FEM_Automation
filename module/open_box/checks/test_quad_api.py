@@ -47,7 +47,7 @@ class Thermal(unittest.TestCase):
                MeshMatingType=NS(GlueCoincident='glue'),FaceSearchType=NS(AllPairs='all')),
                ElementTypeBuilder=NS(ElementType=NS(QuadShell='quad'),ElementOrderType=NS(Linear=1)),
                ElementTypes=NS(Shape=NS(Quad='Quad')))
-        api=NS(BasePart=nx.NXOpen.BasePart,CAE=cae,TaggedObjectManager=NS(GetTaggedObject=self.faces.get))
+        api=NS(Part=NS(Units=NS(Millimeters=object())),BasePart=nx.NXOpen.BasePart,CAE=cae,TaggedObjectManager=NS(GetTaggedObject=self.faces.get))
         patcher=patch.object(nx,'NXOpen',api)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -104,13 +104,18 @@ class Thermal(unittest.TestCase):
             path=folder/nx._METRIC
             path.write_bytes(b'template')
             seen=[]
+            class FileNew(NS):
+                def __setattr__(self,key,value):
+                    if key=='Units' and value is not nx.NXOpen.Part.Units.Millimeters:
+                        raise TypeError('expecting NXOpen.Part.Units, found BasePart unit')
+                    super().__setattr__(key,value)
             def new():
-                builder=NS(Destroy=Mock())
+                builder=FileNew(Destroy=Mock())
                 def commit():
                     self.fem.FullPath=builder.NewFileName
                     seen.append(builder.TemplateFileName)
                     self.assertFalse(builder.UseBlankTemplate)
-                    self.assertEqual(builder.Units,1)
+                    self.assertIs(builder.Units,nx.NXOpen.Part.Units.Millimeters)
                     if len(seen)==1:
                         raise ValueError('selected template')
                     return self.fem
@@ -120,6 +125,12 @@ class Thermal(unittest.TestCase):
                 FileNew=staticmethod(new)
             self.assertIs(nx._space_new(NS(Parts=Parts()),str(folder/'new.fem'),1,self.report),self.fem)
             self.assertEqual(seen,[nx._METRIC,str(path)])
+
+    def test_inch_input_is_not_relabelled_mm(self):
+        parts=NS(FileNew=Mock())
+        with self.assertRaisesRegex(RuntimeError,'mm'):
+            nx._space_new(NS(Parts=parts),'new.fem',nx.NXOpen.BasePart.Units.Inches,self.report)
+        parts.FileNew.assert_not_called()
 
     def test_metric_catalog_label(self):
         with tempfile.TemporaryDirectory() as root:

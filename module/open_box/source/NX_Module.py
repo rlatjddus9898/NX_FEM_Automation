@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.4.0 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.4.1 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
-Run NX_Module_4.4.0.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.4.1.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -738,7 +738,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.4.0  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.4.1  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1370,7 +1370,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.4.0'
+TITLE = 'NX Module 4.4.1'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -4815,7 +4815,8 @@ def _space_new(session,path,units,report):
             if not native:
                 new.ApplicationName='FemTemplate'
             new.UseBlankTemplate=False
-            new.Units=units
+            # PartUnits returns BasePart.Units. FileNew requires the distinct Part.Units enum.
+            new.Units=NXOpen.Part.Units.Millimeters
             if palette:
                 new.TemplatePresentationName=key
             else:
@@ -5452,7 +5453,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.4.0 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.4.1 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
