@@ -155,7 +155,7 @@ class TestFolderLifetime(unittest.TestCase):
             return job.grid, 'Box + Foot'
         job.nx.Runner.return_value.rebuild.side_effect = outline
         self.run_dirty_assembly(job.source.parent / 'Housing.prt')
-        self.assertEqual(job.final.name, 'A_ASSY_i.fem')
+        self.assertEqual(job.final.name, 'A_ASSY_i_thermal.fem')
 
     def run_dirty_assembly(self, child_path):
         job = self.job

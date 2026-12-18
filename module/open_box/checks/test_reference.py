@@ -95,7 +95,7 @@ class TestReferences(unittest.TestCase):
     def test_first_search_and_outputs(self):
         source, ip, fem = nx.filenames(str(self.src))
         self.assertEqual(ip, str(self.src.with_name('MODULE_ASSY_i.prt')))
-        self.assertEqual(fem, str(self.src.with_name('MODULE_ASSY_i.fem')))
+        self.assertEqual(fem, str(self.src.with_name('MODULE_ASSY_i_thermal.fem')))
         Path(ip).write_bytes(b'existing')
         for path in (source, ip):
             self.assertEqual(path, self.open(path).FullPath)

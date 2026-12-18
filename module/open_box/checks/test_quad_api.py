@@ -240,3 +240,32 @@ class Thermal(unittest.TestCase):
             nx.write_mesh(self.fem,self.plan,self.report)
         self.assertEqual(sizes,[8.])
         s.SetUndoMark.assert_not_called()
+
+    def test_panel_unsupported_queries_still_verify_quads(self):
+        error=RuntimeError('NOT YET IMPLEMENTED')
+        error.ErrorCode=3520035
+        self.builder.ElementType.ElementTypeName='QUAD4'
+        self.builder.ElementType.GetElementTypeNames=Mock(side_effect=error)
+        self.builder.Validate=Mock(side_effect=error)
+        self.cells[2].Shape='Tri'
+        with self.assertRaisesRegex(RuntimeError,'QUAD4'):
+            nx.write_mesh(self.fem,self.plan,self.report)
+        self.builder.CommitMesh.assert_called_once()
+
+    def test_panel_unsupported_type_list_never_accepts_tri(self):
+        error=RuntimeError('NOT YET IMPLEMENTED')
+        error.ErrorCode=3520035
+        self.builder.ElementType.GetElementTypeNames=Mock(side_effect=error)
+        with self.assertRaisesRegex(RuntimeError,'IMPLEMENTED'):
+            nx.write_mesh(self.fem,self.plan,self.report)
+        self.builder.CommitMesh.assert_not_called()
+
+    def test_panel_commit_not_implemented_does_not_shrink(self):
+        sizes,session=self.auto_fixture(5.)
+        error=RuntimeError('NOT YET IMPLEMENTED')
+        error.ErrorCode=3520035
+        self.builder.CommitMesh.side_effect=error
+        with self.assertRaisesRegex(RuntimeError,'IMPLEMENTED'):
+            nx.write_mesh(self.fem,self.plan,self.report)
+        self.builder.CommitMesh.assert_called_once()
+        session.UndoToMark.assert_called_once()

@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.5.0 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.5.1 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
-Run NX_Module_4.5.0.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.5.1.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -738,7 +738,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.5.0  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.5.1  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1370,7 +1370,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.5.0'
+TITLE = 'NX Module 4.5.1'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -4835,7 +4835,7 @@ def _space_new(session,path,units,report):
             return fem
         except Exception as exc:
             report.row('FileNew',one_line(exc))
-            if (os.path.exists(path) or _by_path(session,path) or _read(exc,'ErrorCode')==906 or
+            if (os.path.exists(path) or _by_path(session,path) or _storage_error(exc) or _name_collision(exc) or
                     not re.search('template|템플',str(exc),re.I)):
                 raise
             last=exc
@@ -4922,12 +4922,19 @@ def _skin_faces(fem,sf,plan):
     return list(selected.values())
 
 
-def _quad_settings(fem,b,size):
+def _quad_settings(fem,b,size,report):
     el=b.ElementType
     el.ElementDimension=_enum_group(NXOpen.CAE,'ElementTypeBuilder','ElementType').QuadShell
     el.ElementOrder=_enum_group(NXOpen.CAE,'ElementTypeBuilder','ElementOrderType').Linear
-    names=list(el.GetElementTypeNames() or [])
-    name=next((v for v in names if _key(v) in ('QUAD4','QUAD','CQUAD4','SHELL4','QD4')),None)
+    allowed=('QUAD4','QUAD','CQUAD4','SHELL4','QD4')
+    try:
+        names=list(el.GetElementTypeNames() or [])
+    except Exception as exc:
+        if str(_read(exc,'ErrorCode'))!='3520035' or _key(el.ElementTypeName) not in allowed:
+            raise
+        names=[el.ElementTypeName]
+        report.row('NX 3520035','요소 목록 조회 미지원 · 현재 선형 '+names[0])
+    name=next((v for v in names if _key(v) in allowed),None)
     if not name:
         name=el.ElementTypeName
     if not name or (names and name not in names) or 'TRI' in _key(name):
@@ -4986,6 +4993,8 @@ def _largest_mesh(fem,plan,report):
             except (StopRequested,AttributeError,TypeError,MemoryError):
                 raise
             except Exception as exc:
+                if _storage_error(exc) or _name_collision(exc) or str(_read(exc,'ErrorCode'))=='3520035':
+                    raise
                 report.row('QUAD4 실패','%.10g mm · %s'%(size,one_line(exc)))
                 if size<=minimum or keep and size!=upper:
                     raise
@@ -5037,8 +5046,17 @@ def _trial_mesh(fem,plan,report,size):
     try:
         for face in faces:
             b.SelectionList.Add(face)
-        _quad_settings(fem,b,plan['size'])
-        if b.SelectionList.Size!=len(faces) or not b.Validate():
+        _quad_settings(fem,b,plan['size'],report)
+        if b.SelectionList.Size!=len(faces):
+            raise RuntimeError('Thermal 2D 대상 면 누락')
+        try:
+            valid=b.Validate()
+        except Exception as exc:
+            if str(_read(exc,'ErrorCode'))!='3520035':
+                raise
+            report.row('NX 3520035','Validate 미지원 · CommitMesh 후 전체 요소 검사')
+            valid=True
+        if not valid:
             raise RuntimeError('Thermal 2D 대상 면 또는 Builder 검증 실패')
         if not b.CommitMesh():
             raise RuntimeError('Thermal 2D 메시 생성 결과 없음')
@@ -5114,7 +5132,51 @@ def filenames(src):
         raise ValueError('저장된 원본 NX 어셈블리(.prt) 한 개를 선택하세요.')
     if base.lower().endswith('_i'):
         raise ValueError('원본 조립품 PRT를 선택하세요. _i.prt는 새로 만듭니다.')
-    return source,base+'_i.prt',base+'_i.fem'
+    return source,base+'_i.prt',base+'_i_thermal.fem'
+
+
+def _nx_names(session,folder,report,exclude=None):
+    used=set()
+    def add(path):
+        name=os.path.basename(path).casefold()
+        if name.endswith('.fem.incomplete'):
+            name=name[:-11]
+        stem,ext=os.path.splitext(name)
+        if ext in ('.prt','.fem','.sim','.afm'):
+            used.add(stem)
+    for name in os.listdir(folder):
+        if name.casefold()!=exclude:
+            add(name)
+    for doc in _open_documents(session):
+        path=_read(doc,'FullPath') or _read(doc,'Leaf')
+        if path and os.path.basename(path).casefold()!=exclude:
+            add(path)
+    if _read(report,'catalog'):
+        for name in report.catalog[1]:
+            if name.casefold()!=exclude:
+                add(name)
+    return used
+
+
+def _thermal_path(session,base,report):
+    folder=os.path.dirname(base)
+    used=_nx_names(session,folder,report)
+    stem=os.path.splitext(os.path.basename(base))[0]
+    for i in range(1,10000):
+        key=stem+('_%03d'%i if i>1 else '')
+        if key.casefold() not in used:
+            return os.path.join(folder,key+'.fem')
+    raise RuntimeError('FEM 이름을 확보할 수 없습니다.')
+
+
+def _name_collision(exc):
+    return str(_read(exc,'ErrorCode'))=='1020004' or bool(re.search(
+        r'same\s+base\s*name|동일한 기본 이름|같은 기본 이름|file already exists',str(exc),re.I))
+
+
+def _storage_error(exc):
+    return str(_read(exc,'ErrorCode'))=='906' or bool(re.search(
+        r'invalid trailer|storage mana?ger block|storage manger block|\bNX\s*906\b',str(exc),re.I))
 
 
 def sha(path):
@@ -5412,6 +5474,19 @@ def run_module(session,uf,model,src,report):
     source,ipath,final=filenames(src)
     report.stage('입력 ASSY 폴더를 NX 참조 위치로 설정')
     with _working_folder(os.path.dirname(source),report), _input_references(session,uf,source,report):
+        # A legacy _i.fem can also reserve the DUMMY stem before FileNew.
+        folder=os.path.dirname(source)
+        occupied=_nx_names(session,folder,report,os.path.basename(ipath).casefold())
+        if os.path.splitext(os.path.basename(ipath))[0].casefold() in occupied:
+            used=_nx_names(session,folder,report)
+            for n in range(2,10000):
+                stem=os.path.splitext(source)[0]+'_%03d_i'%n
+                if os.path.basename(stem).casefold() not in used:
+                    ipath,final=stem+'.prt',stem+'_thermal.fem'
+                    report.row('기존 기본 이름 보존',ipath)
+                    break
+            else:
+                raise RuntimeError('DUMMY 이름을 확보할 수 없습니다.')
         return _run_design(session,uf,model,source,ipath,final,report)
 
 
@@ -5422,7 +5497,12 @@ def _run_design(session,uf,model,source,ipath,final,report):
     initial=sha(source)
     suffix=time.strftime('.%Y%m%d_%H%M%S_')+uuid.uuid4().hex[:8]+'.bak'
     cad=_ResultSlot(ipath,suffix)
-    mesh=_ResultSlot(final,suffix)
+    folder=os.path.dirname(final)
+    old_stem=os.path.splitext(os.path.basename(ipath))[0].casefold()
+    prior=any(re.fullmatch(re.escape(old_stem)+r'(?:_thermal(?:_\d+)?|_thermal_[a-f0-9]{12})?\.fem',n.casefold())
+              for n in os.listdir(folder))
+    mesh=_ResultSlot(_thermal_path(session,final,report),suffix)
+    job['fem']=mesh.path
     report.saved_ip=''
     existing={p.Tag for p in _open_documents(session)}
     original_display=_read(session.Parts,'BaseDisplay')
@@ -5481,8 +5561,8 @@ def _run_design(session,uf,model,source,ipath,final,report):
         old_ip=sha(ipath)
         file_unchanged(source,initial)
         report.row('DUMMY 확인','Master 연결 유지 · 자체 솔리드 %d개 · '%len(bodies)+ipath)
-        if mesh.original:
-            info+='\n기존 FEM은 승인 후 백업하고 새 메시로 교체합니다.'
+        if prior:
+            info+='\n기존 FEM 보존 · 새 FEM '+os.path.basename(mesh.path)
         if viewer:
             viewer.after(ip,uf,bodies,info)
         report.stage('저장된 DUMMY에서 최종 2D 메시 계획 수립')
@@ -5496,11 +5576,27 @@ def _run_design(session,uf,model,source,ipath,final,report):
         file_unchanged(source,initial)
         file_unchanged(ipath,old_ip)
         # If an approved rebuild of an existing pair fails, restore both.
-        if cad.moved and mesh.original:
+        if cad.moved and prior:
             cad.accepted=False
         report.stage('승인된 DUMMY에 2D FEM 연결')
         _verify_master(session,sf,ip,master,source,ipath,report)
-        fem=mesh.create(session,report,lambda path,u:_space_new(session,path,u,report),ip.PartUnits)
+        base=final
+        for attempt in range(2):
+            final=_thermal_path(session,base,report)
+            mesh=_ResultSlot(final,suffix)
+            report.row('새 Thermal FEM',final)
+            try:
+                if mesh.original is not None:
+                    raise FileExistsError('File already exists')
+                fem=mesh.create(session,report,lambda path,u:_space_new(session,path,u,report),ip.PartUnits)
+                break
+            except Exception as exc:
+                if attempt or not _name_collision(exc) or _storage_error(exc) or mesh.doc:
+                    raise
+                report.row('NX 이름 충돌 · 다른 이름 재시도',one_line(exc))
+                base=os.path.splitext(base)[0]+'_'+uuid.uuid4().hex[:12]+'.fem'
+                _show_part(session,ip,report)
+                _verify_master(session,sf,ip,master,source,ipath,report)
         try:
             from_approved(fem,ip,bodies)
             activate_fem(session,sf,fem,ip,master,report)
@@ -5525,21 +5621,21 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.5.0 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.5.1 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
         cad.accepted=mesh.accepted=True
         return dict(state='ok',ip=ipath,fem=final,
-            message=('목표 %.8g mm · '%plan['size'])+'Space Systems Thermal · QUAD4 %d개 · 절점 %d개 · Foot 공유 모서리 %d개 · MeshMate %d개\n셸 물성과 재질은 NX에서 지정하세요.'%(
+            message=os.path.basename(final)+'\n'+('목표 %.8g mm · '%plan['size'])+'Space Systems Thermal · QUAD4 %d개 · 절점 %d개 · Foot 공유 모서리 %d개 · MeshMate %d개\n셸 물성과 재질은 NX에서 지정하세요.'%(
                 plan['actual']+(plan['mates'],)))
     finally:
         # Only exact new output paths are owned. Inputs stay in their session.
         mesh.finish(session,report,True)
-        cad.finish(session,report,mesh.original is not None)
+        cad.finish(session,report,prior)
         if not cad.accepted:
             report.saved_ip=''
-        elif mesh.original and not mesh.accepted:
+        elif prior and not mesh.accepted:
             report.warn('PRT만 갱신했습니다. 이전 FEM에는 새 형상이 반영되지 않았습니다.')
         if original_display is not None:
             try:

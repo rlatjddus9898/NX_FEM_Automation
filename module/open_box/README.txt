@@ -1,4 +1,4 @@
-﻿NX Module 4.5.0  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
+﻿NX Module 4.5.1  |  Space Systems Thermal mm · Mesh Mating · 2D QUAD4
 
 Windows 64비트 및 NX CAE 환경용입니다. 원본 ASSY와 Master 연결을 유지합니다.
 
@@ -74,7 +74,7 @@ Thermal FEM
   형상을 읽습니다. 입력 문서를 저장하거나 미저장 편집을 버리지 않습니다.
 • 원본을 다시 선택하면 매번 Box와 Foot을 새로 계산하고 _i.prt를 같은 이름으로 교체합니다.
   기존 결과가 있어도 Box와 두께를 다시 선택할 수 있습니다.
-• 승인 후 A_ASSY_i.fem을 새로 만듭니다. 저장 후 다시 연 DUMMY의 자체 솔리드만
+• 승인 후 A_ASSY_i_thermal.fem을 새로 만듭니다. 저장 후 다시 연 DUMMY의 자체 솔리드만
   선택합니다. 기존 FEM은 승인 후 생성 전에 .bak로 보관합니다. 새 FEM을 다시 열어
   DUMMY 연결과 메시를 확인합니다. [PRT만 유지] 후에도 다음 실행에서 원본부터 다시 계산합니다.
 
@@ -104,7 +104,7 @@ Thermal FEM
   표시되지 않습니다. NX 저널 직접 실행에서는 설정 창에 있습니다. 원본 PRT와 저장된
   결과는 삭제하지 않습니다. 이미 열린 사용자 문서와 수정된 문서는 닫지 않습니다.
 실행
-1. NX_Module_4.5.0.exe에 원본 조립품 PRT를 끌어 놓습니다.
+1. NX_Module_4.5.1.exe에 원본 조립품 PRT를 끌어 놓습니다.
    NX 위치를 물으면 NXBIN 폴더의 run_journal.exe를 지정합니다.
 2. 예를 들어 A 폴더에서 PPU_PCU_ASSY.prt를 선택하면 A 폴더를 먼저 검색하고,
    다음으로 PRT가 있는 하위 폴더를 확인합니다. 참조 폴더를 따로
@@ -117,15 +117,16 @@ Thermal FEM
    최대 12회 이분 탐색하고 검증된 가장 큰 목표 크기로 다시 생성합니다. NX의 실제 변 길이는
    형상에 따라 다릅니다. 크기별 성공 여부가 불규칙할 경우 전역 최댓값을 보장하지 않습니다.
 4. [외곽 만들기] 후 본체 및 Foot 치수를 확인하고 [승인 후 FEM 생성]을 누릅니다.
-5. 같은 A 폴더에 PPU_PCU_ASSY_i.prt와 PPU_PCU_ASSY_i.fem이 저장됩니다.
+5. 같은 A 폴더에 PPU_PCU_ASSY_i.prt와 PPU_PCU_ASSY_i_thermal.fem이 저장됩니다.
    재질, 하중, 구속 등 해석 조건은 NX에서 별도로 지정합니다.
 
 기존 파일과 중복 경로
 • 기존 _i.prt만 있으면 새 PRT를 검증한 뒤 이전 파일을 자동으로 정리합니다.
-  기존 _i.fem이 있으면 이전 PRT도 보관합니다. FEM 생성 승인 후 기존 FEM을 교체할 때는
-  이전 파일명 뒤에 같은 날짜, 시각과 구분 번호를 붙여 원본 폴더에 .bak로 보관합니다.
-  예를 들어 A_ASSY_i.prt.20261216_153000_1234abcd.bak와 A_ASSY_i.fem.20261216_153000_1234abcd.bak
-  두 파일이 한 쌍입니다. [PRT만 유지]를 선택했으면 이전 FEM에는 새 형상이 반영되지 않습니다.
+  FEM에는 _thermal을 붙입니다. 같은 이름이 있으면 _002, _003 순으로 빈 이름을 찾습니다.
+  구버전 _i.fem 등과 DUMMY 이름이 겹치면 기존 파일을 유지하고 _002_i.prt, _002_i_thermal.fem처럼 새 쌍을 만듭니다.
+  기존 Thermal FEM은 유지하고 교체하는 기존 DUMMY는 .bak로 보관합니다.
+  [PRT만 유지]를 선택했으면 이전 FEM에는 새 형상이 반영되지 않습니다.
+  NX가 생성 중 이름 중복을 알리면 다른 이름으로 한 번 더 시도합니다.
 • 새 PRT 검증이 실패하면 이전 파일을 복원합니다. 이전 PRT와 FEM이 모두 있던 상태에서
   새 FEM 생성 승인 후 검증에 실패하면 이전 두 파일을 복원합니다. 작업 도중 다른 프로그램이
   경로를 사용해 복원할 수 없으면 .bak 경로를 기록합니다. 실제 참조 PRT, 연결 파일,
@@ -148,10 +149,10 @@ test_quad_api.py는 모의 NX 환경에서 전체 처리와 요소 저장을 확
 
 개발
 source/NX_Module.py는 EXE에 포함된 Python 저널 원본입니다. NX_Module_37.exe는
-4.5.0과 내용이 같은 호환 파일입니다. 4.4.1, 4.4.0, 4.3.0, 4.2.1, 4.2.0, 4.1.1, 4.1.0, 4.0.3, 4.0.2, 4.0.1, 4.0.0, 3.9.9, 3.9.8, 3.9.7, 3.9.6, 3.9.5, 3.9.4, 3.9.3, 3.9.2, 3.9.0, 3.8.1, 3.8.0, 3.7.8 실행 파일은 이전 버전입니다.
+4.5.1과 내용이 같은 호환 파일입니다. 4.5.0, 4.4.1, 4.4.0, 4.3.0, 4.2.1, 4.2.0, 4.1.1, 4.1.0, 4.0.3, 4.0.2, 4.0.1, 4.0.0, 3.9.9, 3.9.8, 3.9.7, 3.9.6, 3.9.5, 3.9.4, 3.9.3, 3.9.2, 3.9.0, 3.8.1, 3.8.0, 3.7.8 실행 파일은 이전 버전입니다.
 기준 실행기는 커밋 e3659ab 또는 3eb1ec75의 module/NX_Module_37.exe입니다.
 기준 실행기를 별도 파일 Original.exe로 준비한 뒤 module/open_box 폴더에서 실행합니다.
   python tools/build.py build --base Original.exe
   python tools/build.py verify
   python -B -m unittest discover -s checks -v
-  NX_Module_4.5.0.exe --self-test
+  NX_Module_4.5.1.exe --self-test

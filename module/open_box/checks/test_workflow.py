@@ -369,9 +369,66 @@ class Workflow(unittest.TestCase):
             self.assertFalse(self.final.exists())
             self.assertFalse(list(self.source.parent.glob('*.bak')))
 
+    def test_legacy_same_stem_preserves_old_pair(self):
+        legacy=self.ipath.with_suffix('.fem')
+        old=self.ipath
+        old.write_bytes(b'ip')
+        legacy.write_bytes(b'legacy')
+        self.ipath=old.with_name('A_ASSY_002_i.prt')
+        self.final=old.with_name('A_ASSY_002_i_thermal.fem')
+        self.assertEqual(self.execute(),'ok')
+        self.assertEqual(legacy.read_bytes(),b'legacy')
+        self.assertEqual(old.read_bytes(),b'ip')
+        self.assertEqual(self.final.read_bytes(),b'fem')
+
+    def test_panel_reserved_stems(self):
+        prefix=self.final.with_suffix('')
+        paths=[Path(str(prefix)+ext) for ext in ('.PRT','_002.FEM','_003.sim','_004.afm','_005.fem.incomplete')]
+        for p in paths:
+            p.write_bytes(b'keep')
+        self.parts.append(self.document(456,str(self.source.parent.parent/'A_ASSY_i_thermal_006.prt')))
+        self.final=Path(str(prefix)+'_007.fem')
+        self.assertEqual(self.execute(),'ok')
+        self.assertTrue(all(p.read_bytes()==b'keep' for p in paths))
+        self.assertEqual(self.final.read_bytes(),b'fem')
+
+    def test_collision_after_approval(self):
+        first=self.final
+        def approve(*args):
+            first.write_bytes(b'another session')
+            return True
+        self.viewer.approve.side_effect=approve
+        self.final=first.with_name(first.stem+'_002.fem')
+        self.assertEqual(self.execute(),'ok')
+        self.assertEqual(first.read_bytes(),b'another session')
+
+    def test_native_basename_retry(self):
+        attempts=[]
+        def create(path,units):
+            attempts.append(path)
+            self.assertNotEqual(Path(path).stem,self.ipath.stem)
+            if len(attempts)==1:
+                raise RuntimeError('A part file with the same base name already exist')
+            self.assertNotEqual(path,attempts[0])
+            self.final=Path(path)
+            return self.create_fem(path,units)
+        self.parts.NewBaseDisplay.side_effect=create
+        self.assertEqual(self.execute(),'ok')
+        self.assertEqual(len(attempts),2)
+        self.assertEqual(self.final.read_bytes(),b'fem')
+        self.assertEqual(self.uf.Sf.CreateFem.call_count,1)
+
+    def test_storage_fault_does_not_retry_as_name(self):
+        self.parts.NewBaseDisplay.side_effect=RuntimeError('NX 906 invalid trailer')
+        with self.assertRaisesRegex(RuntimeError,'906'):
+            self.execute()
+        self.parts.NewBaseDisplay.assert_called_once()
+
     def seed_pair(self):
         self.ipath.write_bytes(b'previous CAD')
-        self.final.write_bytes(b'previous FEM')
+        self.previous=self.final
+        self.previous.write_bytes(b'previous FEM')
+        self.final=self.previous.with_name('A_ASSY_i_thermal_002.fem')
 
     def test_replaces_pair_after_approval_and_preserves_old_pair(self):
         self.seed_pair()
@@ -379,12 +436,15 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.ipath.read_bytes(), b'cad')
         self.assertEqual(self.final.read_bytes(), b'fem')
         saves = list(self.source.parent.glob('*.bak'))
-        self.assertCountEqual([p.read_bytes() for p in saves], [b'previous CAD', b'previous FEM'])
+        self.assertCountEqual([p.read_bytes() for p in saves], [b'previous CAD'])
         self.assertEqual(len({p.name.split('.', 2)[2] for p in saves}), 1)
         self.assertEqual(self.source.read_bytes(), b'master')
         self.assertFalse(list(self.source.parent.glob('nxmod_*')))
+        self.final=self.previous.with_name('A_ASSY_i_thermal_003.fem')
         self.assertEqual(self.execute(), 'ok')
-        self.assertEqual(len(list(self.source.parent.glob('*.bak'))), 4)
+        self.assertEqual(len(list(self.source.parent.glob('*.bak'))), 2)
+        self.assertEqual(self.previous.read_bytes(),b'previous FEM')
+        self.assertEqual(self.final.read_bytes(),b'fem')
         self.assertEqual(self.nx.write_mesh.call_count, 2)
 
     def test_cad_only_never_changes_fem(self):
@@ -393,7 +453,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.execute(), 'cad')
         self.parts.NewBaseDisplay.assert_not_called()
         self.assertEqual(self.ipath.read_bytes(), b'cad')
-        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.assertEqual(self.previous.read_bytes(), b'previous FEM')
         self.assertEqual([p.read_bytes() for p in self.source.parent.glob('*.bak')], [b'previous CAD'])
         self.assertTrue(any('이전 FEM' in w for w in self.report.warnings))
 
@@ -407,7 +467,7 @@ class Workflow(unittest.TestCase):
     def assert_pair_restored(self):
         self.assertEqual(self.source.read_bytes(), b'master')
         self.assertEqual(self.ipath.read_bytes(), b'previous CAD')
-        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.assertEqual(self.previous.read_bytes(), b'previous FEM')
         self.assertEqual(self.report.saved_ip, '')
         self.assertFalse(list(self.source.parent.glob('*.bak')))
         self.assertFalse(list(self.source.parent.glob('nxmod_*')))
@@ -436,7 +496,7 @@ class Workflow(unittest.TestCase):
             self.execute()
         self.assertEqual(self.ipath.read_bytes(), b'changed by other process')
         self.assertEqual([p.read_bytes() for p in self.source.parent.glob('*.bak')], [b'previous CAD'])
-        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.assertEqual(self.previous.read_bytes(), b'previous FEM')
         self.assertTrue(any('.bak' in w for w in self.report.warnings))
 
     def test_failed_native_save_restores_prior_pair_after_partial_write(self):
@@ -465,7 +525,7 @@ class Workflow(unittest.TestCase):
         self.assertIn(self.source.name, str(error.exception))
         self.assertEqual(self.source.read_bytes(), b'edited')
         self.assertEqual(self.ipath.read_bytes(), b'previous CAD')
-        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.assertEqual(self.previous.read_bytes(), b'previous FEM')
         self.viewer.approve.assert_not_called()
         self.parts.NewBaseDisplay.assert_not_called()
 
@@ -548,7 +608,7 @@ class Workflow(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '처리 중'):
             self.execute()
         self.assertEqual(self.ipath.read_bytes(), b'user edit during selection')
-        self.assertEqual(self.final.read_bytes(), b'previous FEM')
+        self.assertEqual(self.previous.read_bytes(), b'previous FEM')
 
     def test_active_ip_or_actual_member_cannot_be_overwritten(self):
         self.seed_pair()
@@ -585,6 +645,7 @@ class Workflow(unittest.TestCase):
             self.execute()
         self.assertTrue(Path(self.nx._failed_fem(str(self.final))).is_file())
         self.revert_on_save = False
+        self.final=self.final.with_name('A_ASSY_i_thermal_002.fem')
         self.assertEqual(self.execute(), 'ok')
         self.assertEqual(self.final.read_bytes(), b'fem')
         self.assertEqual(self.source.read_bytes(), b'master')

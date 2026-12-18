@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""NX Module 4.5.0 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
+"""NX Module 4.5.1 및 이전 버전의 Windows 실행 및 동일 폴더 저장 검사. Python 3.8 이상."""
 import csv
 import hashlib
 import json
@@ -12,9 +12,10 @@ import tempfile
 from datetime import datetime
 
 HERE = Path(__file__).resolve().parent
-EXE = "NX_Module_37.exe"  # 기존 버전과 4.5.0 호환 파일명
-VERSIONED_EXE = "NX_Module_4.5.0.exe"
-OLD_EXES = {"NX_Module_4.4.1.exe": "NX Module 4.4.1",
+EXE = "NX_Module_37.exe"  # 기존 버전과 4.5.1 호환 파일명
+VERSIONED_EXE = "NX_Module_4.5.1.exe"
+OLD_EXES = {"NX_Module_4.5.0.exe": "NX Module 4.5.0",
+            "NX_Module_4.4.1.exe": "NX Module 4.4.1",
             "NX_Module_4.4.0.exe": "NX Module 4.4.0",
             "NX_Module_4.3.0.exe": "NX Module 4.3.0",
             "NX_Module_4.2.1.exe": "NX Module 4.2.1",
@@ -39,9 +40,10 @@ OLD_EXES = {"NX_Module_4.4.1.exe": "NX Module 4.4.1",
             "NX_Module_3.8.0.exe": "NX Module 3.8.0",
             "NX_Module_3.7.8.exe": "NX Module 3.7.8"}
 EXE_NAMES = (VERSIONED_EXE, EXE, *OLD_EXES)
-RELEASE_SHA256 = "66e62b77962d836aa4673c1ec1039670e113b2d3291651996a002b1469b2834d"
+RELEASE_SHA256 = "23b154d854154348e816206e4b9bf6dc71a960ae605bbaa31124c9a24736baca"
 ALLOWED_BUILDS = {
-    RELEASE_SHA256: "NX Module 4.5.0",
+    RELEASE_SHA256: "NX Module 4.5.1",
+    "66e62b77962d836aa4673c1ec1039670e113b2d3291651996a002b1469b2834d": "NX Module 4.5.0",
     "59b440572659c8410981c913c1660b182f5d36ffaf80091deab96cbf80f31ee9": "NX Module 4.4.1",
     "8e532eb07780e1cc29d967443e7c793de1f9def7e3ef14a61967eeb659e3c55a": "NX Module 4.4.0",
     "5556a863e4cac9793631f576fafd6e945327b97f160532c30946da3d5b6f3964": "NX Module 4.3.0",
@@ -122,11 +124,21 @@ def output_stamp(path):
     return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
 
 
-def prepare(source, replace=False):
+def prepare(source, replace=False, thermal=False):
     if (source.suffix.lower() != ".prt" or source.stem.lower().endswith("_i")
             or source.is_symlink() or not source.is_file() or not source.stat().st_size):
         raise ValueError("내용이 있는 원본 조립품 PRT의 테스트 사본을 선택하세요.")
     outputs = [source.with_name(source.stem + suffix) for suffix in ("_i.prt", "_i.fem")]
+    if thermal:
+        used = {re.sub(r"[.]incomplete$", "", p.name.lower()).rsplit(".", 1)[0] for p in source.parent.iterdir()}
+        if any(p.name.casefold() in {source.stem.casefold()+"_i"+ext for ext in
+                (".fem",".sim",".afm",".fem.incomplete")} for p in source.parent.iterdir()):
+            outputs[0]=next(source.with_name(key+".prt") for key in
+                            (source.stem+"_%03d_i"%i for i in range(2,10000)) if key.casefold() not in used)
+        stem = outputs[0].stem + "_thermal"
+        outputs[1] = next(source.with_name(key+".fem") for key in
+                          (stem + ("_%03d"%n if n>1 else "") for n in range(1,10000))
+                          if key.lower() not in used)
     names = {p.name.casefold() for p in source.parent.iterdir()}
     for path in outputs:
         if path.name.casefold() in names or os.path.lexists(path):
@@ -181,7 +193,7 @@ def launch(exe, source, outputs):
 
 
 def inspect_run(exe, source, build):
-    outputs = prepare(source, replace=build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 4.4.1", "NX Module 4.4.0", "NX Module 4.3.0", "NX Module 4.2.1", "NX Module 4.2.0", "NX Module 4.1.1", "NX Module 4.1.0", "NX Module 4.0.3", "NX Module 4.0.2", "NX Module 4.0.1", "NX Module 4.0.0", "NX Module 3.9.9", "NX Module 3.9.8"))
+    outputs = prepare(source, thermal=build==ALLOWED_BUILDS[RELEASE_SHA256], replace=build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 4.5.0", "NX Module 4.4.1", "NX Module 4.4.0", "NX Module 4.3.0", "NX Module 4.2.1", "NX Module 4.2.0", "NX Module 4.1.1", "NX Module 4.1.0", "NX Module 4.0.3", "NX Module 4.0.2", "NX Module 4.0.1", "NX Module 4.0.0", "NX Module 3.9.9", "NX Module 3.9.8"))
     prior = {path: output_stamp(path) for path in outputs}
     before = digest(source)
     old = staging(source.parent)
@@ -216,14 +228,14 @@ def inspect_run(exe, source, build):
 def main():
     if os.name != "nt" or sys.version_info < (3, 8):
         raise RuntimeError("Windows와 Python 3.8 이상이 필요합니다.")
-    print("NX Module 4.5.0 및 이전 버전 동일 폴더 검사")
+    print("NX Module 4.5.1 및 이전 버전 동일 폴더 검사")
     exe = next((HERE / name for name in EXE_NAMES if (HERE / name).is_file()), None)
     if exe is None:
         exe = choose(" 또는 ".join(EXE_NAMES) + " 선택", "*.exe")
     build = check_exe(exe)
     print("하위 부품 참조가 연결된 별도 테스트 사본을 선택하면 NX Module이 실행됩니다.")
-    if build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 4.4.1", "NX Module 4.4.0", "NX Module 4.3.0", "NX Module 4.2.1", "NX Module 4.2.0", "NX Module 4.1.1", "NX Module 4.1.0", "NX Module 4.0.3", "NX Module 4.0.2", "NX Module 4.0.1", "NX Module 4.0.0", "NX Module 3.9.9", "NX Module 3.9.8"):
-        print("기존 _i.prt는 새로 만들며 FEM 생성 승인 시 _i.fem도 갱신합니다.")
+    if build in (ALLOWED_BUILDS[RELEASE_SHA256], "NX Module 4.5.0", "NX Module 4.4.1", "NX Module 4.4.0", "NX Module 4.3.0", "NX Module 4.2.1", "NX Module 4.2.0", "NX Module 4.1.1", "NX Module 4.1.0", "NX Module 4.0.3", "NX Module 4.0.2", "NX Module 4.0.1", "NX Module 4.0.0", "NX Module 3.9.9", "NX Module 3.9.8"):
+        print("기존 _i.prt는 새로 만들며 승인 후 FEM을 생성합니다.")
     source = choose("테스트 폴더의 원본 조립품 사본 선택 · 선택 즉시 실행", "*.prt")
     checks = inspect_run(exe, source, build)
     rows = [(label, "미확인" if ok is None else ("PASS" if ok else "FAIL"), detail)
