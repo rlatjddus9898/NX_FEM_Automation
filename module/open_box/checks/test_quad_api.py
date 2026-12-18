@@ -27,6 +27,9 @@ class Thermal(unittest.TestCase):
         self.plan=plan=nx.plan_mesh(g,8.,None)
         self.faces={}
         self.tags={}
+        self.edges={}
+        self.boundaries={}
+        self.reverse=Mock(side_effect=RuntimeError('NX 1105064 Tag is not of the correct type'))
         self.cad=[]
         self.bodies=[]
         m=model()
@@ -38,10 +41,17 @@ class Thermal(unittest.TestCase):
             for face in body.GetFaces():
                 tag=face.Tag+20000
                 tags.append(tag)
-                self.faces[tag]=NS(Tag=tag,GetUgfaces=lambda f=face:[f])
+                self.faces[tag]=NS(Tag=tag,cad=face,GetUgfaces=self.reverse)
+                self.boundaries[tag]=[]
+                for e in face.GetEdges():
+                    key=id(e)
+                    self.edges[key]=tuple(nx.as_xyz(v) for v in e.GetVertices())
+                    self.boundaries[tag].append(key)
             self.tags[i]=tags
             self.bodies.append(NS(Tag=i,IsSheetBody=False))
         sf=NS(BodyAskFaces=lambda tag:(len(self.tags[tag]),self.tags[tag]))
+        sf.FaceAskEdges=lambda tag:(len(self.boundaries[tag]),self.boundaries[tag])
+        sf.EdgeAskEndPoints=lambda tag:self.edges[tag]+((0,0,0),(0,0,0))
         plan.update(sf=sf,grid=g,bodies=self.cad,size=8.)
         cae=NS(MeshMate=Mate,MMCCreateBuilder=NS(Types=NS(AutoCreate='auto'),
                MeshMatingType=NS(GlueCoincident='glue'),FaceSearchType=NS(AllPairs='all')),
@@ -80,6 +90,7 @@ class Thermal(unittest.TestCase):
 
     def test_split_and_bottom_only(self):
         self.run_mesh()
+        self.reverse.assert_not_called()
         self.assertEqual(self.mmc.AutoSelection,self.bodies)
         self.assertEqual(self.mmc.MeshMatingOption,'glue')
         self.assertEqual(self.mmc.FaceSearchOption,'all')
@@ -89,7 +100,7 @@ class Thermal(unittest.TestCase):
         self.builder.PropertyTable.SetBaseScalarWithDataPropertyValue.assert_called_once_with('element size',8.,'mm')
         area=0
         for f in self.builder.SelectionList:
-            pts=[nx.as_xyz(v) for e in f.GetUgfaces()[0].GetEdges() for v in e.GetVertices()]
+            pts=[nx.as_xyz(v) for e in f.cad.GetEdges() for v in e.GetVertices()]
             l,h=nx.bounds_of(pts)
             x,y,z=nx.delta(h,l)
             area+=x*y+y*z+x*z
@@ -269,3 +280,55 @@ class Thermal(unittest.TestCase):
             nx.write_mesh(self.fem,self.plan,self.report)
         self.builder.CommitMesh.assert_called_once()
         session.UndoToMark.assert_called_once()
+
+    def test_rotated_polygon_reordered_bodies_without_cad_link(self):
+        def rotate(v):
+            x,y,z=v
+            return (.8*x-.6*y,.6*x+.8*y,z)
+        sf=self.plan['sf']
+        ref={f.Tag for f in nx._skin_faces(self.fem,sf,self.plan)}
+        self.grid.axes=tuple(map(rotate,self.grid.axes))
+        self.bodies.reverse()
+        self.edges={e:tuple(map(rotate,ends)) for e,ends in self.edges.items()}
+        actual={f.Tag for f in nx._skin_faces(self.fem,sf,self.plan)}
+        self.assertEqual(ref,actual)
+        self.assertEqual(len(actual),50)
+        self.reverse.assert_not_called()
+
+    def test_shared_polygon_tag_has_one_owner_in_selection(self):
+        by_bounds={}
+        duplicates=0
+        for tags in self.tags.values():
+            for i,tag in enumerate(tags):
+                key=nx.bounds_of(p for e in self.boundaries[tag] for p in self.edges[e])
+                if key in by_bounds:
+                    duplicates+=1
+                    tags[i]=by_bounds[key]
+                by_bounds[key]=tags[i]
+        self.assertGreater(duplicates,0)
+        self.test_split_and_bottom_only()
+
+    def test_writable_uf_coordinates(self):
+        def endpoints(e,a,b,u,v):
+            a[:],b[:]=self.edges[e]
+        self.plan['sf'].EdgeAskEndPoints=endpoints
+        self.test_split_and_bottom_only()
+
+    def test_aligned_uf_box_fallback(self):
+        sf=self.plan['sf']
+        sf.FaceAskEdges=Mock(side_effect=RuntimeError('unsupported'))
+        def box(tag):
+            a,b=nx.bounds_of(p for e in self.boundaries[tag] for p in self.edges[e])
+            return a+b
+        sf.FaceAskBoundingBox=box
+        self.test_split_and_bottom_only()
+
+    def test_polygon_error_does_not_retry_sizes(self):
+        sizes,session=self.auto_fixture(8)
+        sf=self.plan['sf']
+        sf.BodyAskFaces=Mock(side_effect=RuntimeError('bad body'))
+        with self.assertRaisesRegex(nx._SkinError,'bad body'):
+            nx.write_mesh(self.fem,self.plan,self.report)
+        sf.BodyAskFaces.assert_called_once()
+        session.UndoToMark.assert_called_once()
+        self.builder.CommitMesh.assert_not_called()

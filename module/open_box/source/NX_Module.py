@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.5.1 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 4.5.2 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
-Run NX_Module_4.5.1.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_4.5.2.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -738,7 +738,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.5.1  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 4.5.2  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1370,7 +1370,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.5.1'
+TITLE = 'NX Module 4.5.2'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -4888,37 +4888,105 @@ def _mate(fe,bodies):
     return len(mates)
 
 
+class _SkinError(RuntimeError):
+    pass
+
+
+def _sf_arrays(method,tag,lengths):
+    # The Python wrapper can return arrays or require writable buffers.
+    try:
+        result=method(tag)
+    except TypeError:
+        buffers=[[float('nan')]*n for n in lengths]
+        result=method(tag,*buffers)
+        if result is None:
+            result=buffers
+    if len(lengths)==1 and len(result)==lengths[0]:
+        result=[result]
+    return result
+
+
+def _polygon_points(sf,tag,grid,cache):
+    try:
+        n,edges=sf.FaceAskEdges(tag)
+        if n!=len(edges) or not n:
+            raise _SkinError('CAE 모서리 누락')
+        pts=[]
+        for edge in edges:
+            if edge not in cache:
+                ends=_sf_arrays(sf.EdgeAskEndPoints,edge,(3,3,3,3))
+                points=[project(as_xyz(v) if hasattr(v,'X') else tuple(float(x) for x in v),grid.axes) for v in ends[:2]]
+                if len(points)!=2 or not all(len(p)==3 and all(math.isfinite(x) for x in p) for p in points):
+                    raise _SkinError('모서리 끝점 좌표 오류')
+                cache[edge]=points
+            pts.extend(cache[edge])
+        return pts
+    except (StopRequested,MemoryError):
+        raise
+    except Exception as exc:
+        # A world-axis box only preserves planar limits for aligned modules.
+        if _storage_error(exc) or not all(max(map(abs,v))>=1.-1.e-14 for v in grid.axes):
+            raise
+        box=_sf_arrays(sf.FaceAskBoundingBox,tag,(6,))[0]
+        if len(box)!=6 or not all(math.isfinite(x) for x in box):
+            raise _SkinError('CAE 면 경계 오류')
+        return [project(box[:3],grid.axes),project(box[3:],grid.axes)]
+
+
 def _skin_faces(fem,sf,plan):
-    # Identify CAD faces of each split block before resolving polygon tags.
+    # Stay entirely in the mated polygon topology. A shared interface may
+    # have no reversible CAD face, or may belong to both BOX and FOOT.
     grid=plan['grid']
     _,lo,hi=grid.blocks[0]
-    wanted=set()
-    for body in plan['bodies']:
-        foot=body.Name.startswith('MODULE_FOOT_')
-        bottom=grid.blocks[int(body.Name.split('_')[2])-1][1][2]
-        for face in body.GetFaces():
-            pts=[project(as_xyz(v),grid.axes) for e in face.GetEdges() for v in e.GetVertices()]
-            cuts=[(2,bottom)] if foot else [(k,z) for k in XYZ for z in (lo[k],hi[k])]
-            if pts and any(all(abs(p[k]-z)<=EPS for p in pts) for k,z in cuts):
-                wanted.add(face.Tag)
     selected={}
-    found=set()
+    cache={}
+    seen={}
+    feet=set()
+    sides=set()
     for body in _items(fem.Bodies):
         count,tags=sf.BodyAskFaces(body.Tag)
-        if count!=len(tags):
-            raise RuntimeError('CAE 면 개수 불일치')
+        if not count or count!=len(tags):
+            raise _SkinError('CAE 면 개수 불일치 · Body '+str(body.Tag))
         for tag in tags:
-            face=_native_tag_object(None,tag)
-            if face is None:
-                raise RuntimeError('CAE 면 조회 실패 · '+str(tag))
-            cad={v.Tag for v in face.GetUgfaces()}
-            if wanted.intersection(cad):
-                if cad-wanted:
-                    raise RuntimeError('외부 면과 제외 면이 한 CAE 면에 섞여 있습니다.')
-                selected[tag]=face
-                found.update(cad)
-    if found!=wanted or not selected:
-        raise RuntimeError('DUMMY 외부 면 연결 누락 · %d/%d'%(len(found),len(wanted)))
+            if tag not in seen:
+                try:
+                    seen[tag]=bounds_of(_polygon_points(sf,tag,grid,cache))
+                except (StopRequested,MemoryError):
+                    raise
+                except Exception as exc:
+                    raise _SkinError('CAE 좌표 조회 · Body %s · Face %s · %s'%(
+                        body.Tag,tag,one_line(exc))) from exc
+        a,b=bounds_of(p for tag in tags for p in seen[tag])
+        if all(lo[k]-EPS<=a[k] and b[k]<=hi[k]+EPS for k in XYZ):
+            cuts=[(k,z) for k in XYZ for z in (lo[k],hi[k])]
+            foot=None
+        else:
+            hits=[i for i,(_,p,q) in enumerate(grid.blocks) if i and
+                  all(abs(a[k]-p[k])<=EPS and abs(b[k]-q[k])<=EPS for k in XYZ)]
+            if len(hits)!=1:
+                raise _SkinError('Split 바디 위치 불일치 · '+str(body.Tag))
+            foot=hits[0]
+            cuts=[(2,a[2])]
+        for tag in tags:
+            p,q=seen[tag]
+            for k,z in cuts:
+                if abs(p[k]-z)>EPS or abs(q[k]-z)>EPS:
+                    continue
+                if any(q[j]-p[j]<=EPS for j in XYZ if j!=k):
+                    raise _SkinError('퇴화된 CAE 면 · '+str(tag))
+                if foot is None:
+                    sides.add((k,z))
+                else:
+                    feet.add(foot)
+                if tag not in selected:
+                    face=_native_tag_object(None,tag)
+                    if face is None or face.Tag!=tag:
+                        raise _SkinError('CAE 면 조회 실패 · '+str(tag))
+                    selected[tag]=face
+                break
+    if len(sides)!=6 or len(feet)!=len(grid.blocks)-1:
+        raise _SkinError('DUMMY 외곽 누락 · 본체 %d/6 · Foot %d/%d'%(
+            len(sides),len(feet),len(grid.blocks)-1))
     return list(selected.values())
 
 
@@ -4990,7 +5058,7 @@ def _largest_mesh(fem,plan,report):
         try:
             try:
                 _trial_mesh(fem,plan,report,size)
-            except (StopRequested,AttributeError,TypeError,MemoryError):
+            except (StopRequested,_SkinError,AttributeError,TypeError,MemoryError):
                 raise
             except Exception as exc:
                 if _storage_error(exc) or _name_collision(exc) or str(_read(exc,'ErrorCode'))=='3520035':
@@ -5040,7 +5108,14 @@ def _largest_mesh(fem,plan,report):
 def _trial_mesh(fem,plan,report,size):
     plan['size']=size
     fe=fem.BaseFEModel
-    faces=_skin_faces(fem,plan['sf'],plan)
+    report.stage('Mesh Mating 완료 · CAE 좌표로 본체 외곽 및 Foot 밑면 선택')
+    try:
+        faces=_skin_faces(fem,plan['sf'],plan)
+    except (StopRequested,MemoryError,_SkinError):
+        raise
+    except Exception as exc:
+        raise _SkinError('CAE 외곽 조회 · '+one_line(exc)) from exc
+    report.row('CAE 외곽면','%d개 · 본체 6방향 및 Foot 밑면'%len(faces))
     report.stage('Space Systems Thermal · 2D QUAD4 CommitMesh · %.10g mm'%size)
     b=fe.MeshManager.CreateMesh2dBuilder(None)
     try:
@@ -5621,7 +5696,7 @@ def _run_design(session,uf,model,source,ipath,final,report):
             if not mesh.moved and mesh.written and os.path.isfile(final):
                 try:
                     with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.5.1 · FEM 검증 실패\n'+one_line(exc))
+                        note.write('NX Module 4.5.2 · FEM 검증 실패\n'+one_line(exc))
                 except OSError as problem:
                     report.row('실패 기록',one_line(problem))
             raise
