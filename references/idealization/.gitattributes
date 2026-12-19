@@ -1,0 +1,2 @@
+# Keep the original journal byte-for-byte, including its Windows line endings.
+NX_Assy_37.py -text whitespace=cr-at-eol
