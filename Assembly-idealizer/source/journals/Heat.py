@@ -2,9 +2,9 @@
 """Heat loads of the components in the SIM of the AFM.
 
 Every heat source is one FEM placement. The SIM lists its FEM occurrences in another order than the assembly, so a
-placement is recognized by its FEM file and the position of its elements. The load is applied to the solid elements.
-NX applies the given value to every selected element, with "Per Element" and with "Per Selection Entity". So each
-element gets the total power divided by the number of elements.
+placement is recognized by its FEM file and the position of its elements. The load is applied to the null shells on the
+bottom of the component. NX applies the given value to every selected element, with "Per Element" and with "Per
+Selection Entity". So each element gets the total power divided by the number of elements.
 """
 import os
 import sys
@@ -19,7 +19,7 @@ sys.path.insert(0, HERE)
 from SimCommon import Job, line, load_journal, new_sim, open_afm, save, show  # noqa: E402
 
 job = Job(WORK, 'heat')
-MARK = '[HEAT'
+SUFFIX = ' Bottom'  # of the element group of a load
 
 
 class Log(list):
@@ -52,8 +52,8 @@ def find_unit(sim, *names):
 
 # ---- Elements of one placement ----
 def read_occurrence(cc, occurrence):
-    """The solid elements and the limits of all their nodes."""
-    low, high, solids, notes = [1e30]*3, [-1e30]*3, [], set()
+    """The 2D elements as (element, points), and the limits of the solids."""
+    low, high, shells, notes = [1e30]*3, [-1e30]*3, [], set()
     label = misses = 0
     while misses < 500:
         label += 1
@@ -65,27 +65,47 @@ def read_occurrence(cc, occurrence):
             continue
         misses = 0
         points = cc.element_points(element, notes)
-        if not points or cc.element_dimension(element, points, notes) != 3:
+        size = cc.element_dimension(element, points, notes) if points else None
+        if size == 2:
+            shells.append((element, points))
+        if size != 3:
             continue
-        solids.append(element)
         for p in points:
             for k in range(3):
                 low[k] = min(low[k], p[k])
                 high[k] = max(high[k], p[k])
-    return solids, low + high
+    return shells, low + high
+
+
+def bottom(cc, source, shells):
+    """The elements in the outermost plane that faces down."""
+    down, flat = source['down'], []
+    for element, points in shells:
+        normal = cc.plane_normal(points)
+        if normal is not None and abs(sum(a*b for a, b in zip(normal, down))) > .98:
+            flat.append((sum(p[k]*down[k] for p in points for k in range(3))/len(points), element, cc.element_area(points)))
+    if not flat:
+        raise RuntimeError('%s의 바닥면(%s)에 2D 요소가 없습니다. 열 커플링을 켜고 FEM을 다시 만들어 Null Shell을 넣으세요.'
+                           % (source['location'], source['side']))
+    box, last = source['box'], max(f[0] for f in flat)
+    limit = .02 + 1e-3*max(box[k + 3] - box[k] for k in range(3))
+    chosen = [f for f in flat if f[0] > last - limit]
+    areas = [f[2] for f in chosen]
+    log.w('%s : 바닥면 %s, 요소 %d개, 면적 %.4g mm2, 요소 면적 %.3g - %.3g mm2'
+          % (source['name'], source['side'], len(chosen), sum(areas), min(areas), max(areas)))
+    return [f[1] for f in chosen]
 
 
 def match(cc, sim, sources):
-    """The solid elements of every source."""
+    """The bottom elements of every source."""
     wanted = {os.path.splitext(s['fem'])[0].lower() for s in sources}
     found = {}
     for occurrence in cc.find_occurrences(sim, log, set()):
         name = cc.occurrence_file(occurrence).lower()
         if name in wanted:
             job.stage('요소 읽기 ' + name)
-            solids, box = read_occurrence(cc, occurrence)
-            if solids:
-                found.setdefault(name, []).append((solids, box))
+            shells, box = read_occurrence(cc, occurrence)
+            found.setdefault(name, []).append((shells, box))
     result = []
     for source in sources:
         box = source['box']
@@ -94,13 +114,20 @@ def match(cc, sim, sources):
                       if max(abs(a - b) for a, b in zip(o[1], box)) < limit]
         if len(same_place) != 1:
             raise RuntimeError('SIM에서 소자 위치를 하나로 정하지 못했습니다. %s (%d곳)' % (source['location'], len(same_place)))
-        result.append(same_place[0][0])
+        result.append(bottom(cc, source, same_place[0][0]))
     return result
 
 
 # ---- Load ----
-def remove_old(session, sim):
-    old = [o for items in (sim.Simulation.Loads, sim.CaeGroups) for o in items if (o.Name or '').upper().startswith(MARK)]
+def ours(name, names):
+    """names: the loads of the last run and of this one. 1.5.0 to 1.5.2 began theirs with [HEAT] or [HEAT001]."""
+    name = (name or '').upper()
+    return name in names or name.startswith(('[HEAT]', '[HEAT0', '[HEAT1'))
+
+
+def remove_old(session, sim, names):
+    names = names | {n + SUFFIX.upper() for n in names}
+    old = [o for items in (sim.Simulation.Loads, sim.CaeGroups) for o in items if ours(o.Name, names)]
     if not old:
         return
     mark = session.SetUndoMark(NXOpen.Session.MarkVisibility.Invisible, 'Old heat loads')
@@ -130,10 +157,8 @@ def power_property(table):
     raise RuntimeError('Heat Load의 크기 속성을 찾지 못했습니다. ' + ', '.join(names))
 
 
-def old_fields(sim):
-    """The fields this program made before, by name."""
-    fields = sim.FieldManager.Fields
-    return {f.Name.upper(): f for f in fields if (f.Name or '').upper().startswith(MARK)}
+def fields_by_name(sim):
+    return {(f.Name or '').upper(): f for f in sim.FieldManager.Fields}
 
 
 def table_field(sim, name, points, watt, second):
@@ -144,7 +169,7 @@ def table_field(sim, name, points, watt, second):
                                             False, False, 0.0, False, False, 0.0, False, 0, False, 0.0)
     power = fields.CreateDependentVariable(none, fields.GetNameVariable('heat load', watt.Measure), watt)
     values = [float(v) for point in points for v in point]
-    table = old_fields(sim).get(name.upper())
+    table = fields_by_name(sim).get(name.upper())
     if table is None:
         table = fields.CreateFieldTable(name, [time], [power], values)
         log.w('Field 생성 ' + name)
@@ -156,24 +181,25 @@ def table_field(sim, name, points, watt, second):
     return table
 
 
-def remove_unused_fields(sim, used):
-    for name, field in old_fields(sim).items():
-        if name not in used:
+def remove_unused_fields(sim, names, used):
+    for name, field in fields_by_name(sim).items():
+        if ours(name, names) and name not in used:
             if sim.FieldManager.DeleteField(field):
                 raise RuntimeError('쓰지 않는 발열 Field를 지우지 못했습니다. ' + name)
             log.w('Field 삭제 ' + name)
 
 
 def add_load(cc, sim, source, elements, watt, second, notes):
-    group = '%s_%d elements' % (source['name'], len(elements))
+    group = source['name'] + SUFFIX
     cc.create_group(sim, group, None, [{'element': e} for e in elements], log, notes)
     group = cc.find_group(sim, group)
     if group is None:
         raise RuntimeError('요소 그룹을 만들지 못했습니다. ' + source['location'])
+    kinds = NXOpen.CAE.CaeSetGroupFilterType
     builder = sim.Simulation.CreateBcBuilderForLoadDescriptor('Heat Load', source['name'])
     try:
         builder.BcName = source['name']
-        builder.TargetSetManager.SetTargetSetGroup(0, NXOpen.CAE.CaeSetGroupFilterType.Element, group)
+        builder.TargetSetManager.SetTargetSetGroup(0, getattr(kinds, 'ShellElement', None) or kinds.Element, group)
         table = builder.PropertyTable
         name, share = power_property(table), 1.0/len(elements)
         if source['points']:
@@ -185,7 +211,7 @@ def add_load(cc, sim, source, elements, watt, second, notes):
                 sim.Expressions.CreateSystemExpressionWithUnits(repr(source['power']*share), watt))
             text = '%s, %g W' % (source['location'], source['power'])
         table.SetScalarFieldWrapperPropertyValue(name, wrapper)
-        cc.set_description(table, text + ' / %d elements' % len(elements), notes)
+        cc.set_description(table, text + ' / %d bottom elements' % len(elements), notes)
         if builder.CommitAddBc() is None:
             raise RuntimeError('열하중을 만들지 못했습니다. ' + source['location'])
     finally:
@@ -209,16 +235,19 @@ def main():
     log.w('SIM : ' + paths['sim'])
     sources, notes = paths['sources'], set()
     found = match(cc, sim, sources)
-    remove_old(session, sim)
+    current = {s['name'].upper() for s in sources}
+    names = current | {n.upper() for n in paths['old']}
+    remove_old(session, sim, names)
     watt, second = find_unit(sim, 'Watt', 'W'), find_unit(sim, 'Second', 'Sec', 's')
     for source, elements in zip(sources, found):
         job.stage('발열 입력 ' + source['location'])
         add_load(cc, sim, source, elements, watt, second, notes)
-    remove_unused_fields(sim, {s['name'].upper() for s in sources if s['points']})
-    missing = {s['name'].upper() for s in sources if s['points']} - set(old_fields(sim))
+    used = {s['name'].upper() for s in sources if s['points']}
+    remove_unused_fields(sim, names, used)
+    missing = used - set(fields_by_name(sim))
     if missing:
         raise RuntimeError('SIM에서 발열 Field를 찾지 못했습니다. ' + ', '.join(sorted(missing)))
-    made = sum(1 for load in sim.Simulation.Loads if (load.Name or '').upper().startswith(MARK))
+    made = sum(1 for load in sim.Simulation.Loads if (load.Name or '').upper() in current)
     if made != len(sources):
         raise RuntimeError('SIM의 발열 하중 수가 다릅니다. %d / %d' % (made, len(sources)))
     job.stage('SIM 저장')

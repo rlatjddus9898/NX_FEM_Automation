@@ -112,10 +112,10 @@ class Simulation:
             if os.environ.get('MOCK_BC_FAIL', '-') in name:
                 raise RuntimeError('BC refused')
             (index, kind, group), = target
-            assert (index, kind) == (0, 'Element') and set(e.Shape for e in group.items) == {'Tet'}
+            assert (index, kind) == (0, 'ShellElement') and set(e.Shape for e in group.items) == {'Tri'} and group.Name == name + ' Bottom'
             points = [[n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z] for e in group.items for n in e.GetNodes()]
             self.Loads.append(Thing(name, data=dict(name=name, value=table.value, text=table.text, count=len(group.items),
-                                                    low=[min(p[k] for p in points) for k in range(3)])))
+                                                    box=[f(p[k] for p in points) for f in (min, max) for k in range(3)])))
             return self.Loads[-1]
         return NS(PropertyTable=table, TargetSetManager=NS(SetTargetSetGroup=lambda *a: target.append(a)), CommitAddBc=commit, Destroy=lambda: None)
 

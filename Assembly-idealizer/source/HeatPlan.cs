@@ -16,6 +16,8 @@ namespace AssyIdealizer
         public double On { get; set; }
         public double Off { get; set; }
         public string OnTimes { get; set; }
+        /// <summary>Direction of the bottom in the AFM, such as "-Z". Empty: the side that sits on the PCB.</summary>
+        public string Face { get; set; }
 
         /// <summary>Start and end in seconds, sorted.</summary>
         public List<double[]> Intervals(double period)

@@ -13,7 +13,8 @@ namespace AssyIdealizer
     /// <summary>Heat table of one AFM: every placement with its power, off power and on times within one period.</summary>
     class HeatWindow : Form
     {
-        const int Part = 0, Where = 1, On = 2, Off = 3, Times = 4, Duty = 5, Mean = 6;
+        const int Part = 0, Where = 1, On = 2, Off = 3, Times = 4, Duty = 5, Mean = 6, Face = 7;
+        const string Auto = "자동";
         static readonly Color Danger = Color.FromArgb(178, 44, 44), Muted = Color.FromArgb(94, 110, 128), Accent = Color.FromArgb(0, 122, 112);
         readonly string folder;
         readonly Settings settings;
@@ -61,11 +62,15 @@ namespace AssyIdealizer
                                           SelectionMode = DataGridViewSelectionMode.RowHeaderSelect, EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2,
                                           AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeight = 28,
                                           ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing });
-            string[] titles = { "소자 (FEM)", "조립 위치", "ON (W)", "OFF (W)", "켜지는 구간 (s)", "Duty", "평균 (W)" };
-            float[] widths = { 150, 230, 60, 60, 170, 55, 65 };
+            string[] titles = { "소자", "조립 위치", "ON (W)", "OFF (W)", "켜지는 구간 (s)", "Duty", "평균 (W)", "바닥면" };
+            float[] widths = { 110, 200, 60, 60, 160, 55, 65, 90 };
             for (int i = 0; i < titles.Length; i++)
             {
-                grid.Columns.Add(titles[i], titles[i]);
+                if (i == Face)
+                    grid.Columns.Add(new DataGridViewComboBoxColumn { HeaderText = titles[i], FlatStyle = FlatStyle.Flat,
+                                                                      DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton });
+                else
+                    grid.Columns.Add(titles[i], titles[i]);
                 grid.Columns[i].FillWeight = widths[i];
                 grid.Columns[i].ReadOnly = i == Part || i == Where || i == Duty || i == Mean;
                 grid.Columns[i].SortMode = DataGridViewColumnSortMode.NotSortable;
@@ -73,7 +78,17 @@ namespace AssyIdealizer
                     grid.Columns[i].DefaultCellStyle.ForeColor = Muted;
             }
             foreach (Place place in model.Places.Where(p => p.Mapped && p.Shape != null).OrderBy(p => p.Fem, StringComparer.OrdinalIgnoreCase))
-                grid.Rows[grid.Rows.Add(place.Fem, model.Key(place), "", "", "", "", "")].Tag = place;
+            {
+                DataGridViewRow row = grid.Rows[grid.Rows.Add(model.Label(place), model.Key(place), "", "", "", "", "")];
+                row.Tag = place;
+                row.Cells[Part].ToolTipText = place.Fem;
+                HeatFace face = HeatFace.Of(model, place, "");
+                var cell = (DataGridViewComboBoxCell)row.Cells[Face];
+                cell.Items.Add(Auto + " (" + face.Axis + ")");
+                cell.Items.AddRange(HeatFace.Axes);
+                cell.Value = cell.Items[0];
+                cell.ToolTipText = face.On == null ? "맞닿은 부품이 없어 아래쪽으로 가정했습니다. 다르면 직접 고르세요." : face.On.Name + "에 닿은 면입니다. 다르면 직접 고르세요.";
+            }
 
             Add(new Label { Text = "전체 발열 (1주기)", Bounds = new Rectangle(16, 458, 200, 20), Anchor = Left | Bottom });
             total = Add(new Label { Bounds = new Rectangle(224, 458, 720, 20), Anchor = Left | Right | Bottom, TextAlign = ContentAlignment.TopRight });
@@ -97,6 +112,7 @@ namespace AssyIdealizer
             KeyPreview = true;
             KeyDown += (o, e) => { if (e.Control && e.KeyCode == Keys.S && apply.Enabled) { e.SuppressKeyPress = true; Apply(); } };
             grid.CellValueChanged += (o, e) => { if (!filling) Recount(); };
+            grid.CurrentCellDirtyStateChanged += (o, e) => { if (grid.CurrentCell is DataGridViewComboBoxCell && grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
             grid.SelectionChanged += (o, e) => { if (!filling && grid.CurrentRow != null) Picked((Place)grid.CurrentRow.Tag); };
             foreach (NumericUpDown number in new[] { period, cycles })
                 number.ValueChanged += (o, e) => { if (!filling) Recount(); };
@@ -150,7 +166,15 @@ namespace AssyIdealizer
 
         static HeatSource Read(DataGridViewRow row)
         {
-            return new HeatSource { Fem = Cell(row, Part), Location = Cell(row, Where), On = Power(row, On), Off = Power(row, Off), OnTimes = Cell(row, Times) };
+            return new HeatSource { Fem = ((Place)row.Tag).Fem, Location = Cell(row, Where), On = Power(row, On), Off = Power(row, Off), OnTimes = Cell(row, Times), Face = Side(row) };
+        }
+
+        static string Side(DataGridViewRow row) { return Cell(row, Face).StartsWith(Auto) ? "" : Cell(row, Face); }
+
+        static void SetSide(DataGridViewRow row, string side)
+        {
+            var cell = (DataGridViewComboBoxCell)row.Cells[Face];
+            cell.Value = HeatFace.Axes.Contains(side) ? side : cell.Items[0];
         }
 
         static bool Used(DataGridViewRow row) { return Cell(row, On) != "" || Cell(row, Off) != "" || Cell(row, Times) != ""; }
@@ -199,7 +223,7 @@ namespace AssyIdealizer
             if (problem != "")
                 Say(problem, true);
             else
-                Say("발열량이 빈 부품은 발열하지 않습니다. 입력한 값은 소자 전체의 W입니다.", false);
+                Say("발열량이 빈 부품은 발열하지 않습니다. 입력한 값은 소자 전체의 W이고, 바닥면에 들어갑니다.", false);
             chart.Invalidate();
             changed = true;
         }
@@ -213,11 +237,12 @@ namespace AssyIdealizer
             var lost = plan.Sources.ToList();
             foreach (DataGridViewRow row in grid.Rows)
             {
-                HeatSource s = plan.Sources.FirstOrDefault(x => x.Location == Cell(row, Where) && String.Equals(x.Fem, Cell(row, Part), StringComparison.OrdinalIgnoreCase));
+                HeatSource s = plan.Sources.FirstOrDefault(x => x.Location == Cell(row, Where) && String.Equals(x.Fem, ((Place)row.Tag).Fem, StringComparison.OrdinalIgnoreCase));
                 lost.Remove(s);
                 row.Cells[On].Value = s == null ? "" : HeatPlan.Text(s.On);
                 row.Cells[Off].Value = s == null ? "" : HeatPlan.Text(s.Off);
                 row.Cells[Times].Value = s == null ? "" : s.OnTimes;
+                SetSide(row, s == null ? "" : s.Face);
             }
             filling = false;
             Recount();
@@ -244,8 +269,11 @@ namespace AssyIdealizer
             }
             filling = true;
             foreach (DataGridViewRow row in rows.Skip(1))
+            {
                 foreach (int column in new[] { On, Off, Times })
                     row.Cells[column].Value = rows[0].Cells[column].Value;
+                SetSide(row, Side(rows[0]));
+            }
             filling = false;
             Recount();
         }

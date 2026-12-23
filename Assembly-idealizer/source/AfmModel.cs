@@ -150,6 +150,34 @@ namespace AssyIdealizer
         }
         Dictionary<Place, string> keys;
 
+        /// <summary>Short unique name of a component: FPGA1, FPGA2 for the placements of FPGA_i.fem.</summary>
+        public string Label(Place place)
+        {
+            if (labels == null)
+            {
+                labels = new Dictionary<Place, string>();
+                var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var twins in Places.Where(p => p.Mapped).GroupBy(p => p.Fem, StringComparer.OrdinalIgnoreCase))
+                {
+                    string stem = Path.GetFileNameWithoutExtension(twins.Key);
+                    if (stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
+                        stem = stem.Substring(0, stem.Length - 2);
+                    // U1 stays U1, and more of them are U1_1 and U1_2.
+                    bool digit = Char.IsDigit(stem[stem.Length - 1]), one = twins.Count() == 1;
+                    int n = 0;
+                    foreach (Place p in twins)
+                    {
+                        string plain = digit && one ? stem : stem + (digit ? "_" : "") + ++n, name = plain;
+                        for (int i = 2; !used.Add(name); i++)
+                            name = plain + "_" + i;
+                        labels[p] = name;
+                    }
+                }
+            }
+            return labels[place];
+        }
+        Dictionary<Place, string> labels;
+
         /// <summary>Where the component is in the CAD assembly, such as "PCB_ASSY / FPGA".</summary>
         public string Location(Place place)
         {

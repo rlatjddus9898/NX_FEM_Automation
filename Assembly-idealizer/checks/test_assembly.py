@@ -357,7 +357,7 @@ class AssemblyRun(unittest.TestCase):
         out = self.cad/'top_idealized_parts'
         env = {k: options.pop(k) for k in list(options) if k.isupper()}
         plan = dict(dict(Period=5000, Cycles=1, Mode='table'), **options)
-        plan['Sources'] = [dict(zip(('Location', 'Fem', 'On', 'Off', 'OnTimes'), s)) for s in sources]
+        plan['Sources'] = [dict(zip(('Location', 'Fem', 'On', 'Off', 'OnTimes', 'Face'), s)) for s in sources]
         (out/'heat_loads.json').write_text(json.dumps(plan), encoding='utf-8')
         run = subprocess.run(['mono', str(EXE), '--heat', str(out), '--nx', str(self.nx)], env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
         sims = list(out.glob('*.sim'))
@@ -373,20 +373,22 @@ class AssemblyRun(unittest.TestCase):
         return name, table['x'], table['y'], list(zip(table['values'][::2], table['values'][1::2]))
 
     def test_heat_table_per_placement(self):
-        self.run_exe(self.stack(), fem=True)
-        # Two placements of the same part with different heat.
+        self.run_exe(self.stack(), coupling=True)
+        # Two placements of the same part with different heat. The first plate sits below the board, the second one is alone.
         run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, '2000-2400'), ('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'),
                              ('board', 'board_i.fem', 3, 1, ''))
         self.assertEqual((run.returncode, len(sim['loads'])), (0, 3), run.stdout + run.stderr)
-        self.assertEqual([load['low'] for load in sim['loads']], [[0, 0, 0], [100, 0, 0], [0, 0, 2]])
+        self.assertEqual([(load['box'], load['count']) for load in sim['loads']],
+                         [([0, 0, 2, 30, 30, 2], 18), ([100, 0, 0, 130, 30, 0], 18), ([0, 0, 2, 30, 30, 2], 18)])
         self.assertEqual(self.rows(sim), ('Heat Load', [['time', 'Time', 'Second']], [['heat load', 'Power', 'Watt']],
                                             [(0, 1), (1999.9, 1), (2000, 10), (2400, 10), (2401, 1), (5000, 1)]))
         self.assertEqual(self.rows(sim, 1)[3], [(0, 6), (1000, 6), (1001, 0), (3999.9, 0), (4000, 6), (5000, 6)])
         self.assertEqual(self.rows(sim, 2)[3], [(0, 3), (5000, 3)])
-        self.assertEqual(list(sim['fields']), ['[HEAT]_plate_1', '[HEAT]_plate_2', '[HEAT]_board'])
+        self.assertEqual(list(sim['fields']), ['[Heatload][plate1][10[W]]', '[Heatload][plate2][6[W]]', '[Heatload][board1][3[W]]'])
+        self.assertIn('바닥면을 가정함: plate2 -Z', run.stdout)
         # The next run updates the field and removes the others, over several periods and as steady values.
         run, sim = self.heat(('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
-        self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'[HEAT]_plate_2': 1})
+        self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'[Heatload][plate2][6[W]]': 1})
         self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 1000, 1001, 3999.9, 4000, 6000, 6001, 8999.9, 9000, 10000])
         # The points of one window, a gap of one second, and a window that ends with the period.
         for times, points in (('200-300', [(0, 0), (199.9, 0), (200, 100), (300, 100), (301, 0), (5000, 0)]),
@@ -407,7 +409,7 @@ class AssemblyRun(unittest.TestCase):
         good = ('plate #1', 'plate_i.fem', 10, 1, '2000-2400')
         run, sim = self.heat(good)
         self.assertEqual((run.returncode, len(sim['couplings']), len(sim['loads'])), (0, 1, 1), run.stdout + run.stderr)
-        for options, text in ((dict(MOCK_BC_FAIL='HEAT'), 'BC refused'), (dict(MOCK_HEAT_NAME='Watts'), 'Distribution, Watts')):
+        for options, text in ((dict(MOCK_BC_FAIL='Heatload'), 'BC refused'), (dict(MOCK_HEAT_NAME='Watts'), 'Distribution, Watts')):
             run, after = self.heat(good, **options)
             self.assertEqual((run.returncode, after), (1, sim))
             self.assertIn(text, run.stderr)
@@ -418,6 +420,40 @@ class AssemblyRun(unittest.TestCase):
             self.assertIn('구간', run.stderr)
         run, after = self.heat(('gone', 'plate_i.fem', 1, 0, ''))
         self.assertIn('찾지 못했습니다. gone', run.stderr)
+
+    def test_heat_on_the_bottom_that_sits_on_the_pcb(self):
+        self.part('MAIN_PCB.prt', boxes=[[0, 0, 0, 100, 100, 2]])
+        self.part('FPGA.prt', boxes=[[0, 0, 0, 20, 20, 4]])
+        self.part('U1.prt', boxes=[[0, 0, 0, 10, 10, 3]])
+        self.part('LID.prt', boxes=[[0, 0, 0, 100, 100, 2]])
+        c = s = 2**-.5
+        at = [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 10],
+              [1, 0, 0, 10, 0, 1, 0, 10, 0, 0, 1, 12],      # on top of the PCB, the lid is as close
+              [1, 0, 0, 10, 0, -1, 0, 40, 0, 0, -1, 10],    # upside down below the PCB
+              [c, -s, 0, 60, s, c, 0, 60, 0, 0, 1, 12.5],   # turned by 45 degrees, 0.5 mm above the PCB
+              [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 16]]
+        self.run_exe(self.part('top.prt', solid=False, children=['MAIN_PCB.prt', 'FPGA.prt', 'FPGA.prt', 'U1.prt', 'LID.prt'], at=at), coupling=True)
+        sources = [('FPGA #1', 'FPGA_i.fem', 10, 0, '200-300'), ('FPGA #2', 'FPGA_i.fem', 0.5, 0, '200-300'), ('U1', 'U1_i.fem', 2, 0, '')]
+        run, sim = self.heat(*sources)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual([load['name'] for load in sim['loads']], ['[Heatload][FPGA1][10[W]]', '[Heatload][FPGA2][0.5[W]]', '[Heatload][U1][2[W]]'])
+        self.assertEqual([load['box'][2::3] for load in sim['loads']], [[12, 12], [10, 10], [12.5, 12.5]])
+        self.assertNotIn('가정', run.stdout)
+        # A side chosen by hand. A new power gives the load and its field a new name.
+        path = next((self.cad/'top_idealized_parts').glob('*.sim'))
+        sim['loads'].append(dict(sim['loads'][0], name='[Heatload][FPGA9][1[W]]'))
+        sim['fields']['[Heatload][FPGA9][1[W]]'] = dict(sim['fields']['[Heatload][FPGA1][10[W]]'])
+        path.write_text(json.dumps(sim), encoding='utf-8')
+        run, sim = self.heat(('FPGA #1', 'FPGA_i.fem', 12, 0, '200-300', '+Z'))
+        self.assertEqual([load['name'] for load in sim['loads']], ['[Heatload][FPGA9][1[W]]', '[Heatload][FPGA1][12[W]]'], run.stderr)
+        self.assertEqual(sorted(sim['fields']), ['[Heatload][FPGA1][12[W]]', '[Heatload][FPGA9][1[W]]'])
+        self.assertEqual((sim['loads'][1]['box'][2::3], sim['groups']), ([16, 16], ['[Heatload][FPGA1][12[W]] Bottom']))
+
+    def test_heat_needs_null_shells(self):
+        self.run_exe(self.stack(), fem=True)
+        run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, ''))
+        self.assertEqual((run.returncode, sim), (1, []))
+        self.assertIn('Null Shell', run.stderr)
 
     # ---- Materials ----
     def materials(self, *jobs, **env):

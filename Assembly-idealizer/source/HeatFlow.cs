@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace AssyIdealizer
@@ -31,19 +30,23 @@ namespace AssyIdealizer
             var active = plan.Sources.Where(s => s.On > 0 || s.Off > 0).ToList();
             var placed = model.Places.Where(p => p.Mapped).ToLookup(model.Key);
             var jobs = new List<object>();
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var names = new List<string>();
+            var assumed = new List<string>();
             foreach (HeatSource source in active)
             {
                 Place place = placed[source.Location].FirstOrDefault();
                 if (place == null || place.Shape == null || !Names.Equals(place.Fem, source.Fem))
                     throw new Exception("AFM에서 소자를 찾지 못했습니다. " + source.Location);
                 var points = plan.Mode == "table" ? plan.Table(source) : new List<double[]>();
-                // The load and its field keep this name in the next run, so that the field is updated.
-                string plain = "[HEAT]_" + Regex.Replace(source.Location, @"[^\w.-]+", "_"), name = plain;
-                for (int i = 2; !names.Add(name); i++)
-                    name = plain + "_" + i;
+                HeatFace face = HeatFace.Of(model, place, source.Face);
+                if (face.On == null)
+                    assumed.Add(model.Label(place) + " " + face.Axis);
+                double power = plan.Mode == "average" ? source.Average(plan.Period) : source.On;
+                // The format 성연 chose. The power is the one while it is on.
+                string name = "[Heatload][" + model.Label(place) + "][" + HeatPlan.Text(Math.Round(power, 4)) + "[W]]";
+                names.Add(name);
                 jobs.Add(new { name, location = source.Location,
-                               fem = source.Fem, box = place.Box(), power = plan.Mode == "average" ? source.Average(plan.Period) : source.On, points });
+                               fem = source.Fem, box = place.Box(), down = face.Down, side = face.Axis, power, points });
             }
 
             NewRun();
@@ -51,11 +54,17 @@ namespace AssyIdealizer
             bool fresh = sim == null;
             if (fresh)
                 sim = NewFile(folder, stem + "_sim", ".sim");
+            // Loads of the same format may also be made by hand. Only the ones of this program are replaced.
+            string record = Path.Combine(folder, "heat_made.json");
+            var json = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
+            var made = File.Exists(record) ? json.Deserialize<Dictionary<string, List<string>>>(File.ReadAllText(record, Encoding.UTF8)) : new Dictionary<string, List<string>>();
+            List<string> old;
+            if (fresh || !made.TryGetValue(Path.GetFileName(sim), out old))
+                old = new List<string>();
             Directory.CreateDirectory(scripts);
             foreach (string name in new[] { "nx_create_couplings.py", "SimCommon.py" })
                 File.WriteAllBytes(Path.Combine(scripts, name), Resource(name));
-            var json = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
-            File.WriteAllText(At("heat.json"), json.Serialize(new { master, afm, sim, sources = jobs }), Utf);
+            File.WriteAllText(At("heat.json"), json.Serialize(new { master, afm, sim, old, sources = jobs }), Utf);
             string journal = At("Heat.py"), backup = At("before.sim");
             File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("Heat.py")).Replace("__WORK__", json.Serialize(WorkDir)), Utf);
             if (!fresh)
@@ -78,8 +87,11 @@ namespace AssyIdealizer
                 if (File.Exists(At("heat.log")))
                     File.Copy(At("heat.log"), Path.Combine(folder, "heat_report.txt"), true);
             }
+            made[Path.GetFileName(sim)] = names;
+            File.WriteAllText(record, json.Serialize(made), Utf);
             string note = File.ReadAllText(At("heat.ok"), Encoding.UTF8);
-            return Path.GetFileName(sim) + "에 발열 소자 " + jobs.Count + "개 반영" + (note == "" ? "" : ", " + note);
+            return Path.GetFileName(sim) + "에 발열 소자 " + jobs.Count + "개 반영" + (note == "" ? "" : ", " + note) +
+                   (assumed.Count == 0 ? "" : ". 맞닿은 부품이 없어 바닥면을 가정함: " + String.Join(", ", assumed));
         }
 
         /// <summary>Coupling.py and Heat.py report through files named after the action.</summary>
