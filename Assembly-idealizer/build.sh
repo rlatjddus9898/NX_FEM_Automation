@@ -1,7 +1,20 @@
 #!/bin/sh
-# Build dist/AssyIdealizer.exe on Linux with Mono. On Windows use source\Build.cmd.
+# Build dist/AssyIdealizer.exe and its ZIP on Linux with Mono. On Windows use source\Build.cmd.
+# Always compile against the real .NET Framework 4.8 API. Mono's own libraries accept calls
+# (such as String.Trim(char)) that do not exist on Windows and crash the program at startup.
 set -e
 cd "$(dirname "$0")"
-mcs -langversion:5 -optimize+ -platform:anycpu -target:winexe \
-    -r:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Web.Extensions.dll \
+FX="${NET48_REF:-$HOME/.cache/net48ref/build/.NETFramework/v4.8}"
+if [ ! -f "$FX/mscorlib.dll" ]; then
+    mkdir -p "$HOME/.cache/net48ref"
+    curl -fsSL -o "$HOME/.cache/net48ref/ref.zip" https://api.nuget.org/v3-flatcontainer/microsoft.netframework.referenceassemblies.net48/1.0.3/microsoft.netframework.referenceassemblies.net48.1.0.3.nupkg
+    unzip -qo "$HOME/.cache/net48ref/ref.zip" -d "$HOME/.cache/net48ref"
+fi
+set --
+for name in mscorlib System System.Core System.Drawing System.Windows.Forms System.Web.Extensions; do
+    set -- "$@" "-r:$FX/$name.dll"
+done
+mcs -langversion:5 -noconfig -nostdlib "$@" -optimize+ -platform:anycpu -target:winexe \
     -resource:../longeron/source/NX_Assy_37.py,NX_Assy_37.py -out:dist/AssyIdealizer.exe source/*.cs
+rm -f dist/AssyIdealizer.zip
+(cd dist && python3 -m zipfile -c AssyIdealizer.zip AssyIdealizer.exe)

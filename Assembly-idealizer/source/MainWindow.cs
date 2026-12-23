@@ -28,7 +28,7 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화 1.0";
+            Text = "조립품 일괄 이상화 1.0.1";
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);

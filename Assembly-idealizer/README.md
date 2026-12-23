@@ -1,4 +1,4 @@
-# 조립품 일괄 이상화 1.0
+# 조립품 일괄 이상화 1.0.1
 
 [AssyIdealizer.exe 다운로드](dist/AssyIdealizer.exe?raw=true) · [ZIP 다운로드](dist/AssyIdealizer.zip?raw=true)
 
@@ -28,5 +28,7 @@
 ## 빌드와 검증
 
 Windows에서는 `source\Build.cmd`, Linux에서는 `./build.sh`로 빌드합니다. `dist`의 ZIP에는 같은 exe가 들어 있습니다. `python3 checks/test_assembly.py`는 모의 NX로 실행파일과 저널의 일괄 처리를 검사합니다(Linux, Mono).
+
+1.0은 Windows의 .NET Framework에 없는 함수를 호출해 창이 열리지 않았습니다. 1.0.1부터 .NET Framework 4.8 기준으로 빌드합니다.
 
 **실제 NX에서는 아직 실행하지 않았습니다.** Windows, .NET Framework 4.x, Python 저널과 CAE를 쓸 수 있는 NX 2007이 필요합니다.

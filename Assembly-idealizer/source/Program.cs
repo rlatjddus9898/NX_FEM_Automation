@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
 
 namespace AssyIdealizer
 {
@@ -17,11 +17,25 @@ namespace AssyIdealizer
         {
             if (args.Length > 0 && args[0] == "--run")
                 return RunConsole(args);
+            try
+            {
+                ShowWindow(args.Length > 0 ? args[0] : null);
+            }
+            catch (Exception ex)
+            {
+                // Without this the program would just not open.
+                MessageBox.Show(ex.ToString(), "조립품 일괄 이상화 오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 1;
+            }
+            return 0;
+        }
+
+        static void ShowWindow(string file)
+        {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             // Dropping an assembly on the EXE icon passes its path as the only argument.
-            Application.Run(new MainWindow(args.Length > 0 ? args[0] : null));
-            return 0;
+            Application.Run(new MainWindow(file));
         }
 
         // --run <assembly.prt> [--out dir] [--nx run_journal.exe] [--hole mm] [--blend mm]
