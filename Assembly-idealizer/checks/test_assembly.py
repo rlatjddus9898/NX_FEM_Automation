@@ -88,8 +88,12 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual(self.saved(), self.saved('top_idealized_parts_02'))
 
     def test_skip_fasteners(self):
-        run = self.run_exe(self.assembly(), '--skip-fasteners')
-        self.assertNotIn('bolt_M4x10_i.prt', self.saved())
+        self.part('bolt_M4x10.prt')
+        self.part('NAS1351_SHCS.prt')
+        self.part('plate.prt')
+        run = self.run_exe(self.part('top.prt', solid=False, children=['bolt_M4x10.prt', 'NAS1351_SHCS.prt', 'plate.prt']),
+                           '--skip-fasteners')
+        self.assertEqual(self.saved(), {'plate_i.prt'})
         self.assertIn('제외\t', run.stdout)
 
     def test_same_name_in_two_folders(self):
@@ -218,6 +222,43 @@ class AssemblyRun(unittest.TestCase):
         self.part('good.prt')
         run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt']), fem=True)
         self.assertEqual((run.returncode, run.stdout.count('템플릿')), (2, 1), run.stdout)
+
+    # ---- Materials ----
+    def materials(self, *jobs, **env):
+        out = self.cad/'top_idealized_parts'
+        run = subprocess.run(['mono', str(EXE), '--materials', str(out), '--nx', str(self.nx), *jobs],
+                             env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
+        return run, lambda name: json.loads((out/name).read_text(encoding='utf-8'))
+
+    def fems(self, **parts):
+        for name, data in parts.items():
+            self.part(name + '.prt', **data)
+        self.run_exe(self.part('top.prt', solid=False, children=[n + '.prt' for n in parts]), '--no-afm', fem=True)
+
+    def test_material_per_fem_and_change(self):
+        self.fems(board={}, housing={}, other={})
+        run, fem = self.materials('board_i.fem=PCB:1900:1100:20.5', 'housing_i.fem=Aluminium:2700:896:167')
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(fem('board_i.fem')['used'], 'PCB')
+        self.assertEqual([round(v, 6) for v in fem('board_i.fem')['materials'][0]['values']], [1900, 1100, 20.5])
+        self.assertEqual((fem('housing_i.fem')['used'], fem('other_i.fem')['materials']), ('Aluminium', []))
+        # New values never edit a material that may be in use. They get a new name.
+        run, fem = self.materials('board_i.fem=PCB:1850:1000:15')
+        self.assertEqual((run.returncode, fem('board_i.fem')['used'], len(fem('board_i.fem')['materials'])), (0, 'PCB_02', 2), run.stdout)
+
+    def test_failed_material_restores_fem(self):
+        self.fems(bad=dict(lostmaterial=True), good={})
+        out = self.cad/'top_idealized_parts'
+        before = (out/'bad_i.fem').read_bytes()
+        run, fem = self.materials('bad_i.fem=PCB:1900:1100:20', 'good_i.fem=PCB:1900:1100:20')
+        self.assertEqual((run.returncode, (out/'bad_i.fem').read_bytes() == before, fem('good_i.fem')['used']), (2, True, 'PCB'), run.stdout)
+        self.assertIn('재료가 없습니다', run.stdout)
+
+    def test_material_needs_every_value(self):
+        self.fems(board={})
+        run, fem = self.materials('board_i.fem=PCB:0:1100:20')
+        self.assertEqual((run.returncode, fem('board_i.fem')['materials']), (1, []))
+        self.assertIn('PCB의 밀도', run.stderr)
 
 
 if __name__ == '__main__':

@@ -19,7 +19,7 @@ namespace AssyIdealizer
         readonly Label drop, runner, stage, summary;
         readonly NumericUpDown hole, blend, engraving, step, element;
         readonly CheckBox fasteners, fem, afm;
-        readonly Button browse, chooseRunner, start, stop, openResult, openLog;
+        readonly Button browse, chooseRunner, start, stop, openResult, openLog, materials;
         readonly ProgressBar meter;
         readonly ListView list;
         string input;
@@ -28,7 +28,7 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화·FEM·AFM 1.1.0";
+            Text = "조립품 일괄 이상화·FEM·AFM 1.2.0";
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
@@ -50,7 +50,7 @@ namespace AssyIdealizer
             engraving = AddLimit("음각 최대 깊이", 276, settings.Engraving);
             step = AddLimit("단차 최대 높이", 406, settings.Step);
             Add(new Label { Text = "단위 mm, 0은 제거 안 함", Bounds = new Rectangle(536, 119, 170, 22), ForeColor = Muted });
-            fasteners = Add(new CheckBox { Text = "체결류 제외 (M3~M12, washer, insert, 인서트, hscs가 이름에 있는 부품)",
+            fasteners = Add(new CheckBox { Text = "체결류 제외 (M3~M12, washer, insert, 인서트, hscs, shcs가 이름에 있는 부품)",
                                            Bounds = new Rectangle(16, 150, 560, 24), Checked = settings.SkipFasteners });
             fem = Add(new CheckBox { Text = "모든 _i.prt에 FEM 생성 (Space Systems Thermal, TET)", Bounds = new Rectangle(16, 180, 340, 24),
                                      Checked = settings.MakeFem });
@@ -93,6 +93,8 @@ namespace AssyIdealizer
                                       Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom });
             openLog = AddButton("실행 기록", 608, 570, 112, 34, () => Open(engine.WorkDir));
             openResult = AddButton("결과 폴더", 732, 570, 112, 34, () => Open(ResultFolder()));
+            materials = AddButton("FEM 재료 지정", 608, 610, 236, 34, ChooseMaterials);
+            materials.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
             openLog.Anchor = openResult.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
 
             DragEnter += (o, e) => e.Effect = !running && Dropped(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
@@ -286,6 +288,29 @@ namespace AssyIdealizer
             return Directory.Exists(output) ? output : Path.GetDirectoryName(output);
         }
 
+        /// <summary>Uses the FEMs of this run, or lets the user pick the result folder of an earlier one.</summary>
+        void ChooseMaterials()
+        {
+            if (!Engine.IsRunner(settings.Runner) && !ChooseRunner())
+                return;
+            string folder = engine != null && engine.Parts.Any(p => p.Fem != "") ? ResultFolder() : null;
+            if (folder == null)
+                using (var dialog = new FolderBrowserDialog { Description = "FEM이 있는 결과 폴더 선택", ShowNewFolderButton = false,
+                                                              SelectedPath = input == null ? "" : Path.GetDirectoryName(input) })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK)
+                        return;
+                    folder = dialog.SelectedPath;
+                }
+            if (Directory.GetFiles(folder, "*_i*.fem").Length == 0)
+            {
+                Say("이 폴더에는 *_i.fem이 없습니다. " + folder, true);
+                return;
+            }
+            using (var window = new MaterialWindow(folder, settings))
+                window.ShowDialog(this);
+        }
+
         static void Open(string folder)
         {
             Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
@@ -306,6 +331,7 @@ namespace AssyIdealizer
             start.Enabled = !running && input != null;
             start.BackColor = start.Enabled ? Accent : Color.FromArgb(200, 210, 214);
             stop.Enabled = running;
+            materials.Enabled = !running;
             openResult.Enabled = !running && ResultFolder() != null;
             openLog.Enabled = !running && engine != null && engine.WorkDir != null;
         }

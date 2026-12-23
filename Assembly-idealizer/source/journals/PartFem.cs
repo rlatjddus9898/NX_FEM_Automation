@@ -1,4 +1,6 @@
-// NX journal. Creates one Space Systems Thermal FEM (mm, linear TET) for every *_i.prt in fem.list.
+// NX journal with two actions. Every line of <action>.list is one job.
+// fem:      create one Space Systems Thermal FEM (mm, linear TET) for an *_i.prt.
+// material: create an isotropic material in an existing FEM and assign it to all its meshes.
 // Template creation, polygon, Mesh Mating and load handling follow panel/source/Nx.cs (Panel 0.99.4).
 // run_journal may reference only mscorlib and System, so no LINQ or HashSet here.
 using System;
@@ -15,7 +17,7 @@ using Path = System.IO.Path;
 
 public class PartFem
 {
-    const string Dir = @"__RUN_DIRECTORY__";
+    const string Dir = @"__RUN_DIRECTORY__", Act = "__ACTION__";
     const string Template = "femspacesysthermalmetric.fem", Solver = "NX SPACE SYSTEMS THERMAL", Analysis = "Thermal";
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     static Session session;
@@ -34,11 +36,11 @@ public class PartFem
     static string Line(string text) { return (text ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' '); }
     static void Log(string text)
     {
-        File.AppendAllText(At("fem.log"), DateTime.Now.ToString("HH:mm:ss", Inv) + "  " + text + Environment.NewLine, Encoding.UTF8);
+        File.AppendAllText(At(Act + ".log"), DateTime.Now.ToString("HH:mm:ss", Inv) + "  " + text + Environment.NewLine, Encoding.UTF8);
     }
     static void CheckStop()
     {
-        if (File.Exists(At("fem.stop"))) throw new OperationCanceledException("작업 중지");
+        if (File.Exists(At(Act + ".stop"))) throw new OperationCanceledException("작업 중지");
     }
     static void Stage(string text)
     {
@@ -46,7 +48,7 @@ public class PartFem
         stage = text;
         Log(text);
         // The program reads this file while it is written. The next stage updates it again.
-        try { File.WriteAllText(At("fem.stage"), position + "\t" + text, Encoding.UTF8); }
+        try { File.WriteAllText(At(Act + ".stage"), position + "\t" + text, Encoding.UTF8); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
@@ -109,6 +111,11 @@ public class PartFem
         if (!part.IsFullyLoaded) Loaded(part is Part ? ((Part)part).LoadThisPartFully() : part.LoadFully(), path);
         Need(part.IsFullyLoaded, "부분 로드 상태입니다. " + path);
         return part;
+    }
+    static void Save(FemPart fem)
+    {
+        using (PartSaveStatus saved = fem.Save(BasePart.SaveComponents.False, BasePart.CloseAfterSave.False))
+            Need(saved == null || (saved.NumberUnsavedParts == 0 && saved.NumberUnsavedObjects == 0), "저장하지 못한 FEM 객체가 있습니다.");
     }
     static void CloseAll()
     {
@@ -443,8 +450,7 @@ public class PartFem
         result.Note = Mate(fem, solids.Count);
         Mesh(fem, solids, requested, result);
         Stage("FEM 저장");
-        using (PartSaveStatus saved = fem.Save(BasePart.SaveComponents.False, BasePart.CloseAfterSave.False))
-            Need(saved == null || (saved.NumberUnsavedParts == 0 && saved.NumberUnsavedObjects == 0), "저장하지 못한 FEM 객체가 있습니다.");
+        Save(fem);
         CloseAll();
 
         Stage("저장한 FEM 확인");
@@ -457,13 +463,193 @@ public class PartFem
         return result;
     }
 
+    // ---- Material ----
+    static bool Has(string text, params string[] words)
+    {
+        foreach (string word in words) if (text.Contains(word)) return true;
+        return false;
+    }
+    /// The one property with this meaning. NX releases differ in spelling, so report all names if it is not clear.
+    static string Property(BasePropertyTable table, string title, string[] exact, string part)
+    {
+        var names = new List<string>();
+        for (int i = 0; i < table.GetPropertyCount(); i++) names.Add(table.GetPropertyNameByIndex(i));
+        foreach (string wanted in exact)
+            foreach (string name in names)
+                if (Norm(name) == wanted) return name;
+        var near = new List<string>();
+        foreach (string name in names)
+        {
+            string key = Norm(name);
+            if (key.Contains(part) && !Has(key, "LATENT", "TEMPERATURE", "REFERENCE", "FACTOR", "VOLUM", "ELECTRIC", "AREA", "SURFACE")) near.Add(name);
+        }
+        if (near.Count == 1) return near[0];
+        throw new NotSupportedException("재료의 " + title + " 속성을 정하지 못했습니다. " + String.Join(", ", names.ToArray()));
+    }
+    static Unit FindUnit(FemPart fem, params string[] names)
+    {
+        foreach (string name in names)
+            foreach (Unit unit in fem.UnitCollection.ToArray())
+                if (Norm(unit.TypeName) == Norm(name) || Norm(unit.Abbreviation) == Norm(name)) return unit;
+        throw new NotSupportedException("NX 단위를 찾지 못했습니다. " + names[0]);
+    }
+    static double ReadValue(FemPart fem, BasePropertyTable table, string name, Unit unit)
+    {
+        double value;
+        Unit actual;
+        if (table.GetBasePropertyType(name).ToString().EndsWith("FieldWrapper", StringComparison.Ordinal))
+        {
+            Expression expression = table.GetScalarFieldWrapperPropertyValue(name).GetExpression();
+            actual = expression.Units;
+            value = expression.GetValueUsingUnits(Expression.UnitsOption.Expression);
+        }
+        else table.GetBaseScalarWithDataPropertyValue(name, out value, out actual);
+        Need(actual != null, "단위가 없습니다. " + name);
+        return fem.UnitCollection.Convert(actual, unit, value);
+    }
+    /// Density, specific heat and conductivity in SI units. Writes when set is true and always reads back.
+    static void Values(FemPart fem, BasePropertyTable table, double[] values, bool set)
+    {
+        string[] names = {
+            Property(table, "밀도", new[] { "MASSDENSITY", "DENSITY", "RHO" }, "DENSITY"),
+            Property(table, "비열", new[] { "SPECIFICHEAT", "SPECIFICHEATCAPACITY", "CP" }, "SPECIFICHEAT"),
+            Property(table, "열전도율", new[] { "THERMALCONDUCTIVITY", "CONDUCTIVITY", "K" }, "CONDUCTIVITY") };
+        Unit[] units = {
+            FindUnit(fem, "KilogramPerCubicMeter", "kg/m^3", "kg/m³"),
+            FindUnit(fem, "JoulePerKilogramCelsius", "JoulePerKilogramKelvin", "J/(kg*C)", "J/(kg*K)"),
+            FindUnit(fem, "WattPerMeterCelsius", "WattPerMeterKelvin", "W/(m*C)", "W/(m*K)") };
+        for (int i = 0; i < 3; i++)
+        {
+            if (set && table.GetBasePropertyType(names[i]).ToString().EndsWith("FieldWrapper", StringComparison.Ordinal))
+                table.SetScalarFieldWrapperPropertyValue(names[i], fem.FieldManager.CreateScalarFieldWrapperWithExpression(
+                    fem.Expressions.CreateSystemExpressionWithUnits(values[i].ToString("R", Inv), units[i])));
+            else if (set) table.SetBaseScalarWithDataPropertyValue(names[i], values[i], units[i]);
+            double read = ReadValue(fem, table, names[i], units[i]);
+            Need(Math.Abs(read - values[i]) <= 1e-6 * values[i], "NX에 저장된 값이 다릅니다. " + names[i] + " " + read.ToString("R", Inv));
+        }
+    }
+    static PhysicalMaterial CreateMaterial(FemPart fem, string category, double[] values)
+    {
+        // A material left by an earlier run may still be in use, so it is not overwritten.
+        var used = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        foreach (PhysicalMaterial old in fem.MaterialManager.PhysicalMaterials) used[old.Name] = true;
+        string name = category;
+        for (int n = 2; used.ContainsKey(name); n++) name = category + "_" + n.ToString("00", Inv);
+        PhysicalMaterialBuilder builder = fem.MaterialManager.PhysicalMaterials.CreatePhysicalMaterialBuilder(PhysicalMaterial.Type.Isotropic);
+        bool committed = false;
+        try
+        {
+            builder.ItemName = name;
+            Values(fem, builder.ItemPropertyTable, values, true);
+            var material = builder.Commit() as PhysicalMaterial;
+            committed = true;
+            Need(material != null, "재료를 만들지 못했습니다. " + name);
+            return material;
+        }
+        finally { Release(builder.Destroy, committed); }
+    }
+    /// Walks a collector and its solid property card. Assigns the material, or reads it if material is null.
+    static void MaterialSlots(FemPart fem, NXOpen.CAE.PropertyTable table, PhysicalMaterial material, List<PhysicalMaterial> found, int depth)
+    {
+        for (int i = 0; i < table.GetPropertyCount(); i++)
+        {
+            string name = table.GetPropertyNameByIndex(i), kind = table.GetPropertyType(name).ToString();
+            string key = Norm(name + table.GetPropertyDescriptorName(name));
+            if (Has(key, "OPTIC", "RADIATION", "COATING", "INSULATION", "SHELL")) continue;
+            if (kind == "PhysicalMaterial" || kind == "Material")
+            {
+                if (material != null) table.SetMaterialPropertyValue(name, false, material);
+                bool inherited;
+                PhysicalMaterial read;
+                table.GetMaterialPropertyValue(name, out inherited, out read);
+                Need(read != null && !inherited, "재료가 연결되지 않았습니다. " + name);
+                found.Add(read);
+            }
+            else if (kind == "NamedPropertyTable" && depth < 3 && Has(key, "SOLID", "PHYSICAL", "SECTION"))
+            {
+                NamedPropertyTable card = table.GetNamedPropertyTablePropertyValue(name);
+                if (card == null && material != null)
+                {
+                    string solver, analysis;
+                    fem.GetSolverAndAnalysisType(out solver, out analysis);
+                    card = fem.PhysicalPropertyTables.CreatePhysicalPropertyTable(table.GetPropertyDescriptorName(name), solver, solver, material.Name + "_Solid", 0);
+                    table.SetNamedPropertyTablePropertyValue(name, card);
+                }
+                if (card != null) MaterialSlots(fem, card.PropertyTable, material, found, depth + 1);
+            }
+        }
+    }
+    static List<NXOpen.CAE.MeshCollector> Collectors(FemPart fem)
+    {
+        var list = new List<NXOpen.CAE.MeshCollector>();
+        var seen = new Dictionary<Tag, bool>();
+        foreach (Mesh mesh in fem.BaseFEModel.MeshManager.GetMeshes())
+        {
+            var collector = mesh.MeshCollector as NXOpen.CAE.MeshCollector;
+            Need(collector != null, "Mesh Collector가 없는 메시가 있습니다.");
+            if (seen.ContainsKey(collector.Tag)) continue;
+            seen.Add(collector.Tag, true);
+            list.Add(collector);
+        }
+        Need(list.Count > 0, "FEM에 메시가 없습니다.");
+        return list;
+    }
+    static Outcome Assign(string path, string category, double[] values)
+    {
+        Stage("FEM 열기");
+        var fem = Open(path) as FemPart;
+        Need(fem != null, "FEM 파일이 아닙니다.");
+        CheckThermal(fem);
+        fem.SetFemAsWork();
+        Stage("재료 생성 · " + category);
+        PhysicalMaterial material = CreateMaterial(fem, category, values);
+        string name = material.Name;
+        Stage("재료 연결 · " + name);
+        var manager = (NXOpen.CAE.MeshManager)fem.BaseFEModel.MeshManager;
+        foreach (NXOpen.CAE.MeshCollector collector in Collectors(fem))
+        {
+            MeshCollectorBuilder editor = manager.CreateCollectorBuilder(collector, collector.CollectorNeutralType);
+            bool committed = false;
+            try
+            {
+                var found = new List<PhysicalMaterial>();
+                MaterialSlots(fem, editor.PropertyTable, material, found, 0);
+                Need(found.Count > 0, "Mesh Collector에 재료를 넣을 자리가 없습니다.");
+                editor.Commit();
+                committed = true;
+            }
+            finally { Release(editor.Destroy, committed); }
+        }
+        fem.BaseFEModel.UpdateFemodel();
+        Stage("FEM 저장");
+        Save(fem);
+        CloseAll();
+
+        Stage("저장한 재료 확인");
+        fem = Open(path) as FemPart;
+        Need(fem != null, "저장한 FEM을 다시 열지 못했습니다.");
+        var collectors = Collectors(fem);
+        foreach (NXOpen.CAE.MeshCollector collector in collectors)
+        {
+            var found = new List<PhysicalMaterial>();
+            MaterialSlots(fem, collector.ElementPropertyTable, null, found, 0);
+            Need(found.Count > 0, "저장한 FEM에 재료가 없습니다.");
+            foreach (PhysicalMaterial read in found)
+            {
+                Need(read.Name == name, "저장한 FEM의 재료가 다릅니다. " + read.Name);
+                Values(fem, read.GetPropTable(), values, false);
+            }
+        }
+        return new Outcome { Note = name };
+    }
+
     static void Run()
     {
         session = Session.GetSession();
         uf = UFSession.GetUFSession();
-        string[] setup = File.ReadAllLines(At("fem.ini"), Encoding.UTF8); // element size, then search folders
+        string[] setup = File.ReadAllLines(At(Act + ".ini"), Encoding.UTF8); // element size, then search folders
         double requested = Double.Parse(setup[0], Inv);
-        string template = FindTemplate();
+        string template = Act == "fem" ? FindTemplate() : "";
         LoadOptions options = session.Parts.LoadOptions;
         options.AllowSubstitution = false;
         options.AbortOnFailure = false;
@@ -475,9 +661,9 @@ public class PartFem
 
         // A new NX process continues after the parts that already have a result.
         var done = new Dictionary<string, bool>();
-        if (File.Exists(At("fem.tsv")))
-            foreach (string line in File.ReadAllLines(At("fem.tsv"), Encoding.UTF8)) done[line.Split('\t')[0]] = true;
-        string[] jobs = File.ReadAllLines(At("fem.list"), Encoding.UTF8);
+        if (File.Exists(At(Act + ".tsv")))
+            foreach (string line in File.ReadAllLines(At(Act + ".tsv"), Encoding.UTF8)) done[line.Split('\t')[0]] = true;
+        string[] jobs = File.ReadAllLines(At(Act + ".list"), Encoding.UTF8);
         for (int i = 0; i < jobs.Length; i++)
         {
             string id = i.ToString(Inv);
@@ -485,12 +671,13 @@ public class PartFem
             string[] job = jobs[i].Split('\t');
             position = id + "\t" + jobs.Length + "\t" + Path.GetFileName(job[0]);
             CheckStop();
-            File.WriteAllText(At("fem.current"), id, Encoding.UTF8);
+            File.WriteAllText(At(Act + ".current"), id, Encoding.UTF8);
             string row;
             bool broken = false;
             try
             {
-                Outcome r = Create(job[0], job[1], template, requested);
+                Outcome r = Act == "fem" ? Create(job[0], job[1], template, requested)
+                    : Assign(job[0], job[1], new[] { Double.Parse(job[2], Inv), Double.Parse(job[3], Inv), Double.Parse(job[4], Inv) });
                 row = "OK\t" + r.Size.ToString("R", Inv) + "\t" + r.Elements + "\t" + r.Solids + "\t" + Line(r.Note);
             }
             catch (OperationCanceledException) { throw; }
@@ -500,7 +687,7 @@ public class PartFem
                 row = "FAIL\t0\t0\t0\t" + Line(stage + " · " + Reason(ex));
                 broken = Broken(ex);
             }
-            File.AppendAllText(At("fem.tsv"), id + "\t" + row + Environment.NewLine, Encoding.UTF8);
+            File.AppendAllText(At(Act + ".tsv"), id + "\t" + row + Environment.NewLine, Encoding.UTF8);
             // The program continues the remaining parts in a new NX process.
             if (broken) return;
             try { CloseAll(); }
@@ -520,7 +707,7 @@ public class PartFem
         catch (Exception ex)
         {
             Log(ex.ToString());
-            File.WriteAllText(At("fem.error"), Reason(ex), Encoding.UTF8);
+            File.WriteAllText(At(Act + ".error"), Reason(ex), Encoding.UTF8);
         }
     }
 }

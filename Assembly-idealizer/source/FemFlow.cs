@@ -23,7 +23,7 @@ namespace AssyIdealizer
         void CheckStop()
         {
             lock (gate)
-                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("afm.stop")))
+                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("material.stop")) || File.Exists(At("afm.stop")))
                     throw new OperationCanceledException("중지했습니다.");
         }
 
@@ -62,61 +62,69 @@ namespace AssyIdealizer
             // NX must not have a new FEM and its PRT open under the same base name.
             // As in Panel, NX saves under another name and the finished file is renamed.
             var staged = parts.Select((p, i) => At((i + 1).ToString("0000") + "_" + Path.GetFileNameWithoutExtension(p.Output) + "_thermal.fem")).ToList();
-            File.WriteAllLines(At("fem.list"), parts.Select((p, i) => p.Output + "\t" + staged[i]), Utf);
-            File.WriteAllLines(At("fem.ini"), new[] { settings.ElementSize.ToString("R", CultureInfo.InvariantCulture) }
-                .Concat(new[] { Path.GetDirectoryName(parts[0].Output), Path.GetDirectoryName(input) }.Distinct(Names)), Utf);
-            string journal = At("PartFem.cs");
-            string code = Encoding.UTF8.GetString(Resource("PartFem.cs")).Replace("__RUN_DIRECTORY__", WorkDir);
-            File.WriteAllText(journal, code, new UTF8Encoding(true));
+            var setup = new[] { settings.ElementSize.ToString("R", CultureInfo.InvariantCulture), Path.GetDirectoryName(parts[0].Output),
+                                Path.GetDirectoryName(input) };
+            RunBatch("fem", "FEM", settings.Runner, setup, parts.Select((p, i) => p.Output + "\t" + staged[i]).ToArray(), (index, c) => {
+                PartRow part = parts[index];
+                if (c[1] != "OK")
+                {
+                    part.FemError = c[5];
+                    return;
+                }
+                string target = Published(part.Output);
+                File.Move(staged[index], target);
+                part.Fem = target;
+                double size = Double.Parse(c[2], CultureInfo.InvariantCulture);
+                part.FemInfo = "TET " + size.ToString("0.##") + " mm, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개" + (c[5] == "" ? "" : ", " + c[5]);
+            });
+        }
 
+        /// <summary>
+        /// Runs PartFem.cs over all jobs in one NX process. If NX goes down, the part it was working on is
+        /// reported as failed and a new process continues with the rest.
+        /// </summary>
+        void RunBatch(string action, string title, string runner, string[] setup, string[] jobs, Action<int, string[]> finished)
+        {
+            File.WriteAllLines(At(action + ".ini"), setup.Take(1).Concat(setup.Skip(1).Distinct(Names)), Utf);
+            File.WriteAllLines(At(action + ".list"), jobs, Utf);
+            string journal = At("PartFem_" + action + ".cs"), results = At(action + ".tsv"), current = At(action + ".current");
+            string code = Encoding.UTF8.GetString(Resource("PartFem.cs")).Replace("__RUN_DIRECTORY__", WorkDir).Replace("__ACTION__", action);
+            File.WriteAllText(journal, code, new UTF8Encoding(true));
             var done = new HashSet<int>();
-            while (done.Count < parts.Count)
+            while (done.Count < jobs.Length)
             {
                 CheckStop();
-                File.Delete(At("fem.current"));
-                Report(new Progress { file = "", stage = "NX 시작", overall = "FEM " + done.Count + "/" + parts.Count });
-                string output = Launch(settings.Runner, journal, FemProgress);
-                int before = done.Count;
-                foreach (string line in File.Exists(At("fem.tsv")) ? File.ReadAllLines(At("fem.tsv"), Encoding.UTF8) : new string[0])
+                File.Delete(current);
+                Report(new Progress { file = "", stage = "NX 시작", overall = title + " " + done.Count + "/" + jobs.Length });
+                string output = Launch(runner, journal, () => BatchProgress(action, title));
+                int before = done.Count, active;
+                foreach (string line in File.Exists(results) ? File.ReadAllLines(results, Encoding.UTF8) : new string[0])
                 {
                     string[] c = line.Split('\t');
-                    int index = Int32.Parse(c[0]);
-                    if (!done.Add(index))
-                        continue;
-                    PartRow part = parts[index];
-                    if (c[1] != "OK")
-                    {
-                        part.FemError = c[5];
-                        continue;
-                    }
-                    string target = Published(part.Output);
-                    File.Move(staged[index], target);
-                    part.Fem = target;
-                    double size = Double.Parse(c[2], CultureInfo.InvariantCulture);
-                    part.FemInfo = "TET " + size.ToString("0.##") + " mm, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개" + (c[5] == "" ? "" : ", " + c[5]);
+                    if (done.Add(Int32.Parse(c[0])))
+                        finished(Int32.Parse(c[0]), c);
                 }
                 CheckStop();
-                if (File.Exists(At("fem.error")))
-                    throw new Exception("FEM 생성 실패. " + File.ReadAllText(At("fem.error"), Encoding.UTF8));
-                int current;
-                if (done.Count < parts.Count && Int32.TryParse(ReadShared(At("fem.current")), out current) && done.Add(current))
+                if (File.Exists(At(action + ".error")))
+                    throw new Exception(title + " 실패. " + File.ReadAllText(At(action + ".error"), Encoding.UTF8));
+                if (done.Count < jobs.Length && Int32.TryParse(ReadShared(current), out active) && done.Add(active))
                 {
-                    // NX itself went down on this part. Record it for the next process and go on.
-                    parts[current].FemError = "FEM 생성 중 NX가 종료되었습니다.";
-                    File.AppendAllText(At("fem.tsv"), current + "\tFAIL\t0\t0\t0\t" + parts[current].FemError + Environment.NewLine, Utf);
+                    string row = active + "\tFAIL\t0\t0\t0\t작업 중 NX가 종료되었습니다.";
+                    File.AppendAllText(results, row + Environment.NewLine, Utf);
+                    finished(active, row.Split('\t'));
                 }
                 if (done.Count == before)
-                    throw new Exception("NX가 FEM 저널을 실행하지 못했습니다. CAE 라이선스와 C# 저널 환경을 확인하세요.\n" + output.Trim());
+                    throw new Exception("NX가 " + title + " 저널을 실행하지 못했습니다. CAE 라이선스와 C# 저널 환경을 확인하세요.\n" + output.Trim());
             }
         }
 
-        Progress FemProgress()
+        Progress BatchProgress(string action, string title)
         {
-            string[] c = ReadShared(At("fem.stage")).Split('\t');
+            string[] c = ReadShared(At(action + ".stage")).Split('\t');
             if (c.Length != 4)
                 return null;
             int index = Int32.Parse(c[0]), total = Int32.Parse(c[1]);
-            return new Progress { overall = "FEM " + (index + 1) + "/" + total, file = c[2], stage = c[3], percentage = (100 * index / total).ToString() };
+            return new Progress { overall = title + " " + (index + 1) + "/" + total, file = c[2], stage = c[3], percentage = (100 * index / total).ToString() };
         }
 
         // ---- AFM. The journal is panel/source/PanelAssembly.vb, embedded without changes. ----

@@ -13,8 +13,8 @@ namespace AssyIdealizer
     /// <summary>Limits are in mm. 0 turns a feature off.</summary>
     public class Settings
     {
-        // Same words as DEFAULT_EXCLUDE in NX_Assy_37.py.
-        public const string Fasteners = "insert, 인서트, hscs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
+        // DEFAULT_EXCLUDE of NX_Assy_37.py plus shcs.
+        public const string Fasteners = "insert, 인서트, hscs, shcs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
         public double Hole { get; set; }
         public double Blend { get; set; }
         public double Engraving { get; set; }
@@ -24,6 +24,7 @@ namespace AssyIdealizer
         public bool MakeAfm { get; set; }
         /// <summary>TET edge length. 0 lets NX choose.</summary>
         public double ElementSize { get; set; }
+        public List<Material> Materials { get; set; }
         public string Runner { get; set; }
 
         public Settings()
@@ -34,6 +35,7 @@ namespace AssyIdealizer
             MakeFem = true;
             MakeAfm = true;
             Runner = "";
+            Materials = Material.Defaults();
         }
 
         static string FilePath { get { return Path.Combine(Engine.Home, "settings.json"); } }
@@ -159,7 +161,7 @@ namespace AssyIdealizer
 
         void WriteStop()
         {
-            foreach (string name in new[] { "job.json.stop", "fem.stop", "afm.stop", "afmcheck.stop" })
+            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop" })
                 File.WriteAllText(Path.Combine(WorkDir, name), "stop");
         }
 
@@ -173,15 +175,8 @@ namespace AssyIdealizer
             string source = Path.GetDirectoryName(input);
             outputDir = String.IsNullOrEmpty(outputDir) ? source : Path.GetFullPath(outputDir);
 
-            string dir = Path.Combine(Home, "runs", DateTime.Now.ToString("yyyyMMdd_HHmmss_fff"));
-            Directory.CreateDirectory(dir);
-            lock (gate)
-            {
-                WorkDir = dir;
-                if (stopRequested)
-                    WriteStop();
-            }
-            string journal = Path.Combine(dir, Journal);
+            NewRun();
+            string journal = At(Journal);
             File.WriteAllBytes(journal, Resource(Journal));
             using (var sha = SHA256.Create())
             using (Stream file = File.OpenRead(journal))
@@ -204,6 +199,18 @@ namespace AssyIdealizer
             Result = new JavaScriptSerializer().Deserialize<Reply>(File.ReadAllText(reply, Encoding.UTF8));
             ReadParts(input);
             FollowUp(input, settings);
+        }
+
+        void NewRun()
+        {
+            string dir = Path.Combine(Home, "runs", DateTime.Now.ToString("yyyyMMdd_HHmmss_fff"));
+            Directory.CreateDirectory(dir);
+            lock (gate)
+            {
+                WorkDir = dir;
+                if (stopRequested)
+                    WriteStop();
+            }
         }
 
         static byte[] Resource(string name)

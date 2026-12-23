@@ -1,6 +1,6 @@
 // NXOpen test double for PartFem.cs and panel's PanelAssembly.vb. No Siemens file is read or written.
 // Parts are the JSON files of mocknx.py. The keys "solids", "units", "crash", "slow" (ms), "storage", "tetmax" and
-// "badmate" describe how the simulated NX behaves on that part.
+// "badmate", "lostmaterial" describe how the simulated NX behaves on that part.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -75,8 +75,86 @@ namespace NXOpen
         public int AddObjectsToDeleteList(NXObject[] items) { Session.GetSession().Parts.Fem.BaseFEModel.MeshManager.Template = false; return 0; }
         public int DoUpdate(int mark) { return 0; }
     }
-    public class Unit { }
-    public class UnitCollection { public Unit GetBase(string name) { Sim.Need(name == "Length", "unit"); return new Unit(); } }
+    public class Unit { public string TypeName = "", Abbreviation = ""; public double Factor = 1; }
+    public class UnitCollection
+    {
+        static readonly Unit[] all = {
+            new Unit { TypeName = "KilogramPerCubicMilliMeter", Factor = 1e9 }, new Unit { TypeName = "KilogramPerCubicMeter" },
+            new Unit { TypeName = "Joule per kg K", Abbreviation = "J/kg-K" }, new Unit { TypeName = "Watt per m C", Abbreviation = "W/m-C" } };
+        public Unit GetBase(string name) { Sim.Need(name == "Length", "unit"); return new Unit(); }
+        public Unit[] ToArray() { return all; }
+        public double Convert(Unit from, Unit to, double value) { return value * from.Factor / to.Factor; }
+    }
+    // ---- Materials. Density is a plain scalar here and the other two are field wrappers, as both kinds exist in NX. ----
+    public class Expression
+    {
+        public enum UnitsOption { Base, Expression }
+        public double Value;
+        public Unit Units;
+        public double GetValueUsingUnits(UnitsOption o) { Sim.Need(o == UnitsOption.Expression, "units option"); return Value; }
+    }
+    public class ExpressionCollection
+    {
+        public Expression CreateSystemExpressionWithUnits(string value, Unit unit) { return new Expression { Value = Double.Parse(value, System.Globalization.CultureInfo.InvariantCulture), Units = unit }; }
+    }
+    public enum BasePropertyType { Unknown, Double, ScalarFieldWrapper }
+    public class ScalarFieldWrapper { public Expression Inner; public Expression GetExpression() { return Inner; } }
+    public class FieldManager { public ScalarFieldWrapper CreateScalarFieldWrapperWithExpression(Expression e) { return new ScalarFieldWrapper { Inner = e }; } }
+    public class BasePropertyTable
+    {
+        readonly string[] names;
+        public int Midnodes = 1;
+        public double Size = 5;
+        public Dictionary<string, Expression> Values = new Dictionary<string, Expression>();
+        public BasePropertyTable(params string[] list) { names = list.Length > 0 ? list : new[] { "midnodes", "surface mesh size variation", "quad mesh overall edge size" }; }
+        public int GetPropertyCount() { return names.Length; }
+        public string GetPropertyNameByIndex(int i) { return names[i]; }
+        public BasePropertyType GetBasePropertyType(string name) { return name == "SpecificHeat" || name == "ThermalConductivity" ? BasePropertyType.ScalarFieldWrapper : BasePropertyType.Double; }
+        public ScalarFieldWrapper GetScalarFieldWrapperPropertyValue(string name) { return new ScalarFieldWrapper { Inner = Values[name] }; }
+        public void SetScalarFieldWrapperPropertyValue(string name, ScalarFieldWrapper value) { Sim.Need(GetBasePropertyType(name) == BasePropertyType.ScalarFieldWrapper, name); Values[name] = value.Inner; }
+        public void SetIntegerPropertyValue(string name, int value) { Sim.Need(name == names[0], name); Midnodes = value; }
+        public void SetBaseScalarWithDataPropertyValue(string name, double value, Unit unit)
+        {
+            Sim.Need(unit != null && GetBasePropertyType(name) == BasePropertyType.Double, name);
+            // NX may store another unit than the one written.
+            if (name == "MassDensity") Values[name] = new Expression { Value = value * unit.Factor / 1e9, Units = new Unit { Factor = 1e9 } };
+            else { Sim.Need(name == "quad mesh overall edge size", name); Size = value; }
+        }
+        public void GetBaseScalarWithDataPropertyValue(string name, out double value, out Unit unit)
+        {
+            value = name == "MassDensity" ? Values[name].Value : Size;
+            unit = name == "MassDensity" ? Values[name].Units : new Unit();
+        }
+    }
+    public class PhysicalMaterial : NXObject
+    {
+        public enum Type { Isotropic, Orthotropic }
+        public string Name;
+        public BasePropertyTable Table = new BasePropertyTable("Reference Temperature", "MassDensity", "SpecificHeat", "ThermalConductivity");
+        public BasePropertyTable GetPropTable() { return Table; }
+    }
+    public class PhysicalMaterialBuilder
+    {
+        readonly PhysicalMaterial made = new PhysicalMaterial();
+        public string ItemName;
+        public BasePropertyTable ItemPropertyTable { get { return made.Table; } }
+        public PhysicalMaterialBuilder() { Sim.Builders++; }
+        public NXObject Commit()
+        {
+            made.Name = ItemName;
+            Sim.Need(!Session.GetSession().Parts.Fem.MaterialManager.PhysicalMaterials.Items.Any(m => m.Name == ItemName), "duplicate material");
+            Session.GetSession().Parts.Fem.MaterialManager.PhysicalMaterials.Items.Add(made);
+            return made;
+        }
+        public void Destroy() { Sim.Builders--; }
+    }
+    public class PhysicalMaterialCollection : System.Collections.IEnumerable
+    {
+        public List<PhysicalMaterial> Items = new List<PhysicalMaterial>();
+        public System.Collections.IEnumerator GetEnumerator() { return Items.GetEnumerator(); }
+        public PhysicalMaterialBuilder CreatePhysicalMaterialBuilder(PhysicalMaterial.Type type) { return new PhysicalMaterialBuilder(); }
+    }
+    public class MaterialManager { public PhysicalMaterialCollection PhysicalMaterials = new PhysicalMaterialCollection(); }
     public class Body { public Tag Tag; public bool IsSolidBody, IsOccurrence; }
     public class BasePart : NXObject
     {
@@ -88,6 +166,8 @@ namespace NXOpen
         public Units PartUnits;
         public bool IsFullyLoaded = true;
         public UnitCollection UnitCollection = new UnitCollection();
+        public ExpressionCollection Expressions = new ExpressionCollection();
+        public MaterialManager MaterialManager = new MaterialManager();
         public PartLoadStatus LoadFully() { return null; }
     }
     public class Part : BasePart
@@ -154,6 +234,21 @@ namespace NXOpen
             var data = Sim.Read(file);
             var fem = new FemPart { FullPath = file, Finalized = true, Size = Sim.Get(data, "size", 0.0), AssociatedCadPart = Load((string)data["cad"], new PartLoadStatus()) };
             fem.Attach();
+            var manager = fem.BaseFEModel.MeshManager;
+            manager.Template = false;
+            manager.Meshed = true;
+            fem.PolygonGeometryMgr.High = true;
+            foreach (Dictionary<string, object> m in data.ContainsKey("materials") ? (System.Collections.ArrayList)data["materials"] : new System.Collections.ArrayList())
+            {
+                var material = new PhysicalMaterial { Name = (string)m["name"] };
+                var v = ((System.Collections.ArrayList)m["values"]).Cast<object>().Select(Convert.ToDouble).ToArray();
+                for (int i = 0; i < 3; i++) material.Table.Values[new[] { "MassDensity", "SpecificHeat", "ThermalConductivity" }[i]] = new Expression { Value = v[i], Units = new Unit() };
+                fem.MaterialManager.PhysicalMaterials.Items.Add(material);
+                if (Sim.Get(data, "lost", false) || material.Name != Sim.Get(data, "used", "")) continue;
+                var card = new PhysicalPropertyTable();
+                card.PropertyTable.Links["material"] = material;
+                manager.Collector.ElementPropertyTable.Cards["Solid Property"] = card;
+            }
             return fem;
         }
         public BasePart OpenBase(string file, out PartLoadStatus info) { info = null; return LoadFem(file); }
@@ -208,6 +303,8 @@ namespace NXOpen.CAE
         public SmartSelectionManager SmartSelectionMgr = new SmartSelectionManager();
         public double Size;
         public bool Finalized;
+        public FieldManager FieldManager = new FieldManager();
+        public PhysicalPropertyTableCollection PhysicalPropertyTables = new PhysicalPropertyTableCollection();
         public Dictionary<string, object> Data { get { return Sim.Read(AssociatedCadPart.FullPath); } }
         public void Reset() { Size = 0; }
         public void Attach() { Bodies = AssociatedCadPart.Bodies.Where(b => !b.IsOccurrence).Select(b => new CAEBody { Tag = b.Tag }).ToList(); }
@@ -224,7 +321,9 @@ namespace NXOpen.CAE
         public PartSaveStatus Save(SaveComponents c, CloseAfterSave a)
         {
             Sim.Need(Size > 0 && Sim.Builders == 0 && PolygonGeometryMgr.High, "unfinished FEM");
-            File.WriteAllText(FullPath, new JavaScriptSerializer().Serialize(new { cad = AssociatedCadPart.FullPath, size = Size, mates = BaseFEModel.MeshControls.Mates.Count }));
+            File.WriteAllText(FullPath, new JavaScriptSerializer().Serialize(new { cad = AssociatedCadPart.FullPath, size = Size, mates = BaseFEModel.MeshControls.Mates.Count,
+                used = BaseFEModel.MeshManager.Used, lost = Sim.Get(Data, "lostmaterial", false),
+                materials = MaterialManager.PhysicalMaterials.Items.Select(m => new { name = m.Name, values = m.Table.Values.Values.Select(v => v.Value * v.Units.Factor).ToArray() }).ToArray() }));
             return null;
         }
     }
@@ -296,11 +395,15 @@ namespace NXOpen.CAE
         public MeshControlCollection MeshControls = new MeshControlCollection();
         public void UpdateFemodel() { }
     }
-    public class Mesh : NXObject { }
+    public class Mesh : NXObject { public MeshCollector MeshCollector; }
     public class MeshManager
     {
         public bool Template = true;
-        public Mesh[] GetMeshes() { return Template ? new[] { new Mesh() } : new Mesh[0]; }
+        public bool Meshed;
+        public MeshCollector Collector = new MeshCollector();
+        public string Used { get { var t = Collector.ElementPropertyTable; return t.Cards.ContainsKey("Solid Property") ? t.Cards["Solid Property"].PropertyTable.Links["material"].Name : ""; } }
+        public Mesh[] GetMeshes() { return Template || Meshed ? new[] { new Mesh { MeshCollector = Collector }, new Mesh { MeshCollector = Collector } } : new Mesh[0]; }
+        public MeshCollectorBuilder CreateCollectorBuilder(MeshCollector c, string type) { Sim.Need(type == "Solid", type); return new MeshCollectorBuilder(c); }
         public Mesh3dTetBuilder CreateMesh3dTetBuilder(Mesh old) { return new Mesh3dTetBuilder(); }
     }
     public class DestinationCollectorBuilder { public bool AutomaticMode; }
@@ -314,18 +417,38 @@ namespace NXOpen.CAE
         public DestinationCollectorBuilder DestinationCollector = new DestinationCollectorBuilder();
         public string[] GetElementTypeNames() { return new[] { "Tetrahedron 10", "Tetrahedron 4" }; }
     }
-    public class BasePropertyTable
+    public class PropertyTable : BasePropertyTable
     {
-        readonly string[] names = { "midnodes", "surface mesh size variation", "quad mesh overall edge size" };
-        public int Midnodes = 1;
-        public double Size = 5;
-        public int GetPropertyCount() { return names.Length; }
-        public string GetPropertyNameByIndex(int i) { return names[i]; }
-        public void SetIntegerPropertyValue(string name, int value) { Sim.Need(name == names[0], name); Midnodes = value; }
-        public void SetBaseScalarWithDataPropertyValue(string name, double value, Unit unit) { Sim.Need(name == names[2] && unit != null, name); Size = value; }
-        public void GetBaseScalarWithDataPropertyValue(string name, out double value, out Unit unit) { value = Size; unit = new Unit(); }
+        public Dictionary<string, NamedPropertyTable> Cards = new Dictionary<string, NamedPropertyTable>();
+        public Dictionary<string, PhysicalMaterial> Links = new Dictionary<string, PhysicalMaterial>();
+        public PropertyTable(params string[] names) : base(names) { }
+        public string GetPropertyType(string name) { return name == "material" || name == "Coating Material" ? "PhysicalMaterial" : name.EndsWith("Property") ? "NamedPropertyTable" : "Double"; }
+        public string GetPropertyDescriptorName(string name) { return name == "Solid Property" ? "PSOLID_TEST" : ""; }
+        public NamedPropertyTable GetNamedPropertyTablePropertyValue(string name) { return Cards.ContainsKey(name) ? Cards[name] : null; }
+        public void SetNamedPropertyTablePropertyValue(string name, NamedPropertyTable card) { Cards[name] = card; }
+        public void SetMaterialPropertyValue(string name, bool inherited, PhysicalMaterial m) { Sim.Need(name == "material" && !inherited, name); Links[name] = m; }
+        public void GetMaterialPropertyValue(string name, out bool inherited, out PhysicalMaterial m) { inherited = !Links.ContainsKey(name); m = inherited ? null : Links[name]; }
     }
-    public class PropertyTable : BasePropertyTable { }
+    public class NamedPropertyTable { public PropertyTable PropertyTable = new PropertyTable("integration", "Coating Material", "material"); }
+    public class PhysicalPropertyTable : NamedPropertyTable { }
+    public class PhysicalPropertyTableCollection
+    {
+        public PhysicalPropertyTable CreatePhysicalPropertyTable(string type, string solver, string language, string name, int label) { Sim.Need(type == "PSOLID_TEST", type); return new PhysicalPropertyTable(); }
+    }
+    public class MeshCollector
+    {
+        public Tag Tag;
+        public string CollectorNeutralType = "Solid";
+        public PropertyTable ElementPropertyTable = new PropertyTable("Radiation Property", "Solid Property");
+    }
+    public class MeshCollectorBuilder
+    {
+        readonly MeshCollector owner;
+        public PropertyTable PropertyTable = new PropertyTable("Radiation Property", "Solid Property");
+        public MeshCollectorBuilder(MeshCollector c) { owner = c; Sim.Builders++; }
+        public NXObject Commit() { owner.ElementPropertyTable = PropertyTable; return null; }
+        public void Destroy() { Sim.Builders--; }
+    }
     public class Mesh3dTetBuilder
     {
         public BodyList SelectionList = new BodyList();

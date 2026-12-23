@@ -1,12 +1,14 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace AssyIdealizer
 {
@@ -17,6 +19,8 @@ namespace AssyIdealizer
         {
             if (args.Length > 0 && args[0] == "--run")
                 return RunConsole(args);
+            if (args.Length > 0 && args[0] == "--materials")
+                return RunMaterials(args);
             try
             {
                 ShowWindow(args.Length > 0 ? args[0] : null);
@@ -91,6 +95,36 @@ namespace AssyIdealizer
                     Console.WriteLine("오류\t" + engine.FemError + engine.AfmError);
                 string status = engine.Result.status;
                 return (status == "ok" || status == "unchanged") && !engine.FollowUpProblem ? 0 : status == "error" ? 1 : 2;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+        }
+
+        // --materials <result folder> [--nx run_journal.exe] <FEM name>=<material>:<kg/m3>:<J/kgK>:<W/mK> ...
+        static int RunMaterials(string[] args)
+        {
+            try
+            {
+                string runner = Engine.FindRunner();
+                var jobs = new List<MaterialJob>();
+                for (int i = 2; i < args.Length; i++)
+                {
+                    if (args[i] == "--nx")
+                    {
+                        runner = Path.GetFullPath(args[++i]);
+                        continue;
+                    }
+                    string[] pair = args[i].Split('='), v = pair[1].Split(':');
+                    jobs.Add(new MaterialJob { Fem = Path.Combine(Path.GetFullPath(args[1]), pair[0]),
+                                               Material = new Material { Name = v[0], Density = Number(v[1]), Heat = Number(v[2]), Conductivity = Number(v[3]) } });
+                }
+                new Engine().ApplyMaterials(jobs, runner);
+                foreach (var job in jobs)
+                    Console.WriteLine((job.Applied ? "입력됨" : "실패") + "\t" + job.Fem + "\t" + job.Material.Name + "\t" + job.Error);
+                return jobs.All(j => j.Applied) ? 0 : 2;
             }
             catch (Exception ex)
             {
