@@ -1,0 +1,194 @@
+{
+  "_VERSION": "0.9.15 (2026-12-03)",
+  "_README": [
+    "nx_create_couplings.py 설정.",
+    "기본은 dry_run 이라 계획만 출력하고 아무것도 만들지 않습니다.",
+    "출력을 확인하신 뒤 dry_run 을 false 로 바꿔 실제로 만드세요."
+  ],
+  "_information_window_HELP": [
+    "NX Information 창 (3.15): \"summary\" (기본) 면 저널이 끝난 뒤 창에 '요약' 단락만 보이고,",
+    "자세한 것 (단계마다의 줄 · 조인트 · 진단) 은 nx_create_couplings_log.txt (3.29 - 저널 폴더) 에 씁니다.",
+    "창 끝에 그 파일 자리가 나옵니다. 요약 전에 멈추면 끝 줄들도 창에. \"full\" 이면 예전처럼 창에 다."
+  ],
+  "information_window": "summary",
+  "dry_run": false,
+  "_run_scan_HELP": [
+    "true 면 이 저널 하나로 끝납니다: 먼저 nx_bolt_scan.py 를 실행해 조인트 목록을",
+    "새로 만들고, 그것으로 그룹 · 커플링을 만듭니다. 스캔이 실패하면 예전 목록으로",
+    "만들지 않고 멈춥니다. false 면 이미 있는 nx_bolt_scan_joints.csv 를 씁니다.",
+    "scan_path: nx_bolt_scan.py 경로. 비우면 이 저널과 같은 폴더에서 찾습니다."
+  ],
+  "run_scan": true,
+  "scan_path": "",
+  "_short_names_HELP": [
+    "그룹 · 커플링 이름에 그 그룹 요소의 FEM 짧은 이름을 씁니다.",
+    "DCDC_Converter_2850_G#32 -> DCDC. 두 쪽이 같아지면 그 쌍은 긴 이름.",
+    "false 면 FEM 이름 전체 (#번호만 뗌)."
+  ],
+  "short_names": true,
+  "_primary_rule_HELP": [
+    "어느 쪽을 Primary 로 할지.",
+    "  guideline   : Simcenter 3D Space Systems Thermal 'Model checks' 권고 -",
+    "                작은 영역(요소 면적 합)이 Primary, 면적이 similar_area_ratio 안으로",
+    "                비슷하면 굵은(요소가 큰) 메시가 Primary",
+    "  finer_mesh  : 요소가 작은(촘촘한) 쪽이 Primary",
+    "  coarser_mesh: 요소가 큰 쪽이 Primary",
+    "  scan        : 조인트 목록 순서 그대로 (볼트 축 위 순서)"
+  ],
+  "primary_rule": "guideline",
+  "similar_area_ratio": 0.2,
+  "_radius_HELP": [
+    "볼트 좌표에서 이 반경 안의 요소를 그룹에 넣습니다 (mm).",
+    "radius 가 0 이면 볼트 규격 x radius_multiplier 로 정합니다.",
+    "너무 작으면 요소가 안 잡히고, 너무 크면 옆 조인트까지 물립니다."
+  ],
+  "radius": 0.0,
+  "radius_multiplier": 2.5,
+  "default_radius": 8.0,
+  "max_elements_per_group": 0,
+  "_name_HELP": [
+    "{pair}=TC001, {fem}=부품(메시) 이름, {primary}/{secondary}=양쪽 이름,",
+    "{value}=전도도 값"
+  ],
+  "group_name": "[{pair}]_{fem}",
+  "group_name_secondary": "[{pair}s]_{fem}",
+  "coupling_name": "[{pair}]_{primary}_{secondary}_{value}WK",
+  "_bond_HELP": [
+    "본딩 조인트 (볼트 없이 맞닿은 부품 - 스캔의 kind = bond 행, 2.7). 요소는 그 쌍의 설계",
+    "접촉면 (nx_bolt_scan_contacts.csv) 위에서: 접촉면과 나란하고, 그 부품 쪽 두께 안이며,",
+    "접촉면 윤곽 안 (outline_slack 또는 요소 크기의 반만큼 넓혀) 인 2D 요소 중 접촉면에 가장",
+    "가까운 층. 원통 접촉면 (2.8) 은 요소가 그 자리의 반지름 방향과 나란하고, 원통에서 그 부품",
+    "쪽 (안 · 밖) bond_reach 안. 한 FEM 안의 두 부품이면 메시(2D Collector) 로 가릅니다 (메시",
+    "절점의 평균 높이 - 접촉면 위뿐이면 bond_reach 만큼 넓혀 끝면까지). 값은 스캔이 G = k A / t",
+    "로 계산한 것 (bolt_scan.json 의 bond_conductivity · bond_thickness).",
+    "bond_coupling_name : 커플링 이름. bond_description: 설명 ({note} = k · 넓이 · 두께, {area}).",
+    "bond_reach         : 부품 두께를 모를 때 접촉면에서 이 거리(mm) 안의 요소까지.",
+    "로그의 '설계: 틈 … mm, 두께 a / b mm | FEM: 접촉면에서 고른 층까지 … (두 층 사이 … mm)'",
+    "로 설계에서 맞닿았는지와 FEM 에서 떨어진 거리를 비교합니다 (중립면은 두께의 반씩 떨어짐).",
+    "bond_fem_max_gap   : (3.4) 설계 (.prt) 에서는 맞닿았지만 FEM 에서는 떨어진 쌍은 본딩하지 않습니다.",
+    "                     고른 두 층의 거리에서 코팅 쉘 (sc_mesh · Surface Coat) 은 그대로, 그 밖의",
+    "                     쉘은 중립면일 수 있어 설계 두께의 반을 빼고, 설계 틈도 뺀 것이 이 값 (mm)",
+    "                     보다 크면 '[건너뜀] 설계 (.prt) 에서는 맞닿았지만 … FEM 에서는 … 떨어짐'.",
+    "                     두께를 모르는 (?) 쉘 쪽은 보지 않습니다. 0 이면 끕니다 (3.3 까지처럼)."
+  ],
+  "bond_coupling_name": "[{pair}]_{primary}_{secondary}_Bond_{value}WK",
+  "bond_description": "{note}",
+  "bond_reach": 5.0,
+  "bond_fem_max_gap": 1.0,
+  "_bc_HELP": "녹화 저널로 확정된 값들. 보통 손댈 일이 없습니다.",
+  "bc_type_descriptor": "Contact Thermal Coupling",
+  "bc_type_id": 35,
+  "group_filter_type": "ShellElement",
+  "value_property": "Total Conductance",
+  "unit": "ThermalConductance_Metric2",
+  "_method_properties_HELP": "쓰지 않는 방식은 값 없음으로 비웁니다",
+  "method_properties": [
+    "Total Conductance",
+    "Total Resistance",
+    "Heat Transfer Coefficient",
+    "Conductive Proportional to Distance",
+    "Conductance per Length",
+    "Conductance per Length Override"
+  ],
+  "clear_unused_methods": true,
+  "_description_HELP": [
+    "커플링 설명. {pair} {primary} {secondary} {size} {count} {value}",
+    "{shim} {shim_mm} {note} 를 쓸 수 있습니다.",
+    "{note} 에는 심 저항을 어떻게 계산했는지가 들어 있습니다.",
+    "비우면 넣지 않습니다."
+  ],
+  "description": "{size} x {count} {shim}",
+  "_destination_folder_HELP": [
+    "Simulation Navigator 에서 커플링을 모아 둘 폴더 이름.",
+    "비우면 기본 위치에 들어갑니다. 100개가 넘어가면 폴더가 도움이 됩니다.",
+    "(3.17) 없는 이름이면 Simulation Object Container 에 그 폴더를 만들어 넣습니다. 못 만들면",
+    "기본 위치에 넣고 요약에 [주의] 와 폴더 API 단서를 보입니다."
+  ],
+  "destination_folder": "Thermal Coupling",
+  "_only_status_HELP": "nx_bolt_scan 의 status 가 이 중 하나인 행만 만듭니다",
+  "only_status": [
+    "생성대상",
+    "미확인"
+  ],
+  "_only_confidence_HELP": [
+    "nx_bolt_scan 이 매긴 신뢰도가 이 중 하나인 행만 만듭니다.",
+    "'낮음' 은 기본으로 빼고 목록으로 보여 줍니다. 틀린 경계조건은",
+    "빠진 경계조건보다 나중에 찾기가 훨씬 어렵기 때문입니다.",
+    "전부 만들려면 \"낮음\" 을 넣으세요."
+  ],
+  "only_confidence": [
+    "높음",
+    "보통"
+  ],
+  "_joints_path_HELP": "조인트 목록 파일을 직접 지정. 비우면 자동으로 찾습니다",
+  "joints_path": "",
+  "_slab_tolerance_HELP": "부품 두께(볼트 축 위 구간) 밖으로 이만큼까지 요소를 받습니다 (mm). 쉘 요소가 두께 가장자리에 걸칠 수 있어서",
+  "slab_tolerance": 1.0,
+  "_element_dimensions_HELP": "그룹에 넣을 요소의 차원. 2 = 쉘(2D). 3D(솔리드) · 1D · 차원을 모르는 요소는 넣지 않습니다",
+  "element_dimensions": [2],
+  "_overlap_HELP": [
+    "overlap_only: 짝 그룹(Primary/Secondary)은 볼트 축 방향으로 봐서 서로 겹치는 요소만.",
+    "              한쪽이 비게 되면 거르지 않고 알립니다.",
+    "overlap_rule: area     - 요소를 축 방향으로 내려다보고 실제로 포개 봅니다. 상대 요소와",
+    "                         포개진 넓이가 두 요소 중 작은 쪽의 overlap_min 배 이상이면 겹침.",
+    "                         옆에 붙어 있기만 한 요소는 빠집니다 (기본).",
+    "              distance - 예전 방식. 중심 거리가 (두 요소 크기의 합) x overlap_factor",
+    "                         + overlap_slack (mm) 안이면 겹침 - 옆 요소까지 들어옵니다."
+  ],
+  "_contact_outline_HELP": [
+    "contact_outline: 볼트 스캔이 .prt 에서 읽은 맞닿은 면 윤곽 (nx_bolt_scan_faces.csv) 안의",
+    "  요소만 넣습니다. 두 부품의 맞닿은 면이 실제로 포개진 곳이라, 섬(보스) 윗면으로 조이면",
+    "  섬 밖 · 옆 Rib 의 요소는 빠집니다. 윤곽을 못 읽은 볼트는 예전처럼 반경으로 고릅니다.",
+    "  (2.9) 한쪽 요소가 윤곽 안에 하나도 없으면 (굵은 메시 · FEM 형상이 다름) 그쪽만 안 거르고",
+    "  상대와 겹치는 요소로 좁힙니다 - 그래도 두 그룹이 안 포개지면 그 볼트는 양쪽 다 안 거름.",
+    "  (3.4) 윤곽 안에 든 요소는 없어도 윤곽에 걸친 요소 (요소가 섬보다 커서 요소 면이 윤곽과",
+    "  포개짐) 가 있으면 그 볼트 둘레는 걸친 요소만 - 양쪽 다 안 걸러 섬 밖까지 잡히던 것.",
+    "  볼트마다 어떻게 걸렀는지 '볼트별 윤곽 (Primary / Secondary 요소): #1 안 4 / 걸침 1, ...' 줄로",
+    "  보입니다: 안 = 윤곽 안 (+ 가장자리 한 겹), 걸침 = 윤곽에 걸친 굵은 요소, 안 거름 = 윤곽에",
+    "  닿는 요소가 없음, 윤곽 없음 = 스캔이 그 볼트의 맞닿은 면을 못 읽음 (반경 그대로).",
+    "outline_slack: 윤곽 경계에서 이만큼(mm)까지는 안으로 봅니다 (요소 중심 기준)."
+  ],
+  "contact_outline": true,
+  "outline_slack": 0.3,
+  "_outline_edge_reach_HELP": "윤곽 안 요소와 절점을 같이 쓰는 가장자리 한 겹은 윤곽에서 이 거리(mm) 또는 요소 크기 안이면 넣습니다 (보스 가장자리)",
+  "outline_edge_reach": 1.0,
+  "_merge_same_fem_pairs_HELP": [
+    "같은 두 FEM 인스턴스 사이의 행이 여럿이면 (스캔이 볼트 규격별 · 설계 하위 부품별로",
+    "나눈 A1-B 와 B-A1) 커플링 하나로 합칩니다. 요소는 합치고 값은 더합니다.",
+    "A1-B 와 A2-B 처럼 인스턴스가 다르면 따로입니다."
+  ],
+  "merge_same_fem_pairs": true,
+  "_partner_side_check_HELP": [
+    "한 쪽의 요소가 상대 부품의 먼 면이나 그 너머 (볼트 축 방향) 에 있으면 뺍니다.",
+    "A-B(0.5t)-C 에서 C 쪽이 두께 여유(slab_tolerance)로 B 너머 A 의 면을 잡지 않게.",
+    "그 쪽 요소가 전부 상대 건너편이면 만들지 않고, 어느 FEM 의 요소였는지 알립니다."
+  ],
+  "partner_side_check": true,
+  "_ring_layer_reach_HELP": [
+    "맞닿은 면으로 고른 층이 볼트를 두르지 않으면 (본체 면), 목표에서 이 거리(mm) 안의",
+    "볼트를 두르는 층을 씁니다 - Rib 를 2D 중립면으로 따서 맞닿은 면에서 떨어진 경우."
+  ],
+  "ring_layer_reach": 5.0,
+  "_diagnose_all_HELP": "조인트마다 쪽별 '진단' 줄 (축 방향 위치 · 두께 구간 · 고른 층과 다른 층)",
+  "diagnose_all": true,
+  "_first_facing_HELP": [
+    "상대 쪽에서 볼트 축 방향으로 볼 때 고른 면 앞을 같은 부품의 다른 면이 가리면,",
+    "상대가 먼저 만나는 그 면으로 바꿉니다 ('ㅁ' 파이프의 먼 벽 대신 맞닿은 벽)."
+  ],
+  "first_facing": true,
+  "_contact_face_HELP": [
+    "contact_face_only: 맞닿은 면 하나의 요소만. 법선이 볼트 축과 face_angle(도) 안인",
+    "  평평한 요소 중 상대 부품을 향한 면 하나 (± face_layer_tolerance mm).",
+    "  Surface Coating 한 솔리드의 윗면 · 아랫면 · 구멍 벽 · 옆면 중 맞닿은 면만 남습니다."
+  ],
+  "contact_face_only": true,
+  "face_angle": 20.0,
+  "face_layer_tolerance": 0.3,
+  "_offset_warning_HELP": "선택된 요소의 중심이 볼트 축에서 반경 x 이 비율보다 멀면 [주의] 로 알립니다",
+  "offset_warning": 0.35,
+  "overlap_only": true,
+  "overlap_rule": "area",
+  "overlap_min": 0.1,
+  "overlap_factor": 1.0,
+  "overlap_slack": 0.5
+}
