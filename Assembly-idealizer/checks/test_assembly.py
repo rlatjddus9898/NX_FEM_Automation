@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -222,6 +223,57 @@ class AssemblyRun(unittest.TestCase):
         self.part('good.prt')
         run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt']), fem=True)
         self.assertEqual((run.returncode, run.stdout.count('템플릿')), (2, 1), run.stdout)
+
+    # ---- 3D view and CAD colours ----
+    def views(self):
+        out = self.cad/'top_idealized_parts'/'afm_view'
+        places = [line.split('\t') for line in (out/'top_i.afm.tsv').read_text(encoding='utf-8-sig').splitlines()]
+        shapes = {}
+        for file in out.glob('*.view'):
+            data = file.read_bytes()
+            self.assertEqual(data[:4], b'AVW1')
+            at, groups = 8, []
+            for _ in range(struct.unpack_from('<i', data, 4)[0]):
+                color, count = struct.unpack_from('<ii', data, at)
+                points = struct.unpack_from('<%df' % (count*9), data, at + 8)
+                at += 8 + count*36
+                groups.append((color, count, [min(points[i::3]) for i in range(3)] + [max(points[i::3]) for i in range(3)]))
+            self.assertEqual(at, len(data))
+            shapes[file.name] = groups
+        return places, shapes
+
+    @staticmethod
+    def rgb(index):
+        return (index*37 % 256) << 16 | (index*91 % 256) << 8 | index*151 % 256
+
+    def test_view_has_places_shapes_and_cad_colours(self):
+        shift = [1, 0, 0, 10, 0, 1, 0, 20, 0, 0, 1, 30]
+        turn = [0, -1, 0, 5, 1, 0, 0, 0, 0, 0, 1, 0]
+        self.part('sub.prt', solid=False, children=['two.prt', 'none.prt'], at=[turn])
+        self.part('two.prt', solids=2, boxes=[[0, 0, 0, 10, 20, 2], [50, 0, 0, 5, 5, 5]], colors=[36, 186])
+        self.part('board.prt', boxes=[[0, 0, 0, 30, 30, 1]], colors=[1], faces=[108, 1, 1, 1])
+        self.part('none.prt', units='inch')
+        run = self.run_exe(self.part('top.prt', solid=False, children=['sub.prt', 'board.prt'], at=[shift]), fem=True)
+        out = self.cad/'top_idealized_parts'
+        places, shapes = self.views()
+        self.assertEqual([p[:6] for p in places], [
+            ['1', '0', 'sub', 'sub.prt', '', '하위 조립품'], ['2', '1', 'two', 'two.prt', 'two_i.fem', ''],
+            ['3', '1', 'none', 'none.prt', '', 'FEM 없음'], ['4', '0', 'board', 'board.prt', 'board_i.fem', '']], run.stdout)
+        # The nested placement is relative to the top assembly.
+        self.assertEqual([float(v) for v in places[1][6:]], [0, -1, 0, 15, 1, 0, 0, 20, 0, 0, 1, 30])
+        # Only the outer faces, 6 sides x 9 cells x 2. NX lists the FEM bodies in another order than the solids.
+        self.assertEqual({k: sorted(v) for k, v in shapes.items()}, {
+            'two_i.fem.view': sorted([(self.rgb(36), 108, [0, 0, 0, 10, 20, 2]), (self.rgb(186), 108, [50, 0, 0, 55, 5, 5])]),
+            'board_i.fem.view': [(self.rgb(108), 108, [0, 0, 0, 30, 30, 1])]})
+        # Another colour table in the FEM, the same colour on the mesh.
+        self.assertEqual(json.loads((out/'two_i.fem').read_text())['shown'], [186, 36])
+        self.assertEqual({line.split('|')[2] for line in (out/'top_i.afm').read_text().splitlines()}, {'ProtoElemColl'})
+
+    def test_refused_colour_keeps_fem_and_afm(self):
+        self.part('good.prt', nocolor=True)
+        run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt']), fem=True)
+        self.assertEqual((run.returncode, len(self.views()[0])), (0, 1), run.stdout)
+        self.assertIn('메시 색 지정 실패', run.stdout)
 
     # ---- Materials ----
     def materials(self, *jobs, **env):

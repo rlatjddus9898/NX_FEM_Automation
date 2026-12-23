@@ -1,0 +1,126 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace AssyIdealizer
+{
+    /// <summary>Outer surface of one FEM: triangles of 9 floats, grouped by mesh colour.</summary>
+    class Shape
+    {
+        public const int NoColor = 0x9aa7b4;
+        public readonly List<KeyValuePair<int, float[]>> Groups = new List<KeyValuePair<int, float[]>>();
+        public readonly float[] Low = { 1e30f, 1e30f, 1e30f }, High = { -1e30f, -1e30f, -1e30f };
+        public int Triangles;
+
+        public static Shape Read(string file)
+        {
+            var shape = new Shape();
+            using (var data = new BinaryReader(new BufferedStream(File.OpenRead(file), 1 << 16)))
+            {
+                if (data.ReadInt32() != 0x31575641)
+                    throw new InvalidDataException("3D 보기 파일이 아닙니다. " + file);
+                for (int groups = data.ReadInt32(); groups > 0; groups--)
+                {
+                    int color = data.ReadInt32(), count = data.ReadInt32();
+                    if (count < 0 || count * 36L > data.BaseStream.Length)
+                        throw new InvalidDataException("3D 보기 파일이 손상되었습니다. " + file);
+                    byte[] bytes = data.ReadBytes(count * 36);
+                    if (bytes.Length != count * 36)
+                        throw new InvalidDataException("3D 보기 파일이 손상되었습니다. " + file);
+                    var points = new float[count * 9];
+                    Buffer.BlockCopy(bytes, 0, points, 0, bytes.Length);
+                    for (int i = 0; i < points.Length; i++)
+                    {
+                        shape.Low[i % 3] = Math.Min(shape.Low[i % 3], points[i]);
+                        shape.High[i % 3] = Math.Max(shape.High[i % 3], points[i]);
+                    }
+                    shape.Groups.Add(new KeyValuePair<int, float[]>(color < 0 ? NoColor : color, points));
+                    shape.Triangles += count;
+                }
+            }
+            return shape;
+        }
+        /// <summary>Colour of the largest group, for the list.</summary>
+        public int Color { get { return Groups.Count == 0 ? NoColor : Groups.OrderByDescending(g => g.Value.Length).First().Key; } }
+    }
+
+    /// <summary>One component of the assembly as it is in the AFM.</summary>
+    class Place
+    {
+        public int Id, Parent;
+        public string Name, Part, Fem, State;
+        public double[] Matrix;            // 3x4, FEM to AFM coordinates
+        public Shape Shape;                // null if there is nothing to draw
+        public bool Visible = true;
+        public double[] Center;
+        public bool Mapped { get { return Fem != ""; } }
+        /// <summary>A placement that has solids but is not in the AFM.</summary>
+        public bool Missing { get { return State == "FEM 없음" || State == "로드 안 됨"; } }
+    }
+
+    /// <summary>What the "view" action of PartFem.cs saved about one AFM.</summary>
+    class AfmModel
+    {
+        public const string FolderName = "afm_view";
+        public string Afm;
+        public readonly List<Place> Places = new List<Place>();
+
+        public static AfmModel Read(string folder)
+        {
+            string views = Path.Combine(folder, FolderName);
+            string list = Directory.Exists(views) ? Directory.GetFiles(views, "*.afm.tsv").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() : null;
+            if (list == null)
+                throw new FileNotFoundException("이 폴더에는 AFM 3D 보기 정보가 없습니다. 1.3.0 이상에서 AFM을 만든 결과 폴더를 고르세요. " + folder);
+            var model = new AfmModel { Afm = Path.GetFileNameWithoutExtension(list) };
+            var shapes = new Dictionary<string, Shape>(StringComparer.OrdinalIgnoreCase);
+            foreach (string line in File.ReadAllLines(list, Encoding.UTF8))
+            {
+                string[] c = line.Split('\t');
+                if (c.Length != 6 && c.Length != 18)
+                    throw new InvalidDataException("AFM 배치 목록 형식이 다릅니다. " + list);
+                var place = new Place { Id = Int32.Parse(c[0]), Parent = Int32.Parse(c[1]), Name = c[2], Part = c[3], Fem = c[4], State = c[5] };
+                model.Places.Add(place);
+                if (c.Length == 6)
+                    continue;
+                place.Matrix = c.Skip(6).Select(v => Double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
+                Shape shape;
+                if (!shapes.TryGetValue(place.Fem, out shape))
+                {
+                    string file = Path.Combine(views, place.Fem + ".view");
+                    shapes[place.Fem] = shape = File.Exists(file) ? Shape.Read(file) : null;
+                }
+                if (shape == null || shape.Triangles == 0)
+                {
+                    place.State = "형상 없음";
+                    continue;
+                }
+                place.Shape = shape;
+                place.Center = place.World((shape.Low[0] + shape.High[0]) / 2, (shape.Low[1] + shape.High[1]) / 2, (shape.Low[2] + shape.High[2]) / 2);
+            }
+            return model;
+        }
+
+        public string Summary
+        {
+            get
+            {
+                int missing = Places.Count(p => p.Missing), suppressed = Places.Count(p => p.State == "억제");
+                return "FEM " + Places.Where(p => p.Mapped).Select(p => p.Fem).Distinct(StringComparer.OrdinalIgnoreCase).Count() + "개, 배치 " +
+                       Places.Count(p => p.Mapped) + "개" + (missing == 0 ? "" : ", AFM에 없는 부품 배치 " + missing + "개") +
+                       (suppressed == 0 ? "" : ", 억제 " + suppressed + "개");
+            }
+        }
+    }
+
+    static class PlaceMath
+    {
+        public static double[] World(this Place p, double x, double y, double z)
+        {
+            double[] m = p.Matrix;
+            return new[] { m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11] };
+        }
+    }
+}

@@ -161,7 +161,7 @@ namespace AssyIdealizer
 
         void WriteStop()
         {
-            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop" })
+            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop" })
                 File.WriteAllText(Path.Combine(WorkDir, name), "stop");
         }
 

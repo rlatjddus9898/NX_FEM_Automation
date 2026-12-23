@@ -1,4 +1,4 @@
-# 조립품 일괄 이상화·FEM·AFM 1.2.0
+# 조립품 일괄 이상화·FEM·AFM 1.3.0
 
 [AssyIdealizer.exe 다운로드](dist/AssyIdealizer.exe?raw=true) · [ZIP 다운로드](dist/AssyIdealizer.zip?raw=true)
 
@@ -37,6 +37,20 @@
 
 명령줄에서는 `AssyIdealizer.exe --run 조립품.prt [--out 폴더] [--nx run_journal.exe] [--hole 25] [--blend 25] [--engraving 0.6] [--step 0] [--skip-fasteners] [--no-fem] [--no-afm] [--element 0]`로 실행합니다. 종료 코드는 완료 0, 실패 1, 일부 처리 또는 중지 2입니다.
 
+## AFM 3D 보기
+
+실행이 끝나면 **AFM 3D 보기**를 누릅니다. 새로 켠 상태에서 누르면 이전 결과 폴더를 고를 수 있습니다(1.3.0 이상에서 만든 결과).
+
+- 왼쪽에는 조립 구조와 부품마다 연결된 FEM이, 오른쪽에는 저장된 AFM에서 읽은 배치대로 FEM 메시의 바깥면이 나옵니다. FEM이 없어 AFM에서 빠진 부품은 빨간색으로 표시합니다.
+- 부품을 누르면 강조하고, 체크를 끄면 숨깁니다. **분해**로 부품을 벌려 볼 수 있고, **메시 선**으로 요소를, **부품별 색**으로 CAD 색이 같은 부품을 구분합니다. 분해와 숨기기는 화면에만 적용됩니다.
+- 표시용 데이터는 결과 폴더의 `afm_view`에 있습니다. 지워도 FEM과 AFM에는 영향이 없습니다.
+
+## FEM 색
+
+- FEM 메시 색은 이상화한 PRT의 솔리드 색입니다. 면마다 색이 다르면 가장 넓은 면적의 색을 씁니다. 조립품에서 배치에만 따로 입힌 색은 반영하지 않습니다.
+- FEM의 색상표에 같은 색이 없으면 가장 가까운 색을 씁니다.
+- AFM은 FEM 메시 색으로 보이도록 Element Color Basis를 바꿔 저장합니다. 색을 넣지 못해도 FEM과 AFM은 그대로 만들고 목록에 이유를 표시합니다.
+
 ## FEM 재료 지정
 
 1. 실행이 끝나면 **FEM 재료 지정**을 누릅니다. 새로 켠 상태에서 누르면 이전 결과 폴더를 고를 수 있습니다.
@@ -51,7 +65,7 @@
 
 ## 빌드와 검증
 
-Windows에서는 `source\Build.cmd`, Linux에서는 `./build.sh`로 빌드합니다. `dist`의 ZIP에는 같은 exe가 들어 있습니다. `python3 checks/test_assembly.py`는 모의 NX로 실행파일과 세 저널(이상화, FEM, AFM)을 검사합니다(Linux, Mono, .NET SDK의 VB 컴파일러).
+Windows에서는 `source\Build.cmd`, Linux에서는 `./build.sh`로 빌드합니다. `dist`의 ZIP에는 같은 exe가 들어 있습니다. `python3 checks/test_assembly.py`는 모의 NX로 실행파일과 세 저널(이상화, FEM, AFM)과 3D 보기 데이터을 검사합니다(Linux, Mono, .NET SDK의 VB 컴파일러).
 
 1.0은 Windows의 .NET Framework에 없는 함수를 호출해 창이 열리지 않았습니다. 1.0.1부터 .NET Framework 4.8 기준으로 빌드합니다.
 

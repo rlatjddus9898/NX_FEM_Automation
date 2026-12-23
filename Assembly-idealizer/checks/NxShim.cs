@@ -1,6 +1,7 @@
 // NXOpen test double for PartFem.cs and panel's PanelAssembly.vb. No Siemens file is read or written.
 // Parts are the JSON files of mocknx.py. The keys "solids", "units", "crash", "slow" (ms), "storage", "tetmax" and
-// "badmate", "lostmaterial" describe how the simulated NX behaves on that part.
+// "badmate", "lostmaterial", "boxes" ([x,y,z,dx,dy,dz] per solid), "colors" (per solid), "faces" (colours of the faces of
+// every solid, the first one is the largest), "nocolor" and "at" (12 numbers per child, row by row) describe how the simulated NX behaves on that part.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -19,6 +20,13 @@ static class Sim
     public static T Get<T>(Dictionary<string, object> data, string key, T fallback)
     {
         return data.ContainsKey(key) ? (T)Convert.ChangeType(data[key], typeof(T)) : fallback;
+    }
+    public static double[] Row(Dictionary<string, object> data, string key, int i, params double[] fallback)
+    {
+        if (!data.ContainsKey(key) || ((System.Collections.ArrayList)data[key]).Count <= i) return fallback;
+        object item = ((System.Collections.ArrayList)data[key])[i];
+        var list = item as System.Collections.ArrayList;
+        return (list == null ? new[] { item } : list.ToArray()).Select(Convert.ToDouble).ToArray();
     }
     public static void Need(bool ok, string why) { if (!ok) throw new InvalidOperationException("shim: " + why); }
 }
@@ -59,6 +67,20 @@ namespace NXOpen
         public void GetSearchDirectories(out string[] paths, out bool[] deep) { paths = Search; deep = new bool[paths.Length]; }
     }
     public class NXObject { }
+    public class Builder : NXObject { public virtual NXObject Commit() { return null; } public virtual void Destroy() { } }
+    public struct Point3d { public double X, Y, Z; }
+    public class NXColor : NXObject
+    {
+        public struct Rgb { public double R, G, B; }
+        public int Value;
+        public Rgb GetRgb() { return new Rgb { R = Value * 37 % 256 / 255.0, G = Value * 91 % 256 / 255.0, B = Value * 151 % 256 / 255.0 }; }
+    }
+    // The colour table of a FEM is not the one of its PRT.
+    public class ColorManager { public int Shift; public NXColor Find(int i) { Sim.Need(i > 0 && i <= 216, "color"); return new NXColor { Value = (i - 1 + Shift) % 216 + 1 }; } }
+    public interface IParameterizedSurface { }
+    public class Face : IParameterizedSurface { public int Color; public double Area; }
+    public class MeasureFaces : IDisposable { public double Area; public void Dispose() { } }
+    public class MeasureManager { public MeasureFaces NewFaceProperties(Unit a, Unit b, double c, IParameterizedSurface[] f) { return new MeasureFaces { Area = f.Cast<Face>().Sum(x => x.Area) }; } }
     public class Session
     {
         public enum MarkVisibility { Invisible }
@@ -81,6 +103,7 @@ namespace NXOpen
         static readonly Unit[] all = {
             new Unit { TypeName = "KilogramPerCubicMilliMeter", Factor = 1e9 }, new Unit { TypeName = "KilogramPerCubicMeter" },
             new Unit { TypeName = "Joule per kg K", Abbreviation = "J/kg-K" }, new Unit { TypeName = "Watt per m C", Abbreviation = "W/m-C" } };
+        public Unit FindObject(string name) { return new Unit(); }
         public Unit GetBase(string name) { Sim.Need(name == "Length", "unit"); return new Unit(); }
         public Unit[] ToArray() { return all; }
         public double Convert(Unit from, Unit to, double value) { return value * from.Factor / to.Factor; }
@@ -155,7 +178,15 @@ namespace NXOpen
         public PhysicalMaterialBuilder CreatePhysicalMaterialBuilder(PhysicalMaterial.Type type) { return new PhysicalMaterialBuilder(); }
     }
     public class MaterialManager { public PhysicalMaterialCollection PhysicalMaterials = new PhysicalMaterialCollection(); }
-    public class Body { public Tag Tag; public bool IsSolidBody, IsOccurrence; }
+    public class Body
+    {
+        public Tag Tag;
+        public bool IsSolidBody, IsOccurrence;
+        public int Color;
+        public double[] Box;
+        public Face[] Faces = new Face[0];
+        public Face[] GetFaces() { return Faces; }
+    }
     public class BasePart : NXObject
     {
         public enum Units { Millimeters, Inches }
@@ -163,6 +194,8 @@ namespace NXOpen
         public enum CloseAfterSave { False, True }
         public enum CloseModified { CloseModified, DontCloseModified }
         public string FullPath;
+        public ColorManager Colors = new ColorManager();
+        public MeasureManager MeasureManager = new MeasureManager();
         public Units PartUnits;
         public bool IsFullyLoaded = true;
         public UnitCollection UnitCollection = new UnitCollection();
@@ -213,20 +246,28 @@ namespace NXOpen
             System.Threading.Thread.Sleep(Sim.Get(data, "slow", 0));
             var part = new Part { FullPath = file, PartUnits = Sim.Get(data, "units", "mm") == "mm" ? BasePart.Units.Millimeters : BasePart.Units.Inches };
             int solids = Sim.Get(data, "solid", true) ? Sim.Get(data, "solids", 1) : 0;
-            for (int i = 0; i < solids; i++) part.Bodies.Add(new Body { Tag = (Tag)(i + 1), IsSolidBody = true });
+            for (int i = 0; i < solids; i++) 
+            {
+                double[] at = Sim.Row(data, "boxes", i, 0, 0, 0, 300, 400, 0);
+                int color = (int)Sim.Row(data, "colors", i, 130)[0];
+                var faces = data.ContainsKey("faces") ? ((System.Collections.ArrayList)data["faces"]).Cast<int>().ToArray() : new[] { color };
+                part.Bodies.Add(new Body { Tag = (Tag)(i + 1), IsSolidBody = true, Color = color, Box = new[] { at[0], at[1], at[2], at[0] + at[3], at[1] + at[4], at[2] + at[5] },
+                                           Faces = faces.Select((c, k) => new Face { Color = c, Area = k == 0 ? 100 : 1 }).ToArray() });
+            }
             part.Bodies.Add(new Body { IsOccurrence = true, IsSolidBody = true });
             if (data.ContainsKey("children"))
             {
                 var off = Sim.Get(data, "suppressed", "").Split('|');
-                part.ComponentAssembly.RootComponent = new Component { Prototype = part, Children = ((System.Collections.ArrayList)data["children"]).Cast<string>().Select(name => {
+                part.ComponentAssembly.RootComponent = new Component { Prototype = part, Children = ((System.Collections.ArrayList)data["children"]).Cast<string>().Select((name, index) => {
                     string leaf = Path.GetFileName(name);
                     string found = LoadOptions.Search.Select(d => Path.Combine(d, leaf)).FirstOrDefault(File.Exists);
                     if (found == null) info.Lost.Add(leaf);
                     Part child = found == null ? null : Load(found, info);
-                    return new Component { DisplayName = Path.GetFileNameWithoutExtension(leaf), Prototype = child, IsSuppressed = off.Contains(leaf),
+                    return new Component { DisplayName = Path.GetFileNameWithoutExtension(leaf), Prototype = child, At = Sim.Row(data, "at", index, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0), IsSuppressed = off.Contains(leaf),
                                            Children = child == null || child.ComponentAssembly.RootComponent == null ? new Component[0] : child.ComponentAssembly.RootComponent.Children };
                 }).ToArray() };
             }
+            if (part.ComponentAssembly.RootComponent != null) part.ComponentAssembly.RootComponent.Locate(new Component().At);
             return part;
         }
         FemPart LoadFem(string file)
@@ -237,6 +278,8 @@ namespace NXOpen
             var manager = fem.BaseFEModel.MeshManager;
             manager.Template = false;
             manager.Meshed = true;
+            manager.Build(fem);
+            for (int i = 0; i < fem.Bodies.Count; i++) manager.Meshes[i].Shown.Value = (int)Sim.Row(data, "shown", i, 0)[0];
             fem.PolygonGeometryMgr.High = true;
             foreach (Dictionary<string, object> m in data.ContainsKey("materials") ? (System.Collections.ArrayList)data["materials"] : new System.Collections.ArrayList())
             {
@@ -259,7 +302,7 @@ namespace NXOpen
             if (!file.EndsWith(".afm")) return Cad = Load(file, info);
             var afm = new AssyFemPart { FullPath = file, MasterCadPart = Cad };
             var places = Walk(Cad.ComponentAssembly.RootComponent).ToList();
-            foreach (string[] row in File.ReadAllLines(file).Select(x => x.Split('|'))) afm.Model.Add(places[Int32.Parse(row[0])], LoadFem(row[1]));
+            foreach (string[] row in File.ReadAllLines(file).Select(x => x.Split('|'))) { afm.Model.Add(places[Int32.Parse(row[0])], LoadFem(row[1])); afm.Basis = row[2]; }
             return afm;
         }
         public static IEnumerable<Component> Walk(Component c) { return new[] { c }.Concat(c.Children.SelectMany(Walk)); }
@@ -268,8 +311,18 @@ namespace NXOpen
 }
 namespace NXOpen.UF
 {
-    public class UFSession { public UFModl Modl = new UFModl(); public static UFSession GetUFSession() { return new UFSession(); } }
-    public class UFModl { public void AskBoundingBox(Tag body, double[] box) { box[3] = 300; box[4] = 400; } }
+    public class UFSession { public UFModl Modl = new UFModl(); public UFAssem Assem = new UFAssem(); public static UFSession GetUFSession() { return new UFSession(); } }
+    public class UFModl { public void AskBoundingBox(Tag body, double[] box) { Session.GetSession().Parts.Cad.Bodies.First(b => b.Tag == body).Box.CopyTo(box, 0); } }
+    public class UFAssem
+    {
+        // Relative to the root part, also for a nested component.
+        public void AskTransformOfOcc(Tag occurrence, double[,] m)
+        {
+            double[] t = Component.All[occurrence].World;
+            for (int i = 0; i < 12; i++) m[i / 4, i % 4] = t[i];
+            m[3, 3] = 1;
+        }
+    }
 }
 namespace NXOpen.Assemblies
 {
@@ -277,7 +330,18 @@ namespace NXOpen.Assemblies
     public class Component
     {
         static int next;
-        public int Tag = ++next;
+        public static readonly Dictionary<Tag, Component> All = new Dictionary<Tag, Component>();
+        public Tag Tag = (Tag)(++next);
+        public Component() { All[Tag] = this; }
+        public double[] At = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 }, World;
+        public void Locate(double[] parent)
+        {
+            World = new double[12];
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 4; c++)
+                    World[r * 4 + c] = parent[r * 4] * At[c] + parent[r * 4 + 1] * At[4 + c] + parent[r * 4 + 2] * At[8 + c] + (c == 3 ? parent[r * 4 + 3] : 0);
+            foreach (Component child in Children) child.Locate(World);
+        }
         public object Prototype;
         public string DisplayName;
         public bool IsSuppressed;
@@ -306,8 +370,9 @@ namespace NXOpen.CAE
         public FieldManager FieldManager = new FieldManager();
         public PhysicalPropertyTableCollection PhysicalPropertyTables = new PhysicalPropertyTableCollection();
         public Dictionary<string, object> Data { get { return Sim.Read(AssociatedCadPart.FullPath); } }
+        public FemPart() { Colors.Shift = 7; }
         public void Reset() { Size = 0; }
-        public void Attach() { Bodies = AssociatedCadPart.Bodies.Where(b => !b.IsOccurrence).Select(b => new CAEBody { Tag = b.Tag }).ToList(); }
+        public void Attach() { Bodies = AssociatedCadPart.Bodies.Where(b => !b.IsOccurrence).Select(b => new CAEBody { Tag = b.Tag, Box = b.Box }).Reverse().ToList(); }
         public FemSynchronizeOptions NewFemSynchronizeOptions() { return new FemSynchronizeOptions(); }
         public FemCreationOptions NewFemCreationOptions() { return new FemCreationOptions(); }
         public void FinalizeCreation(FemCreationOptions o)
@@ -322,7 +387,7 @@ namespace NXOpen.CAE
         {
             Sim.Need(Size > 0 && Sim.Builders == 0 && PolygonGeometryMgr.High, "unfinished FEM");
             File.WriteAllText(FullPath, new JavaScriptSerializer().Serialize(new { cad = AssociatedCadPart.FullPath, size = Size, mates = BaseFEModel.MeshControls.Mates.Count,
-                used = BaseFEModel.MeshManager.Used, lost = Sim.Get(Data, "lostmaterial", false),
+                used = BaseFEModel.MeshManager.Used, shown = BaseFEModel.MeshManager.Meshes.Select(m => m.Shown.Value).ToArray(), lost = Sim.Get(Data, "lostmaterial", false),
                 materials = MaterialManager.PhysicalMaterials.Items.Select(m => new { name = m.Name, values = m.Table.Values.Values.Select(v => v.Value * v.Units.Factor).ToArray() }).ToArray() }));
             return null;
         }
@@ -340,7 +405,7 @@ namespace NXOpen.CAE
         public void SetDescription(string[] text) { }
         public void Dispose() { }
     }
-    public class CAEBody { public Tag Tag; }
+    public class CAEBody { public Tag Tag; public double[] Box; }
     public class PolygonGeometryManager
     {
         public enum PolygonBodyResolutionType { Low, High }
@@ -395,14 +460,34 @@ namespace NXOpen.CAE
         public MeshControlCollection MeshControls = new MeshControlCollection();
         public void UpdateFemodel() { }
     }
-    public class Mesh : NXObject { public MeshCollector MeshCollector; }
+    public class MeshDisplaySettings : IDisposable
+    {
+        public Mesh Owner;
+        public NXColor Color
+        {
+            get { return Owner.Shown; }
+            set { if (!Sim.Get(Session.GetSession().Parts.Fem.Data, "nocolor", false)) Owner.Shown = value; }
+        }
+        public void Dispose() { }
+    }
+    public interface IMesh { }
+    public class Mesh : NXObject, IMesh
+    {
+        static int next;
+        public Tag Tag = (Tag)(++next);
+        public NXColor Shown = new NXColor();
+        public MeshCollector MeshCollector;
+        public MeshDisplaySettings GetMeshDisplaySettings() { return new MeshDisplaySettings { Owner = this }; }
+    }
     public class MeshManager
     {
         public bool Template = true;
         public bool Meshed;
         public MeshCollector Collector = new MeshCollector();
         public string Used { get { var t = Collector.ElementPropertyTable; return t.Cards.ContainsKey("Solid Property") ? t.Cards["Solid Property"].PropertyTable.Links["material"].Name : ""; } }
-        public Mesh[] GetMeshes() { return Template || Meshed ? new[] { new Mesh { MeshCollector = Collector }, new Mesh { MeshCollector = Collector } } : new Mesh[0]; }
+        public List<Mesh> Meshes = new List<Mesh>();
+        public void Build(FemPart fem) { Meshes = fem.Bodies.Select(b => new Mesh { MeshCollector = Collector }).ToList(); }
+        public Mesh[] GetMeshes() { return Template ? new[] { new Mesh() } : Meshes.ToArray(); }
         public MeshCollectorBuilder CreateCollectorBuilder(MeshCollector c, string type) { Sim.Need(type == "Solid", type); return new MeshCollectorBuilder(c); }
         public Mesh3dTetBuilder CreateMesh3dTetBuilder(Mesh old) { return new Mesh3dTetBuilder(); }
     }
@@ -464,50 +549,88 @@ namespace NXOpen.CAE
             if (Sim.Get(fem.Data, "storage", false)) throw new NXException(906, "storage");
             fem.Size = PropertyTable.Size;
             if (PropertyTable.Size > Sim.Get(fem.Data, "tetmax", 1e9)) throw new NXException(7, "mesh failed");
-            return new[] { new Mesh() };
+            fem.BaseFEModel.MeshManager.Build(fem);
+            return fem.BaseFEModel.MeshManager.GetMeshes();
         }
         public void Destroy() { Sim.Builders--; }
     }
-    public class SmartSelectionManager { public RelatedElemMethod CreateRelatedElemMethod(CAEBody[] b, bool adjacent) { return new RelatedElemMethod(); } }
+    public class SmartSelectionManager { public RelatedElemMethod CreateRelatedElemMethod(CAEBody[] b, bool adjacent) { return new RelatedElemMethod { Body = b[0] }; } }
     public class RelatedElemMethod : IDisposable
     {
-        public FEElement[] GetElements() { return Enumerable.Range(1, 10).Select(i => new FEElement { Label = i }).ToArray(); }
+        public CAEBody Body;
+        /// A box of n x n x n cells with six tetrahedra each.
+        public FEElement[] GetElements()
+        {
+            var fem = Session.GetSession().Parts.Fem;
+            const int n = 3;
+            var nodes = new FENode[(n + 1) * (n + 1) * (n + 1)];
+            Func<int, int, int, int> at = (x, y, z) => x + (n + 1) * (y + (n + 1) * z);
+            double[] b = Body.Box;
+            for (int z = 0; z <= n; z++) for (int y = 0; y <= n; y++) for (int x = 0; x <= n; x++)
+                nodes[at(x, y, z)] = new FENode { Label = at(x, y, z) + 1, Coordinates = new Point3d {
+                    X = b[0] + (b[3] - b[0]) * x / n, Y = b[1] + (b[4] - b[1]) * y / n, Z = b[2] + (b[5] - b[2]) * z / n } };
+            var mesh = fem.BaseFEModel.MeshManager.Meshes[fem.Bodies.IndexOf(Body)];
+            var list = new List<FEElement>();
+            var order = new[] { new[] { 0, 1, 2 }, new[] { 0, 2, 1 }, new[] { 1, 0, 2 }, new[] { 1, 2, 0 }, new[] { 2, 0, 1 }, new[] { 2, 1, 0 } };
+            for (int z = 0; z < n; z++) for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+                foreach (int[] path in order)
+                {
+                    var p = new[] { x, y, z };
+                    var tet = new List<FENode> { nodes[at(x, y, z)] };
+                    foreach (int axis in path) { p[axis]++; tet.Add(nodes[at(p[0], p[1], p[2])]); }
+                    list.Add(new FEElement { Label = list.Count + 1, Nodes = tet.ToArray(), Mesh = mesh });
+                }
+            return list.ToArray();
+        }
         public void Dispose() { }
     }
-    public class FENode { }
+    public class FENode { public int Label; public Point3d Coordinates; }
     public class FEElement
     {
         public enum Shapes { Hex, Tet }
         public Shapes Shape = Shapes.Tet;
         public int Label;
-        public FENode[] GetNodes() { return new FENode[4]; }
+        public FENode[] Nodes;
+        public IMesh Mesh;
+        public FENode[] GetNodes() { return Nodes; }
     }
     // ---- Assembly FEM ----
     public class AssyFemPart : BaseFemPart
     {
         public Part MasterCadPart;
+        public string Basis = "Default";
+        public ModelDisplayBuilder CreateModelDisplayBuilder() { return new ModelDisplayBuilder { Owner = this }; }
         public AssyFEModel Model = new AssyFEModel();
         public AssyFEModel BaseFEModel { get { return Model; } }
         public void FinalizeCreation(Part part, string s, string a, AxisymAbstractionType t, string[] d, bool cyclic, object axis) { MasterCadPart = part; }
         public PartSaveStatus Save(SaveComponents c, CloseAfterSave a)
         {
             var places = PartCollection.Walk(MasterCadPart.ComponentAssembly.RootComponent).ToList();
-            File.WriteAllLines(FullPath, Model.GetChildren().Select(o => places.IndexOf(o.Source) + "|" + ((FemPart)o.Target.Prototype).FullPath));
+            File.WriteAllLines(FullPath, Model.GetChildren().Select(o => places.IndexOf(o.Source) + "|" + ((FemPart)o.Target.Prototype).FullPath + "|" + Basis));
             return null;
         }
+    }
+    public class ModelDisplayBuilder : Builder
+    {
+        public enum ElmClrBasis { Default, ElemColl, ProtoElemColl }
+        public AssyFemPart Owner;
+        public ElmClrBasis ElementColorCycler { get; set; }
+        public ModelDisplayBuilder() { Sim.Builders++; }
+        public override NXObject Commit() { Owner.Basis = ElementColorCycler.ToString(); return null; }
+        public override void Destroy() { Sim.Builders--; }
     }
     public class FEModelOccurrence { public Component Source, Target; public Component GetComponent() { return Target; } }
     public class AssyFEModel
     {
-        readonly Dictionary<int, FEModelOccurrence> items = new Dictionary<int, FEModelOccurrence>();
+        readonly Dictionary<Tag, FEModelOccurrence> items = new Dictionary<Tag, FEModelOccurrence>();
         public FEModelOccurrence[] GetChildren() { return items.Values.ToArray(); }
-        public FEModelOccurrence Add(Component c, FemPart f) { return items[c.Tag] = new FEModelOccurrence { Source = c, Target = new Component { Prototype = f } }; }
+        public FEModelOccurrence Add(Component c, FemPart f) { return items[c.Tag] = new FEModelOccurrence { Source = c, Target = new Component { Prototype = f, World = c.World } }; }
         public FEModelOccurrence MapFemToAssemblyComponent(BaseFemPart fem, Component c, bool layer)
         {
             if (Environment.GetEnvironmentVariable("MOCK_MAP_FAIL") != null) throw new NXException(9, "map failed");
             return Add(c, (FemPart)fem);
         }
-        public FEModelOccurrence GetMappedFemOccForAssemblyComponent(Component c) { return items[c.Tag]; }
+        public FEModelOccurrence GetMappedFemOccForAssemblyComponent(Component c) { if (!items.ContainsKey(c.Tag)) throw new NXException(12, "not mapped"); return items[c.Tag]; }
         public Component GetAssemblyComponentForMappedFemOcc(FEModelOccurrence o) { return o.Source; }
     }
 }

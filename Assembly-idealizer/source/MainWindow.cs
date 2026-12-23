@@ -19,7 +19,7 @@ namespace AssyIdealizer
         readonly Label drop, runner, stage, summary;
         readonly NumericUpDown hole, blend, engraving, step, element;
         readonly CheckBox fasteners, fem, afm;
-        readonly Button browse, chooseRunner, start, stop, openResult, openLog, materials;
+        readonly Button browse, chooseRunner, start, stop, openResult, openLog, materials, view;
         readonly ProgressBar meter;
         readonly ListView list;
         string input;
@@ -28,7 +28,7 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화·FEM·AFM 1.2.0";
+            Text = "조립품 일괄 이상화·FEM·AFM 1.3.0";
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
@@ -93,8 +93,9 @@ namespace AssyIdealizer
                                       Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom });
             openLog = AddButton("실행 기록", 608, 570, 112, 34, () => Open(engine.WorkDir));
             openResult = AddButton("결과 폴더", 732, 570, 112, 34, () => Open(ResultFolder()));
-            materials = AddButton("FEM 재료 지정", 608, 610, 236, 34, ChooseMaterials);
-            materials.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+            materials = AddButton("FEM 재료 지정", 732, 610, 112, 34, ChooseMaterials);
+            view = AddButton("AFM 3D 보기", 608, 610, 112, 34, ShowAfm);
+            materials.Anchor = view.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
             openLog.Anchor = openResult.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
 
             DragEnter += (o, e) => e.Effect = !running && Dropped(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
@@ -293,15 +294,9 @@ namespace AssyIdealizer
         {
             if (!Engine.IsRunner(settings.Runner) && !ChooseRunner())
                 return;
-            string folder = engine != null && engine.Parts.Any(p => p.Fem != "") ? ResultFolder() : null;
+            string folder = engine != null && engine.Parts.Any(p => p.Fem != "") ? ResultFolder() : AskFolder("FEM이 있는 결과 폴더 선택");
             if (folder == null)
-                using (var dialog = new FolderBrowserDialog { Description = "FEM이 있는 결과 폴더 선택", ShowNewFolderButton = false,
-                                                              SelectedPath = input == null ? "" : Path.GetDirectoryName(input) })
-                {
-                    if (dialog.ShowDialog(this) != DialogResult.OK)
-                        return;
-                    folder = dialog.SelectedPath;
-                }
+                return;
             if (Directory.GetFiles(folder, "*_i*.fem").Length == 0)
             {
                 Say("이 폴더에는 *_i.fem이 없습니다. " + folder, true);
@@ -309,6 +304,28 @@ namespace AssyIdealizer
             }
             using (var window = new MaterialWindow(folder, settings))
                 window.ShowDialog(this);
+        }
+
+        string AskFolder(string title)
+        {
+            using (var dialog = new FolderBrowserDialog { Description = title, ShowNewFolderButton = false,
+                                                          SelectedPath = input == null ? "" : Path.GetDirectoryName(input) })
+                return dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
+        }
+
+        /// <summary>Shows the AFM of this run, or of an earlier result folder.</summary>
+        void ShowAfm()
+        {
+            string folder = engine != null && engine.Afm != "" ? ResultFolder() : AskFolder("AFM이 있는 결과 폴더 선택");
+            if (folder == null)
+                return;
+            try { new AfmWindow(AfmModel.Read(folder)).Show(this); }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is UnauthorizedAccessException || ex is FormatException))
+                    throw;
+                Say(ex.Message, true);
+            }
         }
 
         static void Open(string folder)
@@ -331,7 +348,7 @@ namespace AssyIdealizer
             start.Enabled = !running && input != null;
             start.BackColor = start.Enabled ? Accent : Color.FromArgb(200, 210, 214);
             stop.Enabled = running;
-            materials.Enabled = !running;
+            materials.Enabled = view.Enabled = !running;
             openResult.Enabled = !running && ResultFolder() != null;
             openLog.Enabled = !running && engine != null && engine.WorkDir != null;
         }

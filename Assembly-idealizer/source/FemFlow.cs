@@ -23,7 +23,7 @@ namespace AssyIdealizer
         void CheckStop()
         {
             lock (gate)
-                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("material.stop")) || File.Exists(At("afm.stop")))
+                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("material.stop")) || File.Exists(At("afm.stop")) || File.Exists(At("view.stop")))
                     throw new OperationCanceledException("중지했습니다.");
         }
 
@@ -74,9 +74,22 @@ namespace AssyIdealizer
                 string target = Published(part.Output);
                 File.Move(staged[index], target);
                 part.Fem = target;
+                string view = staged[index] + ".view";
+                if (File.Exists(view))
+                    File.Move(view, FreshView(target + ".view"));
                 double size = Double.Parse(c[2], CultureInfo.InvariantCulture);
                 part.FemInfo = "TET " + size.ToString("0.##") + " mm, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개" + (c[5] == "" ? "" : ", " + c[5]);
             });
+        }
+
+        // The 3D view of the program reads this folder, also long after the run.
+        static string FreshView(string file)
+        {
+            string folder = Path.Combine(Path.GetDirectoryName(file), AfmModel.FolderName);
+            Directory.CreateDirectory(folder);
+            string view = Path.Combine(folder, Path.GetFileName(file));
+            File.Delete(view);
+            return view;
         }
 
         /// <summary>
@@ -187,7 +200,12 @@ namespace AssyIdealizer
             string staged = At(leafName), target = Path.Combine(folder, leafName);
             AfmStep("afm", master, staged, master, map, settings);
             File.Move(staged, target);
-            try { AfmStep("afmcheck", target, "", master, map, settings); }
+            string note;
+            try
+            {
+                note = ReadPlaces(target, master, settings);
+                AfmStep("afmcheck", target, "", master, map, settings);
+            }
             catch
             {
                 File.Move(target, staged); // Never leave an unverified AFM among the results.
@@ -200,6 +218,27 @@ namespace AssyIdealizer
                 AfmInfo += ", FEM이 없어 빠진 부품 " + left + "개";
             if (Parts.Any(p => p.Fem != "" && Names.Equals(Path.GetFullPath(p.Source), Path.GetFullPath(input))))
                 AfmInfo += ", 최상위 조립품 자체 솔리드의 FEM은 조립할 자리가 없어 제외";
+            AfmInfo += note;
+        }
+
+        /// <summary>Saves the placements for the 3D view and sets the AFM's colour basis. The AFM stays valid without both.</summary>
+        string ReadPlaces(string afm, string master, Settings settings)
+        {
+            string backup = At("before_view.afm"), places = At("view.places"), note = "";
+            File.Copy(afm, backup);
+            try
+            {
+                RunBatch("view", "AFM 배치 읽기", settings.Runner, new[] { "0", Path.GetDirectoryName(afm) }, new[] { afm + "\t" + master + "\t" + places },
+                         (index, c) => note = c[1] == "OK" ? c[5] : "3D 보기를 만들지 못함 (" + c[5] + ")");
+                if (File.Exists(places))
+                    File.Move(places, FreshView(afm + ".tsv"));
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { note = "3D 보기를 만들지 못함 (" + ex.Message + ")"; }
+            if (note == "")
+                return "";
+            File.Copy(backup, afm, true);
+            return ", " + note;
         }
 
         static void CopyOnce(string source, string target)
