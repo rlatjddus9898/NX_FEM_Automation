@@ -219,7 +219,7 @@ namespace AssyIdealizer
                     t[11] += 8 * radius * s;
                 foreach (var group in place.Shape.Groups)
                 {
-                    int color = PartColors ? PartColor(place.Fem) : group.Key;
+                    int color = PartColors && place.Coupling == null ? PartColor(place.Fem) : group.Key;
                     Fill(group.Value, t, pale ? Pale(color) : color, index, w, h, MeshLines && !moving ? .6 * samples : 0);
                 }
             }

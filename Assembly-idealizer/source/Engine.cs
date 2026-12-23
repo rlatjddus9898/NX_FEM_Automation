@@ -22,6 +22,8 @@ namespace AssyIdealizer
         public bool SkipFasteners { get; set; }
         public bool MakeFem { get; set; }
         public bool MakeAfm { get; set; }
+        /// <summary>Bolted and bonded contacts as thermal couplings in a SIM of the AFM.</summary>
+        public bool MakeCoupling { get; set; }
         /// <summary>TET edge length. 0 lets NX choose.</summary>
         public double ElementSize { get; set; }
         public List<Material> Materials { get; set; }
@@ -34,6 +36,7 @@ namespace AssyIdealizer
             Engraving = .6;
             MakeFem = true;
             MakeAfm = true;
+            MakeCoupling = true;
             Runner = "";
             Materials = Material.Defaults();
         }
@@ -161,7 +164,7 @@ namespace AssyIdealizer
 
         void WriteStop()
         {
-            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop" })
+            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop", "coupling.stop" })
                 File.WriteAllText(Path.Combine(WorkDir, name), "stop");
         }
 

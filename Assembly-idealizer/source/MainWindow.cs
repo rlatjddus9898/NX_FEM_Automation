@@ -18,7 +18,7 @@ namespace AssyIdealizer
         readonly Settings settings = Settings.Load();
         readonly Label drop, runner, stage, summary;
         readonly NumericUpDown hole, blend, engraving, step, element;
-        readonly CheckBox fasteners, fem, afm;
+        readonly CheckBox fasteners, fem, afm, coupling;
         readonly Button browse, chooseRunner, start, stop, openResult, openLog, materials, view;
         readonly ProgressBar meter;
         readonly ListView list;
@@ -28,7 +28,7 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화·FEM·AFM 1.3.1";
+            Text = "조립품 일괄 이상화·FEM·AFM 1.4.0";
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
@@ -54,12 +54,14 @@ namespace AssyIdealizer
                                            Bounds = new Rectangle(16, 150, 560, 24), Checked = settings.SkipFasteners });
             fem = Add(new CheckBox { Text = "모든 _i.prt에 FEM 생성 (Space Systems Thermal, TET)", Bounds = new Rectangle(16, 180, 340, 24),
                                      Checked = settings.MakeFem });
-            afm = Add(new CheckBox { Text = "최상위 AFM 조립", Bounds = new Rectangle(362, 180, 128, 24), Checked = settings.MakeAfm });
-            Add(new Label { Text = "요소 크기", Bounds = new Rectangle(500, 183, 62, 20) });
-            element = Add(new NumericUpDown { Bounds = new Rectangle(564, 180, 80, 26), DecimalPlaces = 1, Maximum = 100000,
+            afm = Add(new CheckBox { Text = "최상위 AFM 조립", Bounds = new Rectangle(362, 180, 122, 24), Checked = settings.MakeAfm });
+            coupling = Add(new CheckBox { Text = "열 커플링 (SIM)", Bounds = new Rectangle(488, 180, 118, 24), Checked = settings.MakeCoupling });
+            Add(new Label { Text = "요소 크기", Bounds = new Rectangle(614, 183, 58, 20) });
+            element = Add(new NumericUpDown { Bounds = new Rectangle(674, 180, 80, 26), DecimalPlaces = 1, Maximum = 100000,
                                               Value = (decimal)Math.Max(0, Math.Min(100000, settings.ElementSize)) });
-            Add(new Label { Text = "mm, 0은 자동", Bounds = new Rectangle(650, 183, 100, 20), ForeColor = Muted });
+            Add(new Label { Text = "mm, 0은 자동", Bounds = new Rectangle(758, 183, 90, 20), ForeColor = Muted });
             fem.CheckedChanged += (o, e) => RefreshState();
+            afm.CheckedChanged += (o, e) => RefreshState();
 
             if (!Engine.IsRunner(settings.Runner))
                 settings.Runner = Engine.FindRunner();
@@ -180,6 +182,7 @@ namespace AssyIdealizer
             settings.SkipFasteners = fasteners.Checked;
             settings.MakeFem = fem.Checked;
             settings.MakeAfm = afm.Checked;
+            settings.MakeCoupling = coupling.Checked;
             settings.ElementSize = (double)element.Value;
             if (settings.Hole + settings.Blend + settings.Engraving + settings.Step == 0)
             {
@@ -281,7 +284,12 @@ namespace AssyIdealizer
                 text += "\n" + engine.FemError;
             if (engine.Afm != "")
                 text += "\n" + Path.GetFileName(engine.Afm) + " 조립 완료, " + engine.AfmInfo;
-            return engine.AfmError == "" ? text : text + "\n" + engine.AfmError;
+            if (engine.Sim != "")
+                text += "\n" + Path.GetFileName(engine.Sim) + " 생성, " + engine.SimInfo;
+            foreach (string error in new[] { engine.AfmError, engine.SimError })
+                if (error != "")
+                    text += "\n" + error;
+            return text;
         }
 
         string ResultFolder()
@@ -354,6 +362,7 @@ namespace AssyIdealizer
             foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, fasteners, fem })
                 c.Enabled = !running;
             afm.Enabled = element.Enabled = !running && fem.Checked;
+            coupling.Enabled = afm.Enabled && afm.Checked;
             start.Enabled = !running && input != null;
             start.BackColor = start.Enabled ? Accent : Color.FromArgb(200, 210, 214);
             stop.Enabled = running;

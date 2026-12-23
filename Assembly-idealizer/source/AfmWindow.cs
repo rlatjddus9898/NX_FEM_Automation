@@ -84,7 +84,42 @@ namespace AssyIdealizer
                 AddPacks(outside, left, p => (p.Part == "" ? p.Name : p.Part) + "  (" + p.State + ")");
                 outside.Expand();
             }
+            if (model.Couplings.Count > 0)
+                AddCouplings();
             root.EnsureVisible();
+        }
+
+        void AddCouplings()
+        {
+            var places = model.Places.Where(p => p.Coupling != null).ToDictionary(p => p.Coupling);
+            TreeNode made = AddNode(tree.Nodes, "열 커플링  x" + model.Couplings.Count(c => c.Made), "");
+            made.Tag = new Pack();
+            made.Checked = false;
+            TreeNode rest = null;
+            foreach (Coupling coupling in model.Couplings)
+            {
+                if (!coupling.Made && rest == null)
+                    rest = AddNode(tree.Nodes, "만들지 않은 접촉  x" + model.Couplings.Count(c => !c.Made), "");
+                TreeNode node = AddNode((coupling.Made ? made : rest).Nodes, coupling.Made ? coupling.Name :
+                                        "[" + coupling.Pair + "] " + coupling.Primary + " / " + coupling.Secondary + "  (" + coupling.State + ")", "");
+                node.Checked = false;
+                node.Tag = coupling;
+                node.ToolTipText = About(coupling);
+                if (coupling.State == "실패")
+                    node.ForeColor = Danger;
+                Place place;
+                if (places.TryGetValue(coupling, out place))
+                    nodes[place] = node;
+            }
+            if (rest != null)
+                rest.Checked = false;
+            made.Expand();
+        }
+
+        static string About(Coupling c)
+        {
+            string kind = c.Bond ? "본딩" : "볼트 " + c.Size + " x " + c.Count;
+            return c.Primary + " / " + c.Secondary + "\n" + kind + (c.Value == "" ? "" : ", " + c.Value + " W/K") + "\n" + c.Note;
         }
 
         void AddPacks(TreeNode parent, IEnumerable<Place> places, Func<Place, string> title)
@@ -169,7 +204,7 @@ namespace AssyIdealizer
                     place.Visible = e.Node.Checked;
             }
             changing = false;
-            view.Invalidate();
+            Choose(tree.SelectedNode); // a checked coupling is highlighted as well
         }
 
         void Pick(Place place)
@@ -186,8 +221,18 @@ namespace AssyIdealizer
         void Choose(TreeNode node)
         {
             var places = node == null || node.Tag == null ? new List<Place>() : Below(node).Select(n => n.Tag).OfType<Place>().ToList();
+            var couplings = node == null ? new List<Coupling>() : Below(node).Select(n => n.Tag).OfType<Coupling>().ToList();
             view.Selected = new HashSet<Place>(places.Where(p => p.Shape != null));
-            if (places.Count == 0)
+            foreach (Place place in model.Places.Where(p => p.Coupling != null))
+            {
+                place.Visible = nodes[place].Checked || couplings.Contains(place.Coupling);
+                if (place.Visible)
+                    view.Selected.Add(place);
+            }
+            if (couplings.Count > 0)
+                chosen.Text = couplings.Count == 1 ? About(couplings[0]) :
+                              node.Text + "\n빨강은 Primary, 파랑은 Secondary 요소입니다. 체크한 커플링은 계속 보입니다.";
+            else if (places.Count == 0)
                 chosen.Text = "부품을 누르면 강조합니다. 체크를 끄면 숨깁니다. 색은 FEM 메시에 넣은 CAD 색입니다.";
             else
             {

@@ -39,7 +39,8 @@ class AssemblyRun(unittest.TestCase):
         self.cad = self.base/'위성 조립품'
         self.cad.mkdir()
         self.env = dict(os.environ, XDG_DATA_HOME=str(self.base/'home'), NX_IDEALIZE_JOB='stale',
-                        MOCK_SHIM=str(self.shim), MOCK_VBC=str(VBC), NET48_REF=str(REFS), UGII_BASE_DIR='')
+                        MOCK_SHIM=str(self.shim), MOCK_VBC=str(VBC), NET48_REF=str(REFS), UGII_BASE_DIR='',
+                        MOCK_COUPLING=str(HERE/'mockcoupling.py'))
 
     def part(self, name, **data):
         path = self.cad/name
@@ -58,9 +59,10 @@ class AssemblyRun(unittest.TestCase):
     def command(self, source, *options):
         return ['mono', str(EXE), '--run', str(source), '--nx', str(self.nx), *options]
 
-    def run_exe(self, source, *options, fem=False, **env):
+    def run_exe(self, source, *options, fem=False, coupling=False, **env):
         # Tests of the idealization alone skip the slower FEM and AFM steps.
-        return subprocess.run(self.command(source, *options, *([] if fem else ['--no-fem'])), env=dict(self.env, **env),
+        skip = [] if coupling else ['--no-coupling'] if fem else ['--no-fem']
+        return subprocess.run(self.command(source, *options, *skip), env=dict(self.env, **env),
                               capture_output=True, text=True, timeout=60)
 
     def saved(self, folder='top_idealized_parts'):
@@ -274,6 +276,81 @@ class AssemblyRun(unittest.TestCase):
         run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt']), fem=True)
         self.assertEqual((run.returncode, len(self.views()[0])), (0, 1), run.stdout)
         self.assertIn('메시 색 지정 실패', run.stdout)
+
+    # ---- Thermal couplings ----
+    JOINTS = 'status,confidence,pair,primary,secondary,size,bolt_count,value,why,note,coordinates,axes,kind,contact_mm2'
+
+    def scan(self, *rows, contacts=()):
+        """What nx_boltscan.py would write."""
+        folder = self.base/'scan'
+        folder.mkdir()
+        (folder/'nx_bolt_scan_joints.csv').write_text('\n'.join((self.JOINTS,) + rows) + '\n', encoding='utf-8-sig')
+        (folder/'nx_bolt_scan_contacts.csv').write_text('\n'.join((
+            'first,second,first_side,second_side,first_mm,second_mm,point,normal,u,cell,width,gap_mm,area_mm2,pair,shape,radius,rows,near',) + contacts) + '\n',
+            encoding='utf-8-sig')
+        return str(folder)
+
+    def stack(self, **top):
+        """Two plates on each other and one of them again at x = 100."""
+        self.part('plate.prt', boxes=[[0, 0, 0, 30, 30, 2]], colors=[36])
+        self.part('board.prt', boxes=[[0, 0, 0, 30, 30, 2]])
+        at = [[1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, z] for x, z in ((0, 0), (0, 2), (100, 0))]
+        return self.part('top.prt', solid=False, children=['plate.prt', 'board.prt', 'plate.prt'], at=at, **top)
+
+    BOND = '생성대상,높음,TC001,plate,board,BOND,0,1.305,맞닿음,k 0.29,"15,15,2",,bond,900'
+    CONTACT = 'plate,board,-1,1,2,2,"0,0,2","0,0,1","1,0,0",10,30,0,900,TC001,plane,,0:300/0:300/0:300,'
+
+    def test_couplings_on_the_real_contact_faces(self):
+        scan = self.scan(self.BOND, '생성대상,낮음,TC002,plate,board,M3,2,0.52,구멍이 안 맞음,,"5,5,2",,bolt,', contacts=(self.CONTACT,))
+        run = self.run_exe(self.stack(), coupling=True, MOCK_SCAN=scan)
+        out = self.cad/'top_idealized_parts'
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn('열 커플링 1개 (볼트 0, 본딩 1), 제외 1개', run.stdout)
+        # One null shell mesh per solid in the colour of the solid, 6 sides x 9 cells x 2.
+        fem = json.loads((out/'plate_i.fem').read_text(encoding='utf-8'))
+        self.assertEqual((len(fem['coat']), fem['coats'], fem['shown']), (108, ['Surface_Coat_1|Null_Shell|1|36'], [36]))
+        self.assertIn('요소 162개', run.stdout)
+        sim = json.loads((out/'top_i_sim1.sim').read_text(encoding='utf-8'))
+        coupling, = sim['couplings']
+        self.assertEqual((sim['afm'], sim['solution'], coupling['name'], coupling['value'], coupling['folder']),
+                         (str(out/'top_i.afm'), 'Solution 1', '[TC001]_plate_board_Bond_1.305WK', ['Total Conductance', ['1.305', 'ThermalConductance_Metric2']],
+                          'Thermal Coupling'))
+        # Both sides are the touching faces only, and not those of the second plate.
+        for side in coupling['sides']:
+            points = [p for e in side for p in e]
+            self.assertEqual((len(side), {p[2] for p in points}, max(p[0] for p in points)), (18, {2.0}, 30.0))
+        view = out/'afm_view'
+        rows = [line.split('\t') for line in (view/'top_i.afm.couplings').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([r[:2] for r in rows], [['생성', 'TC001'], ['제외', 'TC002']])
+        self.assertEqual((view/'top_i.afm.TC001.view').stat().st_size, 8 + 2*(8 + 18*36))
+        self.assertTrue((out/'coupling_report'/'nx_create_couplings_log.txt').is_file())
+        runs, = (self.base/'home').glob('AssyIdealizer/runs/*/coupling')
+        self.assertEqual((runs/'nx_create_couplings.py').read_bytes(), (HERE.parent.parent/'Thermo-coupling'/'journal'/'nx_create_couplings.py').read_bytes())
+        # Materials still find only the solid collector.
+        run, fem = self.materials('board_i.fem=PCB:1900:1100:20')
+        self.assertEqual((run.returncode, fem('board_i.fem')['used']), (0, 'PCB'), run.stdout + run.stderr)
+
+    def test_touching_solids_get_no_coat_between_them(self):
+        self.part('two.prt', solids=2, boxes=[[0, 0, 0, 30, 30, 3], [0, 0, 3, 30, 30, 3]])
+        run = self.run_exe(self.part('top.prt', solid=False, children=['two.prt']), coupling=True)
+        fem = json.loads((self.cad/'top_idealized_parts'/'two_i.fem').read_text(encoding='utf-8'))
+        self.assertEqual((run.returncode, len(fem['coat']), len(fem['coats'])), (0, 2*108 - 2*18, 2), run.stdout)
+        self.assertFalse([t for t in fem['coat'] if t[2::3] == [3, 3, 3]])
+        self.assertIn('찾지 못함', run.stdout)
+
+    def test_coupling_problems_keep_fem_and_afm(self):
+        scan = self.scan(self.BOND, contacts=(self.CONTACT,))
+        out = self.cad/'top_idealized_parts'
+        run = self.run_exe(self.stack(), coupling=True, MOCK_SCAN='fail')
+        self.assertEqual((run.returncode, (out/'top_i.afm').is_file(), list(out.glob('*.sim'))), (2, True, []), run.stdout)
+        self.assertIn('scan failed', run.stdout)
+        run = self.run_exe(self.cad/'top.prt', coupling=True, MOCK_SCAN=scan, MOCK_BC_FAIL='TC001', MOCK_NO_SOLUTION='1')
+        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개, 솔루션은 만들지 못함', run.stdout)
+        self.part('plate.prt', nocoat=True, boxes=[[0, 0, 0, 30, 30, 2]])
+        run = self.run_exe(self.cad/'top.prt', coupling=True, MOCK_SCAN=scan)
+        self.assertIn('커플링용 2D 요소 생성 실패', run.stdout)
+        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개', run.stdout)
+        self.assertEqual(len(list(self.cad.glob('top_idealized_parts*/top_i.afm'))), 3)
 
     # ---- Materials ----
     def materials(self, *jobs, **env):

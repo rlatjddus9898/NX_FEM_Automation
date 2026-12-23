@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 namespace AssyIdealizer
 {
@@ -44,7 +44,7 @@ namespace AssyIdealizer
 
         // --run <assembly.prt> [--out dir] [--nx run_journal.exe] [--hole mm] [--blend mm]
         //                      [--engraving mm] [--step mm] [--skip-fasteners]
-        //                      [--no-fem] [--no-afm] [--element mm]
+        //                      [--no-fem] [--no-afm] [--no-coupling] [--element mm]
         static int RunConsole(string[] args)
         {
             try
@@ -59,6 +59,11 @@ namespace AssyIdealizer
                     if (option == "--skip-fasteners")
                     {
                         settings.SkipFasteners = true;
+                        continue;
+                    }
+                    if (option == "--no-coupling")
+                    {
+                        settings.MakeCoupling = false;
                         continue;
                     }
                     if (option == "--no-fem" || option == "--no-afm")
@@ -91,8 +96,10 @@ namespace AssyIdealizer
                 Console.WriteLine(engine.Result.message);
                 if (engine.Afm != "")
                     Console.WriteLine("AFM\t" + engine.Afm + "\t" + engine.AfmInfo);
-                if (engine.FemError + engine.AfmError != "")
-                    Console.WriteLine("오류\t" + engine.FemError + engine.AfmError);
+                if (engine.Sim != "")
+                    Console.WriteLine("SIM\t" + engine.Sim + "\t" + engine.SimInfo);
+                if (engine.FemError + engine.AfmError + engine.SimError != "")
+                    Console.WriteLine("오류\t" + engine.FemError + engine.AfmError + engine.SimError);
                 string status = engine.Result.status;
                 return (status == "ok" || status == "unchanged") && !engine.FollowUpProblem ? 0 : status == "error" ? 1 : 2;
             }

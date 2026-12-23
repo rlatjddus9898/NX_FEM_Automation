@@ -1,6 +1,6 @@
 // NXOpen test double for PartFem.cs and panel's PanelAssembly.vb. No Siemens file is read or written.
 // Parts are the JSON files of mocknx.py. The keys "solids", "units", "crash", "slow" (ms), "storage", "tetmax" and
-// "badmate", "lostmaterial", "boxes" ([x,y,z,dx,dy,dz] per solid), "colors" (per solid), "faces" (colours of the faces of
+// "badmate", "lostmaterial", "nocoat" (no surface coat), "boxes" ([x,y,z,dx,dy,dz] per solid), "colors" (per solid), "faces" (colours of the faces of
 // every solid, the first one is the largest), "nocolor" and "at" (12 numbers per child, row by row) describe how the simulated NX behaves on that part.
 using System;
 using System.Collections.Generic;
@@ -66,7 +66,8 @@ namespace NXOpen
         public void SetSearchDirectories(string[] paths, bool[] deep) { Search = paths; }
         public void GetSearchDirectories(out string[] paths, out bool[] deep) { paths = Search; deep = new bool[paths.Length]; }
     }
-    public class NXObject { }
+    public class TaggedObject { }
+    public class NXObject : TaggedObject { }
     public class Builder : NXObject { public virtual NXObject Commit() { return null; } public virtual void Destroy() { } }
     public struct Point3d { public double X, Y, Z; }
     public class NXColor : NXObject
@@ -84,18 +85,19 @@ namespace NXOpen
     public class Session
     {
         public enum MarkVisibility { Invisible }
+        public enum UndoMarkId { None }
         static readonly Session current = new Session();
         public PartCollection Parts = new PartCollection();
         public Update UpdateManager = new Update();
         public static Session GetSession() { return current; }
-        public int SetUndoMark(MarkVisibility v, string name) { return 1; }
-        public void UndoToMark(int mark, string name) { Parts.Fem.Reset(); }
-        public void DeleteUndoMark(int mark, string name) { }
+        public UndoMarkId SetUndoMark(MarkVisibility v, string name) { return (UndoMarkId)1; }
+        public void UndoToMark(UndoMarkId mark, string name) { if (name == "Surface Coat") Parts.Fem.BaseFEModel.MeshManager.DropCoats(); else Parts.Fem.Reset(); }
+        public void DeleteUndoMark(UndoMarkId mark, string name) { }
     }
     public class Update
     {
         public int AddObjectsToDeleteList(NXObject[] items) { Session.GetSession().Parts.Fem.BaseFEModel.MeshManager.Template = false; return 0; }
-        public int DoUpdate(int mark) { return 0; }
+        public int DoUpdate(Session.UndoMarkId mark) { return 0; }
     }
     public class Unit { public string TypeName = "", Abbreviation = ""; public double Factor = 1; }
     public class UnitCollection
@@ -135,7 +137,8 @@ namespace NXOpen
         public BasePropertyType GetBasePropertyType(string name) { return name == "SpecificHeat" || name == "ThermalConductivity" ? BasePropertyType.ScalarFieldWrapper : BasePropertyType.Double; }
         public ScalarFieldWrapper GetScalarFieldWrapperPropertyValue(string name) { return new ScalarFieldWrapper { Inner = Values[name] }; }
         public void SetScalarFieldWrapperPropertyValue(string name, ScalarFieldWrapper value) { Sim.Need(GetBasePropertyType(name) == BasePropertyType.ScalarFieldWrapper, name); Values[name] = value.Inner; }
-        public void SetIntegerPropertyValue(string name, int value) { Sim.Need(name == names[0], name); Midnodes = value; }
+        public virtual int GetIntegerPropertyValue(string name) { return Midnodes; }
+        public virtual void SetIntegerPropertyValue(string name, int value) { Sim.Need(name == names[0], name); Midnodes = value; }
         public void SetBaseScalarWithDataPropertyValue(string name, double value, Unit unit)
         {
             Sim.Need(unit != null && GetBasePropertyType(name) == BasePropertyType.Double, name);
@@ -274,11 +277,13 @@ namespace NXOpen
         {
             var data = Sim.Read(file);
             var fem = new FemPart { FullPath = file, Finalized = true, Size = Sim.Get(data, "size", 0.0), AssociatedCadPart = Load((string)data["cad"], new PartLoadStatus()) };
+            fem.Stored = data["coat"];
             fem.Attach();
             var manager = fem.BaseFEModel.MeshManager;
             manager.Template = false;
             manager.Meshed = true;
             manager.Build(fem);
+            if (((System.Collections.ArrayList)data["coat"]).Count > 0) manager.Coats.Add(new Mesh { MeshCollector = new MeshCollector { Tag = (Tag)77, CollectorNeutralType = "ThinShell" } });
             for (int i = 0; i < fem.Bodies.Count; i++) manager.Meshes[i].Shown.Value = (int)Sim.Row(data, "shown", i, 0)[0];
             fem.PolygonGeometryMgr.High = true;
             foreach (Dictionary<string, object> m in data.ContainsKey("materials") ? (System.Collections.ArrayList)data["materials"] : new System.Collections.ArrayList())
@@ -382,11 +387,18 @@ namespace NXOpen.CAE
             Finalized = true;
             Attach();
         }
+        public object Stored;
+        // Corner coordinates of every shell, for the Python stand-in.
+        object CoatData()
+        {
+            return Stored ?? BaseFEModel.MeshManager.Coats.SelectMany(m => m.Shells).Select(e => e.Nodes.SelectMany(n => new[] { n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z }).ToArray()).ToArray();
+        }
         public void SetFemAsWork() { }
         public PartSaveStatus Save(SaveComponents c, CloseAfterSave a)
         {
             Sim.Need(Size > 0 && Sim.Builders == 0 && PolygonGeometryMgr.High, "unfinished FEM");
             File.WriteAllText(FullPath, new JavaScriptSerializer().Serialize(new { cad = AssociatedCadPart.FullPath, size = Size, mates = BaseFEModel.MeshControls.Mates.Count,
+                coat = CoatData(), coats = BaseFEModel.MeshManager.Coats.Select(m => m.Name + "|" + ((MeshCollector)m.MeshCollector).Name + "|" + ((MeshCollector)m.MeshCollector).ThinShell.Kind + "|" + m.Shown.Value).ToArray(),
                 used = BaseFEModel.MeshManager.Used, shown = BaseFEModel.MeshManager.Meshes.Select(m => m.Shown.Value).ToArray(), lost = Sim.Get(Data, "lostmaterial", false),
                 materials = MaterialManager.PhysicalMaterials.Items.Select(m => new { name = m.Name, values = m.Table.Values.Values.Select(v => v.Value * v.Units.Factor).ToArray() }).ToArray() }));
             return null;
@@ -476,6 +488,9 @@ namespace NXOpen.CAE
         static int next;
         public Tag Tag = (Tag)(++next);
         public NXColor Shown = new NXColor();
+        public string Name = "";
+        public FEElement[] Shells;
+        public void SetName(string name) { Name = name; }
         public MeshCollector MeshCollector;
         public MeshDisplaySettings GetMeshDisplaySettings() { return new MeshDisplaySettings { Owner = this }; }
     }
@@ -487,20 +502,30 @@ namespace NXOpen.CAE
         public string Used { get { var t = Collector.ElementPropertyTable; return t.Cards.ContainsKey("Solid Property") ? t.Cards["Solid Property"].PropertyTable.Links["material"].Name : ""; } }
         public List<Mesh> Meshes = new List<Mesh>();
         public void Build(FemPart fem) { Meshes = fem.Bodies.Select(b => new Mesh { MeshCollector = Collector }).ToList(); }
-        public Mesh[] GetMeshes() { return Template ? new[] { new Mesh() } : Meshes.ToArray(); }
-        public MeshCollectorBuilder CreateCollectorBuilder(MeshCollector c, string type) { Sim.Need(type == "Solid", type); return new MeshCollectorBuilder(c); }
+        public Mesh[] GetMeshes() { return Template ? new[] { new Mesh() } : Meshes.Concat(Coats).ToArray(); }
+        public List<Mesh> Coats = new List<Mesh>();
+        public void DropCoats() { Coats.Clear(); }
+        public MeshCollectorBuilder CreateCollectorBuilder(MeshCollector c, string type)
+        {
+            Sim.Need(type == "Solid" || type == "ThinShell", type);
+            Sim.Need(c != null || type == "ThinShell", "collector");
+            return new MeshCollectorBuilder(c ?? new MeshCollector { Tag = (Tag)77, CollectorNeutralType = "ThinShell" });
+        }
+        public SurfaceCoatBuilder CreateSurfaceCoatBuilder(Mesh old) { return new SurfaceCoatBuilder(); }
+        public void MoveMeshToNewCollector(Mesh mesh, bool own, MeshCollector from, MeshCollector to) { Sim.Need(mesh.MeshCollector == from, "collector"); mesh.MeshCollector = to; }
+        public void SetMeshCollectorName(MeshCollector c, string name) { c.Name = name; }
         public Mesh3dTetBuilder CreateMesh3dTetBuilder(Mesh old) { return new Mesh3dTetBuilder(); }
     }
     public class DestinationCollectorBuilder { public bool AutomaticMode; }
     public class ElementTypeBuilder
     {
-        public enum ElementType { Unset, SweepSolid, FreeSolid }
+        public enum ElementType { Unset, SweepSolid, FreeSolid, Shell }
         public enum ElementOrderType { Any, Linear, Parabolic }
         public ElementType ElementDimension;
         public ElementOrderType ElementOrder;
         public string ElementTypeName = "";
         public DestinationCollectorBuilder DestinationCollector = new DestinationCollectorBuilder();
-        public string[] GetElementTypeNames() { return new[] { "Tetrahedron 10", "Tetrahedron 4" }; }
+        public string[] GetElementTypeNames() { return ElementDimension == ElementType.Shell ? new[] { "Tri 6 Thin Shell", "TRI3 Thin Shell" } : new[] { "Tetrahedron 10", "Tetrahedron 4" }; }
     }
     public class PropertyTable : BasePropertyTable
     {
@@ -520,18 +545,54 @@ namespace NXOpen.CAE
     {
         public PhysicalPropertyTable CreatePhysicalPropertyTable(string type, string solver, string language, string name, int label) { Sim.Need(type == "PSOLID_TEST", type); return new PhysicalPropertyTable(); }
     }
-    public class MeshCollector
+    public class MeshCollector : NXObject
     {
         public Tag Tag;
-        public string CollectorNeutralType = "Solid";
+        public string Name = "", CollectorNeutralType = "Solid";
+        public ShellTable ThinShell = new ShellTable();
         public PropertyTable ElementPropertyTable = new PropertyTable("Radiation Property", "Solid Property");
+    }
+    public class ShellTable : PropertyTable
+    {
+        public int Kind;
+        public ShellTable() : base("type") { }
+        public override void SetIntegerPropertyValue(string name, int value) { Sim.Need(name == "type", name); Kind = value; }
+        public override int GetIntegerPropertyValue(string name) { return Kind; }
+    }
+    public class ElementFaceSelection { public List<TaggedObject> Items = new List<TaggedObject>(); public bool Add(TaggedObject[] o) { Items.AddRange(o); return true; } }
+    public class SelectElementsBuilder { public ElementFaceSelection Selection = new ElementFaceSelection(); }
+    public class SurfaceCoatBuilder
+    {
+        public enum SelectionMethod { ThreeDimensionMesh, ElementFreeFace, Geometry }
+        public SelectionMethod SelectionMethodType;
+        public bool ExportToSolver;
+        public ElementTypeBuilder ElementType = new ElementTypeBuilder();
+        public SelectElementsBuilder ElementFace = new SelectElementsBuilder();
+        public SurfaceCoatBuilder() { Sim.Builders++; }
+        public Mesh CommitMesh()
+        {
+            var fem = Session.GetSession().Parts.Fem;
+            Sim.Need(ElementType.ElementDimension == ElementTypeBuilder.ElementType.Shell && ElementType.ElementTypeName == "TRI3 Thin Shell" && ExportToSolver &&
+                     SelectionMethodType == SelectionMethod.ElementFreeFace && ElementType.DestinationCollector.AutomaticMode, "coat options");
+            if (Sim.Get(fem.Data, "nocoat", false)) throw new NXException(8, "coat failed");
+            var mesh = new Mesh { MeshCollector = new MeshCollector { Tag = (Tag)66, CollectorNeutralType = "ThinShell" } };
+            mesh.Shells = ElementFace.Selection.Items.Cast<FEElemFace>().Select(f => new FEElement { Shape = FEElement.Shapes.Tri, Nodes = f.Nodes, Mesh = mesh }).ToArray();
+            fem.BaseFEModel.MeshManager.Coats.Add(mesh);
+            return mesh;
+        }
+        public void Destroy() { Sim.Builders--; }
     }
     public class MeshCollectorBuilder
     {
         readonly MeshCollector owner;
         public PropertyTable PropertyTable = new PropertyTable("Radiation Property", "Solid Property");
-        public MeshCollectorBuilder(MeshCollector c) { owner = c; Sim.Builders++; }
-        public NXObject Commit() { owner.ElementPropertyTable = PropertyTable; return null; }
+        public MeshCollectorBuilder(MeshCollector c)
+        {
+            owner = c;
+            if (c.CollectorNeutralType == "ThinShell") PropertyTable = c.ThinShell;
+            Sim.Builders++;
+        }
+        public NXObject Commit() { if (owner.CollectorNeutralType != "ThinShell") owner.ElementPropertyTable = PropertyTable; return owner; }
         public void Destroy() { Sim.Builders--; }
     }
     public class Mesh3dTetBuilder
@@ -554,10 +615,36 @@ namespace NXOpen.CAE
         }
         public void Destroy() { Sim.Builders--; }
     }
-    public class SmartSelectionManager { public RelatedElemMethod CreateRelatedElemMethod(CAEBody[] b, bool adjacent) { return new RelatedElemMethod { Body = b[0] }; } }
+    public class SmartSelectionManager { public RelatedElemMethod CreateRelatedElemMethod(CAEBody[] b, bool adjacent) { return new RelatedElemMethod { Body = b[0] }; }
+        public RelatedElemMethod CreateRelatedElemMethod(Mesh[] m, bool adjacent) { var fem = Session.GetSession().Parts.Fem; return new RelatedElemMethod { Body = fem.Bodies[fem.BaseFEModel.MeshManager.Meshes.IndexOf(m[0])], Own = true }; }
+        public FreeElemFaceMethod CreateFreeElemFaceMethodFromElems(FEElement[] e, bool adjacent) { return new FreeElemFaceMethod { Elements = e }; }
+    }
+    public class FEElemFace : NXObject
+    {
+        public FENode[] Nodes;
+        public FEElement[] GetElementsAndFaceIds(out int[] ids) { ids = new[] { 0 }; return new[] { new FEElement { Nodes = Nodes } }; }
+    }
+    public class FreeElemFaceMethod : IDisposable
+    {
+        public FEElement[] Elements;
+        public FEElemFace[] GetFeElemFaces()
+        {
+            var free = new Dictionary<string, FENode[]>();
+            foreach (FEElement e in Elements)
+                for (int skip = 0; skip < 4; skip++)
+                {
+                    FENode[] face = e.Nodes.Where((n, i) => i != skip).ToArray();
+                    string key = String.Join(",", face.Select(n => n.Label).OrderBy(n => n));
+                    if (!free.Remove(key)) free[key] = face;
+                }
+            return free.Values.Select(n => new FEElemFace { Nodes = n }).ToArray();
+        }
+        public void Dispose() { }
+    }
     public class RelatedElemMethod : IDisposable
     {
         public CAEBody Body;
+        public bool Own; // elements of the mesh alone
         /// A box of n x n x n cells with six tetrahedra each.
         public FEElement[] GetElements()
         {
@@ -580,6 +667,8 @@ namespace NXOpen.CAE
                     foreach (int axis in path) { p[axis]++; tet.Add(nodes[at(p[0], p[1], p[2])]); }
                     list.Add(new FEElement { Label = list.Count + 1, Nodes = tet.ToArray(), Mesh = mesh });
                 }
+            // A coat lies on the same body.
+            if (!Own && fem.BaseFEModel.MeshManager.Coats.Count > 0) list.Add(new FEElement { Shape = FEElement.Shapes.Tri, Nodes = nodes.Take(3).ToArray(), Mesh = fem.BaseFEModel.MeshManager.Coats[0] });
             return list.ToArray();
         }
         public void Dispose() { }
@@ -587,12 +676,13 @@ namespace NXOpen.CAE
     public class FENode { public int Label; public Point3d Coordinates; }
     public class FEElement
     {
-        public enum Shapes { Hex, Tet }
+        public enum Shapes { Hex, Tet, Tri }
         public Shapes Shape = Shapes.Tet;
         public int Label;
         public FENode[] Nodes;
         public IMesh Mesh;
         public FENode[] GetNodes() { return Nodes; }
+        public FENode[] GetCornerNodesOnFace(int id) { return Nodes; }
     }
     // ---- Assembly FEM ----
     public class AssyFemPart : BaseFemPart
@@ -606,7 +696,8 @@ namespace NXOpen.CAE
         public PartSaveStatus Save(SaveComponents c, CloseAfterSave a)
         {
             var places = PartCollection.Walk(MasterCadPart.ComponentAssembly.RootComponent).ToList();
-            File.WriteAllLines(FullPath, Model.GetChildren().Select(o => places.IndexOf(o.Source) + "|" + ((FemPart)o.Target.Prototype).FullPath + "|" + Basis));
+            File.WriteAllLines(FullPath, Model.GetChildren().Select(o => places.IndexOf(o.Source) + "|" + ((FemPart)o.Target.Prototype).FullPath + "|" + Basis +
+                "|" + String.Join(",", o.Source.World.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture)))));
             return null;
         }
     }

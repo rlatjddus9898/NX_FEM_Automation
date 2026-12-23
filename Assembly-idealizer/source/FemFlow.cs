@@ -15,15 +15,15 @@ namespace AssyIdealizer
         const int Number = 0, Parent = 1, Display = 4, Reference = 6, Suppressed = 7, SourcePath = 8, State = 9, First = 10;
         readonly List<string[]> rows = new List<string[]>();
 
-        public string FemError = "", Afm = "", AfmInfo = "", AfmError = "";
-        public bool FollowUpProblem { get { return FemError != "" || AfmError != "" || Parts.Any(p => p.FemError != ""); } }
+        public string FemError = "", Afm = "", AfmInfo = "", AfmError = "", Sim = "", SimInfo = "", SimError = "";
+        public bool FollowUpProblem { get { return FemError != "" || AfmError != "" || SimError != "" || Parts.Any(p => p.FemError != ""); } }
 
         string At(string name) { return Path.Combine(WorkDir, name); }
 
         void CheckStop()
         {
             lock (gate)
-                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("material.stop")) || File.Exists(At("afm.stop")) || File.Exists(At("view.stop")))
+                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("material.stop")) || File.Exists(At("afm.stop")) || File.Exists(At("view.stop")) || File.Exists(At("coupling.stop")))
                     throw new OperationCanceledException("중지했습니다.");
         }
 
@@ -44,7 +44,15 @@ namespace AssyIdealizer
                 CheckStop();
                 MakeAfm(input, settings);
             }
-            catch (Exception ex) { AfmError = ex.Message; }
+            catch (Exception ex)
+            {
+                AfmError = ex.Message;
+                return;
+            }
+            if (!settings.MakeCoupling)
+                return;
+            try { MakeCouplings(input, settings); }
+            catch (Exception ex) { SimError = ex.Message; }
         }
 
         static string Published(string ideal)
@@ -64,7 +72,7 @@ namespace AssyIdealizer
             var staged = parts.Select((p, i) => At((i + 1).ToString("0000") + "_" + Path.GetFileNameWithoutExtension(p.Output) + "_thermal.fem")).ToList();
             var setup = new[] { settings.ElementSize.ToString("R", CultureInfo.InvariantCulture), Path.GetDirectoryName(parts[0].Output),
                                 Path.GetDirectoryName(input) };
-            RunBatch("fem", "FEM", settings.Runner, setup, parts.Select((p, i) => p.Output + "\t" + staged[i]).ToArray(), (index, c) => {
+            RunBatch("fem", "FEM", settings.Runner, setup, parts.Select((p, i) => p.Output + "\t" + staged[i] + "\t" + (settings.MakeAfm && settings.MakeCoupling ? "COAT" : "")).ToArray(), (index, c) => {
                 PartRow part = parts[index];
                 if (c[1] != "OK")
                 {

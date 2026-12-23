@@ -16,6 +16,9 @@ for name in mscorlib System System.Core System.Drawing System.Windows.Forms Syst
 done
 mcs -langversion:5 -noconfig -nostdlib "$@" -optimize+ -platform:anycpu -target:winexe \
     -resource:../longeron/source/NX_Assy_37.py,NX_Assy_37.py -resource:source/journals/PartFem.cs,PartFem.cs \
-    -resource:../panel/source/PanelAssembly.vb,PanelAssembly.vb -out:dist/AssyIdealizer.exe source/*.cs
+    -resource:../panel/source/PanelAssembly.vb,PanelAssembly.vb -resource:source/journals/Coupling.py,Coupling.py \
+    -resource:../Thermo-coupling/journal/nx_create_couplings.py,nx_create_couplings.py -resource:../Thermo-coupling/journal/nx_boltscan.py,nx_boltscan.py \
+    -resource:../Thermo-coupling/config/create_couplings.json,create_couplings.json -resource:../Thermo-coupling/config/bolt_scan.json,bolt_scan.json \
+    -out:dist/AssyIdealizer.exe source/*.cs
 rm -f dist/AssyIdealizer.zip
 (cd dist && python3 -m zipfile -c AssyIdealizer.zip AssyIdealizer.exe)

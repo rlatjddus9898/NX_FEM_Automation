@@ -52,6 +52,7 @@ namespace AssyIdealizer
     {
         public int Id, Parent;
         public string Name, Part, Fem, State;
+        public Coupling Coupling;          // set for the contact elements of a coupling, which are not a component
         public double[] Matrix;            // 3x4, FEM to AFM coordinates
         public Shape Shape;                // null if there is nothing to draw
         public bool Visible = true;
@@ -66,7 +67,9 @@ namespace AssyIdealizer
     {
         public const string FolderName = "afm_view";
         public string Afm;
+        /// <summary>The components, then the couplings.</summary>
         public readonly List<Place> Places = new List<Place>();
+        public readonly List<Coupling> Couplings = new List<Coupling>();
 
         static string List(string folder)
         {
@@ -104,10 +107,30 @@ namespace AssyIdealizer
                     place.State = "형상 없음";
                     continue;
                 }
-                place.Shape = shape;
-                place.Center = place.World((shape.Low[0] + shape.High[0]) / 2, (shape.Low[1] + shape.High[1]) / 2, (shape.Low[2] + shape.High[2]) / 2);
+                place.Take(shape);
             }
+            model.ReadCouplings(views);
             return model;
+        }
+
+        void ReadCouplings(string views)
+        {
+            string list = Path.Combine(views, Afm + ".couplings");
+            if (!File.Exists(list))
+                return;
+            Couplings.AddRange(Coupling.Read(list));
+            foreach (Coupling coupling in Couplings.Where(c => c.Made))
+            {
+                string file = Path.Combine(views, Afm + "." + coupling.Pair + ".view");
+                Shape shape = File.Exists(file) ? Shape.Read(file) : null;
+                if (shape == null || shape.Triangles == 0)
+                    continue;
+                // The elements were read in AFM coordinates.
+                var place = new Place { Id = Places.Count + 1, Name = coupling.Name, Part = "", Fem = "", State = "커플링", Coupling = coupling,
+                                        Visible = false, Matrix = new double[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } };
+                place.Take(shape);
+                Places.Add(place);
+            }
         }
 
         /// <summary>Where the component is in the CAD assembly, such as "PCB_ASSY / FPGA".</summary>
@@ -130,13 +153,19 @@ namespace AssyIdealizer
                 int missing = Places.Count(p => p.Missing), suppressed = Places.Count(p => p.State == "억제");
                 return "FEM " + Places.Where(p => p.Mapped).Select(p => p.Fem).Distinct(StringComparer.OrdinalIgnoreCase).Count() + "개, 배치 " +
                        Places.Count(p => p.Mapped) + "개" + (missing == 0 ? "" : ", AFM에 없는 부품 배치 " + missing + "개") +
-                       (suppressed == 0 ? "" : ", 억제 " + suppressed + "개");
+                       (suppressed == 0 ? "" : ", 억제 " + suppressed + "개") +
+                       (Couplings.Count == 0 ? "" : ", 열 커플링 " + Couplings.Count(c => c.Made) + "개");
             }
         }
     }
 
     static class PlaceMath
     {
+        public static void Take(this Place p, Shape s)
+        {
+            p.Shape = s;
+            p.Center = p.World((s.Low[0] + s.High[0]) / 2, (s.Low[1] + s.High[1]) / 2, (s.Low[2] + s.High[2]) / 2);
+        }
         public static double[] World(this Place p, double x, double y, double z)
         {
             double[] m = p.Matrix;

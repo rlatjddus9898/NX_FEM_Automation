@@ -377,6 +377,7 @@ public class PartFem
     }
     /// Every solid must own elements, and every element must be a 4-node solid.
     /// Pass a list to also collect the outer surface of each solid's mesh.
+    /// Surface coat triangles are skipped once the FEM has them.
     static int CountTets(FemPart fem, int solids, List<Skin> skins)
     {
         int total = 0;
@@ -388,9 +389,12 @@ public class PartFem
                 FEElement[] elements = related.GetElements();
                 Need(elements != null && elements.Length > 0, "메시가 없는 솔리드가 있습니다.");
                 var outer = new Dictionary<Facet, FENode[]>();
+                int tets = 0;
                 foreach (FEElement e in elements)
                 {
                     FENode[] n = e.GetNodes();
+                    if (skins == null && n.Length == 3 && e.Shape.ToString().StartsWith("Tri", StringComparison.OrdinalIgnoreCase)) continue;
+                    tets++;
                     Need(e.Shape.ToString().StartsWith("Tet", StringComparison.OrdinalIgnoreCase) && n.Length == 4,
                          "TET4가 아닌 요소가 있습니다. EID " + e.Label);
                     if (skins == null) continue;
@@ -400,8 +404,9 @@ public class PartFem
                     Side(outer, new Facet(a, c, d), n[0], n[2], n[3]);
                     Side(outer, new Facet(b, c, d), n[1], n[2], n[3]);
                 }
-                if (skins != null) skins.Add(new Skin(outer.Values, elements[0].Mesh as Mesh, elements.Length));
-                total += elements.Length;
+                Need(tets > 0, "메시가 없는 솔리드가 있습니다.");
+                if (skins != null) skins.Add(new Skin(outer, elements[0].Mesh as Mesh, tets));
+                total += tets;
             }
         }
         return total;
@@ -456,17 +461,21 @@ public class PartFem
     sealed class Skin
     {
         public readonly List<float> Points = new List<float>();
+        public readonly List<Facet> Keys = new List<Facet>(); // node labels of the same triangles
         public readonly double[] Box = { 1e30, 1e30, 1e30, -1e30, -1e30, -1e30 };
         public readonly Mesh Owner;
         public readonly int Elements;
         public Paint Paint;
-        public Skin(IEnumerable<FENode[]> faces, Mesh owner, int elements)
+        public Mesh Coat;
+        public Skin(Dictionary<Facet, FENode[]> faces, Mesh owner, int elements)
         {
             Owner = owner;
             Elements = elements;
             var known = new Dictionary<int, Point3d>();
-            foreach (FENode[] face in faces)
-                foreach (FENode node in face)
+            foreach (KeyValuePair<Facet, FENode[]> face in faces)
+            {
+                Keys.Add(face.Key);
+                foreach (FENode node in face.Value)
                 {
                     Point3d p;
                     if (!known.TryGetValue(node.Label, out p)) known.Add(node.Label, p = node.Coordinates);
@@ -478,6 +487,7 @@ public class PartFem
                         Box[i + 3] = Math.Max(Box[i + 3], v[i]);
                     }
                 }
+            }
         }
     }
     static void WriteView(string path, List<Skin> skins)
@@ -590,6 +600,15 @@ public class PartFem
         }
         return best;
     }
+    static void SetColour(Mesh mesh, NXColor color)
+    {
+        using (MeshDisplaySettings display = mesh.GetMeshDisplaySettings()) display.Color = color;
+        using (MeshDisplaySettings display = mesh.GetMeshDisplaySettings())
+        {
+            double[] wanted = Rgb(color), read = Rgb(display.Color);
+            Need(wanted == null || (read != null && Distance(wanted, read) < .01), "NX가 메시 색을 반영하지 않았습니다.");
+        }
+    }
     /// Gives every mesh the colour of its solid. The FEM is good without it, so a problem becomes a note.
     static string Colour(FemPart fem, List<Paint> paints, List<Skin> skins)
     {
@@ -621,12 +640,9 @@ public class PartFem
             foreach (Skin skin in largest.Values)
             {
                 NXColor color = Nearest(fem, skin.Paint);
-                using (MeshDisplaySettings display = skin.Owner.GetMeshDisplaySettings()) display.Color = color;
-                using (MeshDisplaySettings display = skin.Owner.GetMeshDisplaySettings())
-                {
-                    double[] wanted = Rgb(color), read = Rgb(display.Color);
-                    Need(wanted == null || (read != null && Distance(wanted, read) < .01), "NX가 메시 색을 반영하지 않았습니다.");
-                }
+                SetColour(skin.Owner, color);
+                // The coat lies on the solid, so it is what one sees.
+                if (skin.Coat != null) SetColour(skin.Coat, color);
             }
             return mixed ? "한 메시에 색이 다른 솔리드가 있어 큰 쪽 색 사용" : "";
         }
@@ -638,7 +654,159 @@ public class PartFem
         }
     }
 
-    static Outcome Create(string ideal, string output, string template, double requested)
+    // ---- Surface coat. Thermal couplings are applied to 2D elements, as in panel's PanelNullShell.vb. ----
+    static string Spot(List<float> p, int i)
+    {
+        var corners = new string[3];
+        for (int k = 0; k < 3; k++)
+            corners[k] = Math.Round(p[i + 3 * k] * 1e3) + ":" + Math.Round(p[i + 3 * k + 1] * 1e3) + ":" + Math.Round(p[i + 3 * k + 2] * 1e3);
+        Array.Sort(corners, StringComparer.Ordinal);
+        return String.Join("/", corners);
+    }
+    static bool IsThinTri(string name)
+    {
+        string key = Norm(name);
+        return key == "TRI3THINSHELL" || key == "TRITHINSHELL";
+    }
+    static Mesh CoatMesh(FemPart fem, Mesh source, Dictionary<Facet, bool> wanted, Session.UndoMarkId mark)
+    {
+        var manager = (NXOpen.CAE.MeshManager)fem.BaseFEModel.MeshManager;
+        SurfaceCoatBuilder builder = manager.CreateSurfaceCoatBuilder(null);
+        bool committed = false;
+        try
+        {
+            ElementTypeBuilder type = builder.ElementType;
+            type.ElementDimension = ElementTypeBuilder.ElementType.Shell;
+            try
+            {
+                type.ElementTypeName = "TRI3 Thin Shell";
+                Need(IsThinTri(type.ElementTypeName), "TRI3 Thin Shell 선택 실패");
+            }
+            catch (Exception ex)
+            {
+                if (Broken(ex)) throw;
+                string[] offered = type.GetElementTypeNames();
+                string exact = null;
+                foreach (string name in offered)
+                    if (IsThinTri(name)) exact = name;
+                Need(exact != null, "TRI3 Thin Shell이 없습니다. " + String.Join(" / ", offered));
+                type.ElementTypeName = exact;
+            }
+            type.DestinationCollector.AutomaticMode = true;
+            builder.SelectionMethodType = SurfaceCoatBuilder.SelectionMethod.ElementFreeFace;
+            builder.ExportToSolver = true;
+            using (RelatedElemMethod related = fem.SmartSelectionMgr.CreateRelatedElemMethod(new[] { source }, false))
+            using (var free = fem.SmartSelectionMgr.CreateFreeElemFaceMethodFromElems(related.GetElements(), false))
+            {
+                FEElemFace[] faces = free.GetFeElemFaces();
+                Need(faces != null && faces.Length >= wanted.Count, "NX에서 선택한 자유 요소면이 부족합니다.");
+                var chosen = new List<TaggedObject>();
+                foreach (FEElemFace face in faces)
+                {
+                    if (faces.Length > wanted.Count)
+                    {
+                        // Faces between two solids of one part stay without a coat.
+                        int[] ids;
+                        FEElement[] owner = face.GetElementsAndFaceIds(out ids);
+                        FENode[] n = owner[0].GetCornerNodesOnFace(ids[0]);
+                        if (!wanted.ContainsKey(new Facet(n[0].Label, n[1].Label, n[2].Label))) continue;
+                    }
+                    chosen.Add(face);
+                }
+                Need(chosen.Count == wanted.Count, "자유 요소면 " + wanted.Count + "개 중 " + chosen.Count + "개만 찾았습니다.");
+                builder.ElementFace.Selection.Add(chosen.ToArray());
+                Need(session.UpdateManager.DoUpdate(mark) == 0, "Surface Coat 업데이트 오류");
+                Mesh coat = builder.CommitMesh();
+                committed = true;
+                Need(coat != null, "Surface Coat 생성 실패");
+                return coat;
+            }
+        }
+        finally { Release(builder.Destroy, committed); }
+    }
+    static NXOpen.CAE.MeshCollector NullShells(FemPart fem)
+    {
+        var manager = (NXOpen.CAE.MeshManager)fem.BaseFEModel.MeshManager;
+        MeshCollectorBuilder create = manager.CreateCollectorBuilder(null, "ThinShell");
+        bool committed = false;
+        try
+        {
+            var made = create.Commit() as NXOpen.CAE.MeshCollector;
+            committed = true;
+            Need(made != null, "2D 컬렉터 생성 실패");
+            return made;
+        }
+        finally { Release(create.Destroy, committed); }
+    }
+    /// 2D null shells on the outside of every solid. Couplings need them, the FEM itself does not, so a problem becomes a note.
+    static string Coat(FemPart fem, List<Skin> skins)
+    {
+        Stage("Surface Coat · Null Shell");
+        const string title = "Surface Coat";
+        var mark = session.SetUndoMark(Session.MarkVisibility.Invisible, title);
+        try
+        {
+            var places = new Dictionary<string, int>();
+            if (skins.Count > 1)
+                foreach (Skin skin in skins)
+                    for (int i = 0; i < skin.Points.Count; i += 9)
+                    {
+                        string spot = Spot(skin.Points, i);
+                        int count;
+                        places.TryGetValue(spot, out count);
+                        places[spot] = count + 1;
+                    }
+            var manager = (NXOpen.CAE.MeshManager)fem.BaseFEModel.MeshManager;
+            NXOpen.CAE.MeshCollector shells = null;
+            var made = new Dictionary<Tag, Mesh>();
+            foreach (Skin skin in skins)
+            {
+                Need(skin.Owner != null, "요소의 메시를 찾지 못했습니다.");
+                if (!made.ContainsKey(skin.Owner.Tag))
+                {
+                    CheckStop();
+                    var wanted = new Dictionary<Facet, bool>();
+                    foreach (Skin part in skins)
+                        if (part.Owner != null && part.Owner.Tag == skin.Owner.Tag)
+                            for (int i = 0; i < part.Keys.Count; i++)
+                                if (skins.Count == 1 || places[Spot(part.Points, 9 * i)] == 1) wanted[part.Keys[i]] = true;
+                    Mesh coat = CoatMesh(fem, skin.Owner, wanted, mark);
+                    if (shells == null) shells = NullShells(fem);
+                    manager.MoveMeshToNewCollector(coat, true, (NXOpen.CAE.MeshCollector)coat.MeshCollector, shells);
+                    // The coupling journal recognizes coats by this name.
+                    coat.SetName("Surface_Coat_" + (made.Count + 1));
+                    made.Add(skin.Owner.Tag, coat);
+                }
+                skin.Coat = made[skin.Owner.Tag];
+            }
+            manager.SetMeshCollectorName(shells, "Null_Shell");
+            MeshCollectorBuilder edit = manager.CreateCollectorBuilder(shells, "ThinShell");
+            bool committed = false;
+            try
+            {
+                edit.PropertyTable.SetIntegerPropertyValue("type", 1);
+                edit.Commit();
+                committed = true;
+            }
+            finally { Release(edit.Destroy, committed); }
+            MeshCollectorBuilder check = manager.CreateCollectorBuilder(shells, "ThinShell");
+            try { Need(check.PropertyTable.GetIntegerPropertyValue("type") == 1, "Null Shell 설정이 반영되지 않았습니다."); }
+            finally { check.Destroy(); }
+            fem.BaseFEModel.UpdateFemodel();
+            return "";
+        }
+        catch (Exception ex)
+        {
+            if (ex is OperationCanceledException || Broken(ex)) throw;
+            Log(title + " · " + ex);
+            session.UndoToMark(mark, title);
+            foreach (Skin skin in skins) skin.Coat = null;
+            return "커플링용 2D 요소 생성 실패 (" + Reason(ex) + ")";
+        }
+        finally { session.DeleteUndoMark(mark, title); }
+    }
+
+    static Outcome Create(string ideal, string output, string template, double requested, bool coat)
     {
         var result = new Outcome();
         Need(!File.Exists(output), "FEM 출력 파일이 이미 있습니다.");
@@ -679,6 +847,11 @@ public class PartFem
         HighPolygon(fem, solids.Count);
         result.Note = Mate(fem, solids.Count);
         MeshSolids(fem, solids, requested, result, skins);
+        if (coat)
+        {
+            string coatNote = Coat(fem, skins);
+            if (coatNote != "") result.Note += (result.Note == "" ? "" : ", ") + coatNote;
+        }
         Stage("메시 색");
         if (paints != null) colourNote = Colour(fem, paints, skins);
         if (colourNote != "") result.Note += (result.Note == "" ? "" : ", ") + colourNote;
@@ -821,7 +994,8 @@ public class PartFem
         {
             var collector = mesh.MeshCollector as NXOpen.CAE.MeshCollector;
             Need(collector != null, "Mesh Collector가 없는 메시가 있습니다.");
-            if (seen.ContainsKey(collector.Tag)) continue;
+            // The null shells of the surface coat have no material.
+            if (seen.ContainsKey(collector.Tag) || Norm(collector.CollectorNeutralType).Contains("SHELL")) continue;
             seen.Add(collector.Tag, true);
             list.Add(collector);
         }
@@ -1007,7 +1181,7 @@ public class PartFem
             bool broken = false;
             try
             {
-                Outcome r = Act == "fem" ? Create(job[0], job[1], template, requested)
+                Outcome r = Act == "fem" ? Create(job[0], job[1], template, requested, job[2] == "COAT")
                     : Act == "view" ? View(job[0], job[1], job[2])
                     : Assign(job[0], job[1], new[] { Double.Parse(job[2], Inv), Double.Parse(job[3], Inv), Double.Parse(job[4], Inv) });
                 row = "OK\t" + r.Size.ToString("R", Inv) + "\t" + r.Elements + "\t" + r.Solids + "\t" + Line(r.Note);

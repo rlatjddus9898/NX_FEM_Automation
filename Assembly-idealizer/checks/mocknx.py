@@ -1,7 +1,8 @@
 """Stand-in for run_journal.exe. The real 3.7 journal controls the batch. Only NX itself is simulated.
 
 A test PRT is JSON: {"solid": bool, "children": [file names], "suppressed": "a.prt|b.prt", "fail": bool,
-"wait": bool}. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys.
+"wait": bool}. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys. The coupling journal runs
+with mockcoupling.py.
 """
 import importlib.util
 import json
@@ -27,6 +28,9 @@ if not sys.argv[1].endswith('.py'):
                  '-target:exe', '-vbruntime*']
     subprocess.run(build + refs + ['-r:' + shim, '-out:' + program, str(source)], check=True)
     sys.exit(subprocess.run(['mono', program], env=dict(os.environ, MONO_PATH=str(Path(shim).parent))).returncode)
+if Path(sys.argv[1]).name == 'Coupling.py':
+    exec(compile(Path(os.environ['MOCK_COUPLING']).read_text(encoding='utf-8'), 'mockcoupling.py', 'exec'))
+    sys.exit()
 spec = importlib.util.spec_from_file_location('assy', sys.argv[1])
 journal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(journal)

@@ -1,8 +1,8 @@
-# 조립품 일괄 이상화·FEM·AFM 1.3.1
+# 조립품 일괄 이상화·FEM·AFM 1.4.0
 
 [AssyIdealizer.exe 다운로드](dist/AssyIdealizer.exe?raw=true) · [ZIP 다운로드](dist/AssyIdealizer.zip?raw=true)
 
-조립품 PRT 하나를 넣으면 모든 단계의 하위 PRT를 찾아 부품마다 이상화한 `*_i.prt`를 저장합니다. 이상화는 저장소의 [NX_Assy_37.py](../longeron/source/NX_Assy_37.py)를 수정 없이 내장해 실행합니다. 이어서 모든 `*_i.prt`에 FEM을 만들고, 최상위 AFM에 원래 배치대로 조립합니다.
+조립품 PRT 하나를 넣으면 모든 단계의 하위 PRT를 찾아 부품마다 이상화한 `*_i.prt`를 저장합니다. 이상화는 저장소의 [NX_Assy_37.py](../longeron/source/NX_Assy_37.py)를 수정 없이 내장해 실행합니다. 이어서 모든 `*_i.prt`에 FEM을 만들고, 최상위 AFM에 원래 배치대로 조립하고, 볼트 체결부와 맞닿은 면에 열 커플링을 넣은 SIM을 만듭니다.
 
 ## 사용법
 
@@ -19,6 +19,7 @@
 | 체결류 제외 | 끔 | 이름에 M3~M12, washer, insert, 인서트, HSCS, SHCS가 있는 부품을 건너뜀. `beam4.prt`처럼 이름에 `m4`가 들어간 일반 부품도 제외됩니다. |
 | FEM 생성 | 켬 | 저장된 모든 `*_i.prt`에 `*_i.fem` 생성 |
 | 최상위 AFM 조립 | 켬 | `<조립품 이름>_i.afm` 생성 |
+| 열 커플링 (SIM) | 켬 | `<조립품 이름>_i_sim1.sim`에 볼트·본딩 커플링 생성. AFM 조립이 켜져 있어야 함 |
 | 요소 크기 | 0 (자동) | TET 한 변의 길이(mm). 자동이면 NX가 권하는 크기, 없으면 가장 큰 솔리드 대각선의 1/20 |
 
 - 원본 PRT는 저장하거나 바꾸지 않습니다. 결과 폴더에는 원본 사본이 함께 들어갑니다.
@@ -29,13 +30,23 @@
 
 - FEM은 Space Systems Thermal / Thermal, mm 기준이고 솔리드 전체를 선형 사면체(TET4)로 채웁니다. 템플릿, 폴리곤 High, Mesh Mating 방식은 [panel](../panel)의 FEM 저널을 따릅니다.
 - 자동 크기로 메시가 실패하면 크기를 절반으로 줄여 두 번 더 시도합니다. 직접 입력한 크기는 바꾸지 않습니다.
-- 한 부품 안에서 맞닿은 솔리드는 Glue Coincident로 접합합니다. 접합하지 못하면 FEM은 만들고 목록에 표시합니다. 부품과 부품 사이의 열접촉은 지정하지 않습니다.
+- 한 부품 안에서 맞닿은 솔리드는 Glue Coincident로 접합합니다. 접합하지 못하면 FEM은 만들고 목록에 표시합니다. 부품과 부품 사이는 아래 열 커플링으로 잇습니다.
 - AFM은 [PanelAssembly.vb](../panel/source/PanelAssembly.vb)를 수정 없이 내장해 만듭니다. 원래 조립품의 부품마다 FEM을 연결하고, 저장한 뒤 다시 열어 배치 수와 연결을 확인합니다.
 - AFM에 필요한 조립품과 하위 PRT의 사본을 결과 폴더에 함께 둡니다. 이 폴더는 통째로 옮기거나 보관하세요.
 - FEM이 없는 부품(제외, 실패, inch 단위)은 AFM에서 빠집니다. 억제된 배치도 빠집니다. 최상위 조립품 자체의 솔리드는 FEM만 만듭니다.
 - 이름이 같은 서로 다른 PRT가 있으면 AFM을 만들지 않고 알려 줍니다.
 
-명령줄에서는 `AssyIdealizer.exe --run 조립품.prt [--out 폴더] [--nx run_journal.exe] [--hole 25] [--blend 25] [--engraving 0.6] [--step 0] [--skip-fasteners] [--no-fem] [--no-afm] [--element 0]`로 실행합니다. 종료 코드는 완료 0, 실패 1, 일부 처리 또는 중지 2입니다.
+명령줄에서는 `AssyIdealizer.exe --run 조립품.prt [--out 폴더] [--nx run_journal.exe] [--hole 25] [--blend 25] [--engraving 0.6] [--step 0] [--skip-fasteners] [--no-fem] [--no-afm] [--no-coupling] [--element 0]`로 실행합니다. 종료 코드는 완료 0, 실패 1, 일부 처리 또는 중지 2입니다.
+
+## 열 커플링
+
+- [Thermo-coupling](../Thermo-coupling)의 `nx_create_couplings.py`와 `nx_boltscan.py`를 수정 없이 내장해, 새로 만든 SIM에서 실행합니다. 설정도 그 폴더의 `config`를 쓰고 요소 번호 상한만 늘립니다.
+- 그 저널은 2D 요소에만 커플링을 겁니다. 그래서 FEM마다 솔리드 메시의 바깥면에 Null Shell(TRI3 Surface Coat, `Null_Shell` 컬렉터)을 추가합니다. 두께와 재료가 없는 셸이고, 한 부품 안에서 맞닿은 솔리드 사이에는 만들지 않습니다.
+- 볼트 커플링 값은 볼트 하나당 M2 0.21, M3 0.26, M4 0.8, M5 1.32, M6 3.51, M8 10.97 W/K에 개수를 곱합니다. 볼트 없이 맞닿은 면은 본딩으로 보고 G = kA/t(k 0.29 W/mK, t 0.2 mm)로 계산합니다. **맞닿기만 하고 붙이지 않은 면도 본딩으로 들어가므로 결과를 확인하세요.** 값은 `Thermo-coupling/config/bolt_scan.json`에서 바꾸고 다시 빌드합니다.
+- 볼트는 원래 조립품의 형상에서 찾습니다. 체결류를 제외해도, 이상화로 구멍을 막아도 찾습니다. 조립품에 볼트 부품이 없으면 볼트 커플링도 없습니다.
+- 신뢰도가 낮은 조인트는 만들지 않고 이유와 함께 목록에 남깁니다. 조인트 목록과 로그는 결과 폴더의 `coupling_report`에 있습니다.
+- 접촉면에 걸친 요소가 통째로 들어갑니다. 접촉면보다 요소가 크면 커플링 영역이 넓어지므로 요소 크기를 줄이세요.
+- 커플링에 실패해도 FEM과 AFM은 그대로 남습니다.
 
 ## AFM 3D 보기
 
@@ -43,6 +54,7 @@ AFM 조립이 끝나면 창이 자동으로 열립니다. 닫은 뒤에는 **AFM
 
 - 왼쪽에는 AFM과 같은 FEM 목록이, 오른쪽에는 저장된 AFM에서 읽은 배치대로 FEM 메시의 바깥면이 나옵니다. 같은 FEM은 `FPGA_i.fem  x7`처럼 묶고, 펼치면 배치마다 원래 조립 위치가 나옵니다. AFM에서 빠진 부품은 아래에 따로 표시합니다.
 - 부품을 누르면 강조하고, 체크를 끄면 숨깁니다. **수직 분해**는 부품을 AFM의 Z 방향으로만 벌립니다. **메시 선**은 기본으로 켜져 있고 끌 수 있습니다. **부품별 색**으로 CAD 색이 같은 부품을 구분합니다. 분해와 숨기기는 화면에만 적용됩니다.
+- **열 커플링**을 누르면 접촉 요소를 모두 보여 주고, 하나를 누르면 그 커플링의 두 부품, 볼트, 값이 나옵니다. 빨강이 Primary, 파랑이 Secondary입니다. 만들지 않은 접촉은 따로 모으고, 올려놓으면 이유가 나옵니다.
 - 표시용 데이터는 결과 폴더의 `afm_view`에 있습니다. 지워도 FEM과 AFM에는 영향이 없습니다.
 
 ## FEM 색
@@ -65,7 +77,7 @@ AFM 조립이 끝나면 창이 자동으로 열립니다. 닫은 뒤에는 **AFM
 
 ## 빌드와 검증
 
-Windows에서는 `source\Build.cmd`, Linux에서는 `./build.sh`로 빌드합니다. `dist`의 ZIP에는 같은 exe가 들어 있습니다. `python3 checks/test_assembly.py`는 모의 NX로 실행파일과 세 저널(이상화, FEM, AFM)과 3D 보기 데이터을 검사합니다(Linux, Mono, .NET SDK의 VB 컴파일러).
+Windows에서는 `source\Build.cmd`, Linux에서는 `./build.sh`로 빌드합니다. `dist`의 ZIP에는 같은 exe가 들어 있습니다. `python3 checks/test_assembly.py`는 모의 NX로 실행파일과 저널(이상화, FEM, AFM, 커플링), 3D 보기 데이터를 검사합니다. 볼트 스캔은 실제 형상이 필요해 정해 둔 조인트 목록으로 대신합니다(Linux, Mono, .NET SDK의 VB 컴파일러).
 
 1.0은 Windows의 .NET Framework에 없는 함수를 호출해 창이 열리지 않았습니다. 1.0.1부터 .NET Framework 4.8 기준으로 빌드합니다.
 
