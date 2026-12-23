@@ -10,9 +10,20 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 EXE = HERE.parent/'dist'/'AssyIdealizer.exe'
+REFS = Path(os.environ.get('NET48_REF') or Path.home()/'.cache/net48ref/build/.NETFramework/v4.8')
+VBC = os.environ.get('MOCK_VBC') or next(iter(sorted(Path('/usr/lib/dotnet/sdk').glob('*/Roslyn/bincore/vbc.dll'))), '')
 
 
 class AssemblyRun(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.shim = Path(folder.name)/'NxShim.dll'
+        refs = ['-r:%s/%s.dll' % (REFS, n) for n in ('mscorlib', 'System', 'System.Core', 'System.Web.Extensions')]
+        subprocess.run(['mcs', '-langversion:5', '-noconfig', '-nostdlib', '-target:library', '-nowarn:649', *refs,
+                        '-out:' + str(cls.shim), str(HERE/'NxShim.cs')], check=True)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -21,9 +32,13 @@ class AssemblyRun(unittest.TestCase):
         self.nx.parent.mkdir(parents=True)
         self.nx.write_bytes(b'#!' + sys.executable.encode() + b'\n' + (HERE/'mocknx.py').read_bytes())
         self.nx.chmod(0o700)
+        templates = self.nx.parent.parent/'SIMULATION'/'templates'
+        templates.mkdir(parents=True)
+        (templates/'femspacesysthermalmetric.fem').write_text('template')
         self.cad = self.base/'위성 조립품'
         self.cad.mkdir()
-        self.env = dict(os.environ, XDG_DATA_HOME=str(self.base/'home'), NX_IDEALIZE_JOB='stale')
+        self.env = dict(os.environ, XDG_DATA_HOME=str(self.base/'home'), NX_IDEALIZE_JOB='stale',
+                        MOCK_SHIM=str(self.shim), MOCK_VBC=str(VBC), NET48_REF=str(REFS), UGII_BASE_DIR='')
 
     def part(self, name, **data):
         path = self.cad/name
@@ -42,8 +57,9 @@ class AssemblyRun(unittest.TestCase):
     def command(self, source, *options):
         return ['mono', str(EXE), '--run', str(source), '--nx', str(self.nx), *options]
 
-    def run_exe(self, source, *options, **env):
-        return subprocess.run(self.command(source, *options), env=dict(self.env, **env),
+    def run_exe(self, source, *options, fem=False, **env):
+        # Tests of the idealization alone skip the slower FEM and AFM steps.
+        return subprocess.run(self.command(source, *options, *([] if fem else ['--no-fem'])), env=dict(self.env, **env),
                               capture_output=True, text=True, timeout=60)
 
     def saved(self, folder='top_idealized_parts'):
@@ -118,6 +134,90 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn('license error', run.stderr)
         self.assertEqual(self.run_exe(self.cad/'none.prt').returncode, 1)
+
+    # ---- FEM and AFM ----
+    def test_fem_for_every_part_and_nested_afm(self):
+        self.part('sub.prt', solid=False, children=['bracket.prt', 'deep.prt', 'deep.prt'], suppressed='')
+        self.part('deep.prt', solid=False, children=['패널, A.prt'])
+        self.part('bracket.prt', solids=3)
+        self.part('패널, A.prt')
+        self.part('hidden.prt')
+        self.part('bolt_M4x10.prt')
+        top = self.part('top.prt', solid=False, suppressed='hidden.prt',
+                        children=['sub.prt', 'bracket.prt', 'sub.prt', 'hidden.prt', 'bolt_M4x10.prt', 'lost.prt'])
+        before = {p: p.read_bytes() for p in self.cad.glob('*.prt')}
+        run = self.run_exe(top, '--skip-fasteners', fem=True)
+        out = self.cad/'top_idealized_parts'
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)  # lost.prt
+        self.assertEqual({p.name for p in out.glob('*.fem')}, {'bracket_i.fem', '패널, A_i.fem', 'hidden_i.fem'}, run.stdout)
+        fem = json.loads((out/'bracket_i.fem').read_text(encoding='utf-8'))
+        self.assertEqual((fem['cad'], fem['mates'], fem['size']), (str(out/'bracket_i.prt'), 2, 25))
+        placed = [Path(line.split('|')[1]).name for line in (out/'top_i.afm').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual((placed.count('bracket_i.fem'), placed.count('패널, A_i.fem'), len(placed)), (3, 4, 7), run.stdout)
+        self.assertIn('FEM 2개, 배치 7개', run.stdout)
+        self.assertEqual({p: p.read_bytes() for p in self.cad.glob('*.prt')}, before)
+
+    def test_bad_parts_do_not_stop_fem_or_afm(self):
+        parts = dict(good={}, inch=dict(units='inch'), crash=dict(crash=True), storage=dict(storage=True),
+                     fine=dict(tetmax=10), loose=dict(solids=2, badmate=True))
+        for name, data in parts.items():
+            self.part(name + '.prt', **data)
+        run = self.run_exe(self.part('top.prt', solid=False, children=[n + '.prt' for n in parts]), fem=True)
+        out = self.cad/'top_idealized_parts'
+        self.assertEqual({p.name for p in out.glob('*.fem')}, {'good_i.fem', 'fine_i.fem', 'loose_i.fem'}, run.stdout + run.stderr)
+        self.assertEqual(json.loads((out/'fine_i.fem').read_text())['size'], 6.25)
+        for text in ('mm PRT만', 'NX가 종료되었습니다', 'NX 906', '솔리드 접합 실패'):
+            self.assertIn(text, run.stdout)
+        # NX cannot open the crashing part in the assembly either. The FEMs stay, no AFM is left.
+        self.assertEqual((run.returncode, list(out.glob('*.afm'))), (2, []))
+
+    def test_afm_leaves_out_part_without_fem(self):
+        self.part('good.prt')
+        self.part('inch.prt', units='inch')
+        run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt', 'inch.prt']), '--element', '4', fem=True)
+        out = self.cad/'top_idealized_parts'
+        self.assertEqual((run.returncode, len((out/'top_i.afm').read_text().splitlines())), (2, 1), run.stdout)
+        self.assertIn('FEM이 없어 빠진 부품 1개', run.stdout)
+        self.assertEqual(json.loads((out/'good_i.fem').read_text())['size'], 4)
+
+    def test_afm_failure_keeps_fem(self):
+        self.part('good.prt')
+        run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt']), fem=True, MOCK_MAP_FAIL='1')
+        out = self.cad/'top_idealized_parts'
+        self.assertEqual((run.returncode, (out/'good_i.fem').is_file(), list(out.glob('*.afm'))), (2, True, []))
+        self.assertIn('map failed', run.stdout)
+
+    def test_single_part_and_clean_exit(self):
+        run = self.run_exe(self.part('one.prt'), fem=True)
+        self.assertEqual((run.returncode, (self.cad/'one_i.fem').is_file()), (0, True), run.stdout + run.stderr)
+        self.part('good.prt')
+        run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt', 'good.prt']), fem=True)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn('FEM 1개, 배치 2개', run.stdout)
+
+    def test_stop_during_fem_keeps_finished_fem(self):
+        self.part('first.prt')
+        self.part('slow.prt', slow=3000)
+        self.part('last.prt')
+        top = self.part('top.prt', solid=False, children=['first.prt', 'slow.prt', 'last.prt'])
+        proc = subprocess.Popen(self.command(top), env=self.env, stdout=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = list((self.base/'home').glob('AssyIdealizer/runs/*/fem.current'))
+            if current and current[0].read_text(encoding='utf-8-sig') == '1':
+                break
+            time.sleep(.05)
+        (current[0].parent/'fem.stop').touch()  # The stop button writes this file.
+        text = proc.communicate(timeout=30)[0]
+        out = self.cad/'top_idealized_parts'
+        self.assertEqual((proc.returncode, [p.name for p in out.glob('*.fem')]), (2, ['first_i.fem']), text)
+        self.assertIn('중지했습니다', text)
+
+    def test_missing_template_is_reported_once(self):
+        next(self.nx.parent.parent.glob('SIMULATION/templates/*')).unlink()
+        self.part('good.prt')
+        run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt']), fem=True)
+        self.assertEqual((run.returncode, run.stdout.count('템플릿')), (2, 1), run.stdout)
 
 
 if __name__ == '__main__':

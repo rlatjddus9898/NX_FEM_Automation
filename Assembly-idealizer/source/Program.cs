@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace AssyIdealizer
 {
@@ -40,6 +40,7 @@ namespace AssyIdealizer
 
         // --run <assembly.prt> [--out dir] [--nx run_journal.exe] [--hole mm] [--blend mm]
         //                      [--engraving mm] [--step mm] [--skip-fasteners]
+        //                      [--no-fem] [--no-afm] [--element mm]
         static int RunConsole(string[] args)
         {
             try
@@ -56,6 +57,13 @@ namespace AssyIdealizer
                         settings.SkipFasteners = true;
                         continue;
                     }
+                    if (option == "--no-fem" || option == "--no-afm")
+                    {
+                        settings.MakeAfm = false;
+                        if (option == "--no-fem")
+                            settings.MakeFem = false;
+                        continue;
+                    }
                     if (++i >= args.Length)
                         throw new Exception(option + " 값이 없습니다.");
                     switch (option)
@@ -66,6 +74,7 @@ namespace AssyIdealizer
                         case "--blend": settings.Blend = Number(args[i]); break;
                         case "--engraving": settings.Engraving = Number(args[i]); break;
                         case "--step": settings.Step = Number(args[i]); break;
+                        case "--element": settings.ElementSize = Number(args[i]); break;
                         default: throw new Exception("지원하지 않는 옵션 " + option);
                     }
                 }
@@ -74,10 +83,14 @@ namespace AssyIdealizer
                 var engine = new Engine();
                 engine.Run(args[1], output, settings);
                 foreach (var part in engine.Parts)
-                    Console.WriteLine(part.Status + "\t" + part.Source + "\t" + part.Output);
+                    Console.WriteLine(part.Status + "\t" + part.Source + "\t" + part.Output + "\t" + part.Fem + "\t" + part.FemInfo + part.FemError);
                 Console.WriteLine(engine.Result.message);
+                if (engine.Afm != "")
+                    Console.WriteLine("AFM\t" + engine.Afm + "\t" + engine.AfmInfo);
+                if (engine.FemError + engine.AfmError != "")
+                    Console.WriteLine("오류\t" + engine.FemError + engine.AfmError);
                 string status = engine.Result.status;
-                return status == "ok" || status == "unchanged" ? 0 : status == "error" ? 1 : 2;
+                return (status == "ok" || status == "unchanged") && !engine.FollowUpProblem ? 0 : status == "error" ? 1 : 2;
             }
             catch (Exception ex)
             {

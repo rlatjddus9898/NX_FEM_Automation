@@ -1,0 +1,248 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace AssyIdealizer
+{
+    // FEM for every *_i.prt, then the top-level AFM. A problem here never discards the idealized parts.
+    public partial class Engine
+    {
+        static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+        // summary.csv, one row per placement.
+        const int Number = 0, Parent = 1, Display = 4, Reference = 6, Suppressed = 7, SourcePath = 8, State = 9, First = 10;
+        readonly List<string[]> rows = new List<string[]>();
+
+        public string FemError = "", Afm = "", AfmInfo = "", AfmError = "";
+        public bool FollowUpProblem { get { return FemError != "" || AfmError != "" || Parts.Any(p => p.FemError != ""); } }
+
+        string At(string name) { return Path.Combine(WorkDir, name); }
+
+        void CheckStop()
+        {
+            lock (gate)
+                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("afm.stop")))
+                    throw new OperationCanceledException("중지했습니다.");
+        }
+
+        void FollowUp(string input, Settings settings)
+        {
+            if (!settings.MakeFem || Result.status == "stopped" || !Parts.Any(p => p.Saved))
+                return;
+            try { MakeFems(input, settings); }
+            catch (Exception ex)
+            {
+                FemError = ex.Message;
+                return;
+            }
+            if (!settings.MakeAfm || rows.Count == 0)
+                return;
+            try
+            {
+                CheckStop();
+                MakeAfm(input, settings);
+            }
+            catch (Exception ex) { AfmError = ex.Message; }
+        }
+
+        static string Published(string ideal)
+        {
+            string stem = Path.Combine(Path.GetDirectoryName(ideal), Path.GetFileNameWithoutExtension(ideal));
+            string file = stem + ".fem";
+            for (int n = 2; File.Exists(file); n++)
+                file = stem + "_" + n.ToString("00") + ".fem";
+            return file;
+        }
+
+        void MakeFems(string input, Settings settings)
+        {
+            var parts = Parts.Where(p => p.Saved).ToList();
+            // NX must not have a new FEM and its PRT open under the same base name.
+            // As in Panel, NX saves under another name and the finished file is renamed.
+            var staged = parts.Select((p, i) => At((i + 1).ToString("0000") + "_" + Path.GetFileNameWithoutExtension(p.Output) + "_thermal.fem")).ToList();
+            File.WriteAllLines(At("fem.list"), parts.Select((p, i) => p.Output + "\t" + staged[i]), Utf);
+            File.WriteAllLines(At("fem.ini"), new[] { settings.ElementSize.ToString("R", CultureInfo.InvariantCulture) }
+                .Concat(new[] { Path.GetDirectoryName(parts[0].Output), Path.GetDirectoryName(input) }.Distinct(Names)), Utf);
+            string journal = At("PartFem.cs");
+            string code = Encoding.UTF8.GetString(Resource("PartFem.cs")).Replace("__RUN_DIRECTORY__", WorkDir);
+            File.WriteAllText(journal, code, new UTF8Encoding(true));
+
+            var done = new HashSet<int>();
+            while (done.Count < parts.Count)
+            {
+                CheckStop();
+                File.Delete(At("fem.current"));
+                Report(new Progress { file = "", stage = "NX 시작", overall = "FEM " + done.Count + "/" + parts.Count });
+                string output = Launch(settings.Runner, journal, FemProgress);
+                int before = done.Count;
+                foreach (string line in File.Exists(At("fem.tsv")) ? File.ReadAllLines(At("fem.tsv"), Encoding.UTF8) : new string[0])
+                {
+                    string[] c = line.Split('\t');
+                    int index = Int32.Parse(c[0]);
+                    if (!done.Add(index))
+                        continue;
+                    PartRow part = parts[index];
+                    if (c[1] != "OK")
+                    {
+                        part.FemError = c[5];
+                        continue;
+                    }
+                    string target = Published(part.Output);
+                    File.Move(staged[index], target);
+                    part.Fem = target;
+                    double size = Double.Parse(c[2], CultureInfo.InvariantCulture);
+                    part.FemInfo = "TET " + size.ToString("0.##") + " mm, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개" + (c[5] == "" ? "" : ", " + c[5]);
+                }
+                CheckStop();
+                if (File.Exists(At("fem.error")))
+                    throw new Exception("FEM 생성 실패. " + File.ReadAllText(At("fem.error"), Encoding.UTF8));
+                int current;
+                if (done.Count < parts.Count && Int32.TryParse(ReadShared(At("fem.current")), out current) && done.Add(current))
+                {
+                    // NX itself went down on this part. Record it for the next process and go on.
+                    parts[current].FemError = "FEM 생성 중 NX가 종료되었습니다.";
+                    File.AppendAllText(At("fem.tsv"), current + "\tFAIL\t0\t0\t0\t" + parts[current].FemError + Environment.NewLine, Utf);
+                }
+                if (done.Count == before)
+                    throw new Exception("NX가 FEM 저널을 실행하지 못했습니다. CAE 라이선스와 C# 저널 환경을 확인하세요.\n" + output.Trim());
+            }
+        }
+
+        Progress FemProgress()
+        {
+            string[] c = ReadShared(At("fem.stage")).Split('\t');
+            if (c.Length != 4)
+                return null;
+            int index = Int32.Parse(c[0]), total = Int32.Parse(c[1]);
+            return new Progress { overall = "FEM " + (index + 1) + "/" + total, file = c[2], stage = c[3], percentage = (100 * index / total).ToString() };
+        }
+
+        // ---- AFM. The journal is panel/source/PanelAssembly.vb, embedded without changes. ----
+        // It needs the assembly, all components, *_i.prt and FEMs together in one folder.
+        void MakeAfm(string input, Settings settings)
+        {
+            string folder = Path.GetDirectoryName(Parts.First(p => p.Saved).Output);
+            string root = rows.First(r => r[Parent] == "")[Number];
+            var byNumber = rows.ToDictionary(r => r[Number]);
+            var children = rows.Where(r => r[Parent] != "").ToLookup(r => r[Parent]);
+            var sources = new Dictionary<string, string>(Names) { { Path.GetFileName(input), input } };
+            var counts = new Dictionary<string, int>(Names);
+            var missing = new HashSet<string>(Names);
+            var expanded = new HashSet<string>();
+            Action<string, bool> visit = null;
+            visit = (number, active) =>
+            {
+                if (!expanded.Add(number))
+                    return;
+                foreach (string[] row in children[number])
+                {
+                    if (row[State] == "순환 참조")
+                        continue;
+                    // A repeated component has its children listed only under its first placement.
+                    string[] first = row[First] == "" ? row : byNumber[row[First]];
+                    bool used = active && row[Suppressed] != "억제";
+                    string path = first[SourcePath];
+                    if (path == "" || !File.Exists(path))
+                    {
+                        foreach (string name in new[] { path, row[Reference], row[Display] })
+                            if (name != "")
+                                missing.Add(Path.GetFileName(name.Replace('\\', '/')));
+                        continue;
+                    }
+                    path = Path.GetFullPath(path);
+                    string leaf = Path.GetFileName(path), other;
+                    if (sources.TryGetValue(leaf, out other) && !Names.Equals(Path.GetFullPath(other), path))
+                        throw new Exception("이름이 같은 서로 다른 부품이 있어 AFM을 만들 수 없습니다. " + other + " / " + path);
+                    sources[leaf] = path;
+                    if (used)
+                        counts[path] = (counts.ContainsKey(path) ? counts[path] : 0) + 1;
+                    visit(first[Number], used);
+                }
+                expanded.Remove(number);
+            };
+            visit(root, true);
+
+            var mapped = Parts.Where(p => p.Fem != "" && counts.ContainsKey(Path.GetFullPath(p.Source))).ToList();
+            if (mapped.Count == 0)
+                throw new Exception("조립할 FEM이 없습니다.");
+            foreach (var source in sources)
+                CopyOnce(source.Value, Path.Combine(folder, source.Key));
+            string[] map = mapped.Select(p => Path.GetFileName(p.Source) + "\t" + Path.GetFileName(p.Fem) + "\t" +
+                                              counts[Path.GetFullPath(p.Source)]).ToArray();
+            File.WriteAllLines(At("assembly.tsv"), map, Utf);
+            File.WriteAllLines(At("missing.txt"), missing, Utf);
+
+            string master = Path.Combine(folder, Path.GetFileName(input));
+            string leafName = Path.GetFileNameWithoutExtension(input) + "_i.afm";
+            string staged = At(leafName), target = Path.Combine(folder, leafName);
+            AfmStep("afm", master, staged, master, map, settings);
+            File.Move(staged, target);
+            try { AfmStep("afmcheck", target, "", master, map, settings); }
+            catch
+            {
+                File.Move(target, staged); // Never leave an unverified AFM among the results.
+                throw;
+            }
+            Afm = target;
+            AfmInfo = "FEM " + mapped.Count + "개, 배치 " + mapped.Sum(p => counts[Path.GetFullPath(p.Source)]) + "개";
+            int left = counts.Keys.Count(path => Parts.Any(p => Names.Equals(p.Source, path) && (p.Saved || p.Problem) && p.Fem == ""));
+            if (left > 0)
+                AfmInfo += ", FEM이 없어 빠진 부품 " + left + "개";
+            if (Parts.Any(p => p.Fem != "" && Names.Equals(Path.GetFullPath(p.Source), Path.GetFullPath(input))))
+                AfmInfo += ", 최상위 조립품 자체 솔리드의 FEM은 조립할 자리가 없어 제외";
+        }
+
+        static void CopyOnce(string source, string target)
+        {
+            if (Names.Equals(Path.GetFullPath(source), Path.GetFullPath(target)))
+                return;
+            if (!File.Exists(target))
+                File.Copy(source, target);
+            else if (!SameContent(source, target))
+                throw new Exception("결과 폴더에 내용이 다른 같은 이름의 PRT가 있습니다. " + target);
+        }
+
+        static bool SameContent(string a, string b)
+        {
+            using (var x = new BufferedStream(File.OpenRead(a), 1 << 20))
+            using (var y = new BufferedStream(File.OpenRead(b), 1 << 20))
+            {
+                if (x.Length != y.Length)
+                    return false;
+                int value;
+                while ((value = x.ReadByte()) >= 0)
+                    if (value != y.ReadByte())
+                        return false;
+                return true;
+            }
+        }
+
+        void AfmStep(string action, string source, string output, string master, string[] map, Settings settings)
+        {
+            CheckStop();
+            File.WriteAllLines(At(action + ".ini"), new[] { "Source=" + source, "Output=" + output, "AssemblyMaster=" + master,
+                                                           "ReferenceDir=" + Path.GetDirectoryName(master) }, Utf);
+            string journal = At("PanelAssembly_" + action + ".vb");
+            string code = Encoding.UTF8.GetString(Resource("PanelAssembly.vb")).TrimStart('\uFEFF')
+                .Replace("__PANEL_RUN_DIRECTORY__", WorkDir).Replace("__ACTION__", action);
+            File.WriteAllText(journal, code, new UTF8Encoding(true));
+            string title = action == "afm" ? "AFM 조립" : "AFM 확인";
+            string text = Launch(settings.Runner, journal, () => {
+                string stage = ReadShared(At(action + ".stage"));
+                return new Progress { overall = title, file = Path.GetFileName(master), stage = stage == "" ? "NX 시작" : stage, percentage = "" };
+            });
+            string error = At(action + ".error");
+            if (File.Exists(error))
+            {
+                CheckStop();
+                throw new Exception(title + " 실패. " + File.ReadAllText(error, Encoding.UTF8));
+            }
+            if (!File.Exists(At(action + ".ok")))
+                throw new Exception("NX가 " + title + " 저널을 끝내지 못했습니다.\n" + text.Trim());
+            if (!map.SequenceEqual(File.ReadAllLines(At(action + ".mapped"), Encoding.UTF8), Names))
+                throw new Exception(title + " 결과의 부품 배치가 원래 조립품과 다릅니다.");
+        }
+    }
+}

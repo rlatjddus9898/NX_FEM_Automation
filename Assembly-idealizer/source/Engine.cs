@@ -20,6 +20,10 @@ namespace AssyIdealizer
         public double Engraving { get; set; }
         public double Step { get; set; }
         public bool SkipFasteners { get; set; }
+        public bool MakeFem { get; set; }
+        public bool MakeAfm { get; set; }
+        /// <summary>TET edge length. 0 lets NX choose.</summary>
+        public double ElementSize { get; set; }
         public string Runner { get; set; }
 
         public Settings()
@@ -27,6 +31,8 @@ namespace AssyIdealizer
             Hole = 25;
             Blend = 25;
             Engraving = .6;
+            MakeFem = true;
+            MakeAfm = true;
             Runner = "";
         }
 
@@ -74,6 +80,7 @@ namespace AssyIdealizer
     public class PartRow
     {
         public string Source, Status, Output, Detail;
+        public string Fem = "", FemInfo = "", FemError = "";
         public bool Saved { get { return Output != ""; } }
         public bool Problem
         {
@@ -84,8 +91,9 @@ namespace AssyIdealizer
     /// <summary>
     /// Runs the unmodified NX ASSY 3.7 journal on one assembly. The journal walks every
     /// component level and saves each unique part as *_i.prt. Source parts are never saved.
+    /// FemFlow.cs then adds one FEM per *_i.prt and the top-level assembly FEM.
     /// </summary>
-    public class Engine
+    public partial class Engine
     {
         const string Journal = "NX_Assy_37.py";
         const string JournalHash = "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03";
@@ -145,8 +153,14 @@ namespace AssyIdealizer
             {
                 stopRequested = true;
                 if (WorkDir != null)
-                    File.WriteAllText(JobFile + ".stop", "stop");
+                    WriteStop();
             }
+        }
+
+        void WriteStop()
+        {
+            foreach (string name in new[] { "job.json.stop", "fem.stop", "afm.stop", "afmcheck.stop" })
+                File.WriteAllText(Path.Combine(WorkDir, name), "stop");
         }
 
         public void Run(string input, string outputDir, Settings settings)
@@ -165,12 +179,10 @@ namespace AssyIdealizer
             {
                 WorkDir = dir;
                 if (stopRequested)
-                    File.WriteAllText(JobFile + ".stop", "stop");
+                    WriteStop();
             }
             string journal = Path.Combine(dir, Journal);
-            using (Stream from = Assembly.GetExecutingAssembly().GetManifestResourceStream(Journal))
-            using (var to = new FileStream(journal, FileMode.CreateNew, FileAccess.Write))
-                from.CopyTo(to);
+            File.WriteAllBytes(journal, Resource(Journal));
             using (var sha = SHA256.Create())
             using (Stream file = File.OpenRead(journal))
                 if (BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant() != JournalHash)
@@ -184,17 +196,29 @@ namespace AssyIdealizer
                 { "promote", true }, { "preview", false }, { "workers", 1 }
             };
             File.WriteAllText(JobFile, new JavaScriptSerializer().Serialize(request), Utf);
-            string output = Launch(Path.GetFullPath(settings.Runner), journal);
+            string output = Launch(settings.Runner, journal, ReadProgress);
 
             string reply = JobFile + ".result.json";
             if (!File.Exists(reply))
                 throw new Exception("NX가 결과를 남기지 않고 종료했습니다. NX 라이선스와 Python 저널 환경을 확인하세요.\n" + output.Trim());
             Result = new JavaScriptSerializer().Deserialize<Reply>(File.ReadAllText(reply, Encoding.UTF8));
             ReadParts(input);
+            FollowUp(input, settings);
         }
 
-        string Launch(string runner, string journal)
+        static byte[] Resource(string name)
         {
+            using (Stream from = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (var to = new MemoryStream())
+            {
+                from.CopyTo(to);
+                return to.ToArray();
+            }
+        }
+
+        string Launch(string runner, string journal, Func<Progress> read)
+        {
+            runner = Path.GetFullPath(runner);
             string bin = Path.GetDirectoryName(runner);
             var info = new ProcessStartInfo(runner, "\"" + journal + "\"") {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = WorkDir,
@@ -214,32 +238,38 @@ namespace AssyIdealizer
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
                 while (!process.WaitForExit(300))
-                    ReportProgress();
+                    Report(read());
                 process.WaitForExit();
-                ReportProgress();
+                Report(read());
                 text.AppendLine("exit " + process.ExitCode);
             }
-            File.WriteAllText(Path.Combine(WorkDir, "nx_runner.log"), text.ToString(), Utf);
+            File.AppendAllText(Path.Combine(WorkDir, "nx_runner.log"), text.ToString(), Utf);
             return text.ToString();
         }
 
-        void ReportProgress()
+        void Report(Progress state)
         {
-            if (Update == null)
-                return;
-            Progress state = null;
+            if (state != null && Update != null)
+                Update(state);
+        }
+
+        Progress ReadProgress()
+        {
+            string text = ReadShared(JobFile + ".progress.json");
+            return text == "" ? null : new JavaScriptSerializer().Deserialize<Progress>(text);
+        }
+
+        // The journals replace these files while we poll them. A missed read is retried.
+        static string ReadShared(string path)
+        {
             try
             {
-                // The journal replaces this file while we poll it. A missed read is retried.
-                using (var file = new FileStream(JobFile + ".progress.json", FileMode.Open, FileAccess.Read,
-                                                 FileShare.ReadWrite | FileShare.Delete))
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
                 using (var reader = new StreamReader(file, Encoding.UTF8))
-                    state = new JavaScriptSerializer().Deserialize<Progress>(reader.ReadToEnd());
+                    return reader.ReadToEnd().Trim();
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-            if (state != null)
-                Update(state);
+            catch (IOException) { return ""; }
+            catch (UnauthorizedAccessException) { return ""; }
         }
 
         void ReadParts(string input)
@@ -259,6 +289,7 @@ namespace AssyIdealizer
                 string[] c = Cells(line);
                 if (c.Length != 17)
                     throw new InvalidDataException("부품 목록 형식이 다릅니다. " + Result.report);
+                rows.Add(c);
                 if (c[9] == "중복")
                     continue;
                 Parts.Add(new PartRow { Source = new[] { c[8], c[6], c[4], c[5] }.FirstOrDefault(v => v != "") ?? "?",

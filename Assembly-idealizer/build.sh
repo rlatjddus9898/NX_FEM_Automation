@@ -15,6 +15,7 @@ for name in mscorlib System System.Core System.Drawing System.Windows.Forms Syst
     set -- "$@" "-r:$FX/$name.dll"
 done
 mcs -langversion:5 -noconfig -nostdlib "$@" -optimize+ -platform:anycpu -target:winexe \
-    -resource:../longeron/source/NX_Assy_37.py,NX_Assy_37.py -out:dist/AssyIdealizer.exe source/*.cs
+    -resource:../longeron/source/NX_Assy_37.py,NX_Assy_37.py -resource:source/journals/PartFem.cs,PartFem.cs \
+    -resource:../panel/source/PanelAssembly.vb,PanelAssembly.vb -out:dist/AssyIdealizer.exe source/*.cs
 rm -f dist/AssyIdealizer.zip
 (cd dist && python3 -m zipfile -c AssyIdealizer.zip AssyIdealizer.exe)

@@ -1,11 +1,13 @@
 """Stand-in for run_journal.exe. The real 3.7 journal controls the batch. Only NX itself is simulated.
 
-A test PRT is JSON: {"solid": bool, "children": [file names], "fail": bool, "wait": bool}.
+A test PRT is JSON: {"solid": bool, "children": [file names], "suppressed": "a.prt|b.prt", "fail": bool,
+"wait": bool}. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys.
 """
 import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 import types
@@ -14,6 +16,17 @@ from types import SimpleNamespace as NS
 sys.dont_write_bytecode = True
 if os.environ.get('MOCK_CRASH'):
     sys.exit('license error')
+if not sys.argv[1].endswith('.py'):
+    source, shim = Path(sys.argv[1]), os.environ['MOCK_SHIM']
+    refs = ['-r:%s/%s.dll' % (os.environ['NET48_REF'], n) for n in ('mscorlib', 'System')]
+    program = str(source) + '.exe'
+    if source.suffix == '.cs':
+        build = ['mcs', '-langversion:5', '-noconfig', '-nostdlib']
+    else:
+        build = ['dotnet', os.environ['MOCK_VBC'], '-nologo', '-noconfig', '-nostdlib', '-sdkpath:' + os.environ['NET48_REF'],
+                 '-target:exe', '-vbruntime*']
+    subprocess.run(build + refs + ['-r:' + shim, '-out:' + program, str(source)], check=True)
+    sys.exit(subprocess.run(['mono', program], env=dict(os.environ, MONO_PATH=str(Path(shim).parent))).returncode)
 spec = importlib.util.spec_from_file_location('assy', sys.argv[1])
 journal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(journal)
@@ -32,7 +45,7 @@ def process(job, report, state, session, uf, model):
     children = part.get('children', [])
     if children:
         journal.queue_children(job, report, state, [
-            dict(file=str(source.parent/c), display=c, instance=c, suppressed=False, error='') for c in children])
+            dict(file=str(source.parent/c), display=c, instance=c, suppressed=c in part.get('suppressed', '').split('|'), error='') for c in children])
     if part.get('fail'):
         raise RuntimeError('simulated NX error')
     time.sleep(float(os.environ.get('MOCK_DELAY', 0)))
@@ -43,7 +56,7 @@ def process(job, report, state, session, uf, model):
     if not part.get('solid', True):
         return 'container', '자체 솔리드 없음', '', 0, 0
     staged = Path(report.target).with_name('staged.tmp')
-    staged.write_text('idealized ' + source.name, encoding='utf-8')
+    staged.write_text(json.dumps(dict(part, idealized=True)), encoding='utf-8')
     journal.publish_pair(str(source), str(staged), report.target, report)
     staged.unlink()
     return 'ok', 'cleaned', report.target, 1, 2
