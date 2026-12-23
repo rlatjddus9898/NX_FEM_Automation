@@ -1,6 +1,6 @@
 # 조립품 일괄 이상화 1.0
 
-[AssyIdealizer.exe](dist/AssyIdealizer.exe)
+[AssyIdealizer.exe 다운로드](dist/AssyIdealizer.exe?raw=true) · [ZIP 다운로드](dist/AssyIdealizer.zip?raw=true)
 
 조립품 PRT 하나를 넣으면 모든 단계의 하위 PRT를 찾아 부품마다 이상화한 `*_i.prt`를 저장합니다. 이상화는 저장소의 [NX_Assy_37.py](../longeron/source/NX_Assy_37.py)를 수정 없이 내장해 실행합니다.
 
@@ -27,6 +27,6 @@
 
 ## 빌드와 검증
 
-Windows에서는 `source\Build.cmd`, Linux에서는 `./build.sh`로 빌드합니다. `python3 checks/test_assembly.py`는 모의 NX로 실행파일과 저널의 일괄 처리를 검사합니다(Linux, Mono).
+Windows에서는 `source\Build.cmd`, Linux에서는 `./build.sh`로 빌드합니다. `dist`의 ZIP에는 같은 exe가 들어 있습니다. `python3 checks/test_assembly.py`는 모의 NX로 실행파일과 저널의 일괄 처리를 검사합니다(Linux, Mono).
 
 **실제 NX에서는 아직 실행하지 않았습니다.** Windows, .NET Framework 4.x, Python 저널과 CAE를 쓸 수 있는 NX 2007이 필요합니다.
