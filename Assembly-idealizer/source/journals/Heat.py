@@ -130,16 +130,38 @@ def power_property(table):
     raise RuntimeError('Heat Load의 크기 속성을 찾지 못했습니다. ' + ', '.join(names))
 
 
-def table_wrapper(sim, name, points, share, watt, second):
-    """Power per element over time."""
+def old_fields(sim):
+    """The fields this program made before, by name."""
+    fields = sim.FieldManager.Fields
+    return {f.Name.upper(): f for f in fields if (f.Name or '').upper().startswith(MARK)}
+
+
+def table_field(sim, name, points, watt, second):
+    """The total power of the component over time. An existing field of this name gets the new values."""
     fields = sim.FieldManager
     none = null(NXOpen.Fields.Field)
     time = fields.CreateIndependentVariable(none, fields.GetNameVariable('time', second.Measure), second,
                                             False, False, 0.0, False, False, 0.0, False, 0, False, 0.0)
     power = fields.CreateDependentVariable(none, fields.GetNameVariable('heat load', watt.Measure), watt)
-    values = [v for t, p in points for v in (float(t), p*share)]
-    table = fields.CreateFieldTable(name, [time], [power], values)
-    return fields.CreateScalarFieldWrapperWithField(table, 1.0)
+    values = [float(v) for point in points for v in point]
+    table = old_fields(sim).get(name.upper())
+    if table is None:
+        table = fields.CreateFieldTable(name, [time], [power], values)
+        log.w('Field 생성 ' + name)
+    else:
+        table.EditFieldTable([time], [power], values)
+        log.w('Field 갱신 ' + name)
+    for t, p in points:
+        log.w('  %g s : %g W' % (t, p))
+    return table
+
+
+def remove_unused_fields(sim, used):
+    for name, field in old_fields(sim).items():
+        if name not in used:
+            if sim.FieldManager.DeleteField(field):
+                raise RuntimeError('쓰지 않는 발열 Field를 지우지 못했습니다. ' + name)
+            log.w('Field 삭제 ' + name)
 
 
 def add_load(cc, sim, source, elements, watt, second, notes):
@@ -155,7 +177,8 @@ def add_load(cc, sim, source, elements, watt, second, notes):
         table = builder.PropertyTable
         name, share = power_property(table), 1.0/len(elements)
         if source['points']:
-            wrapper = table_wrapper(sim, source['name'], source['points'], share, watt, second)
+            field = table_field(sim, source['name'], source['points'], watt, second)
+            wrapper = sim.FieldManager.CreateScalarFieldWrapperWithField(field, share)
             text = '%s, table %g - %g W' % (source['location'], min(p for _, p in source['points']), max(p for _, p in source['points']))
         else:
             wrapper = sim.FieldManager.CreateScalarFieldWrapperWithExpression(
@@ -191,6 +214,10 @@ def main():
     for source, elements in zip(sources, found):
         job.stage('발열 입력 ' + source['location'])
         add_load(cc, sim, source, elements, watt, second, notes)
+    remove_unused_fields(sim, {s['name'].upper() for s in sources if s['points']})
+    missing = {s['name'].upper() for s in sources if s['points']} - set(old_fields(sim))
+    if missing:
+        raise RuntimeError('SIM에서 발열 Field를 찾지 못했습니다. ' + ', '.join(sorted(missing)))
     made = sum(1 for load in sim.Simulation.Loads if (load.Name or '').upper().startswith(MARK))
     if made != len(sources):
         raise RuntimeError('SIM의 발열 하중 수가 다릅니다. %d / %d' % (made, len(sources)))

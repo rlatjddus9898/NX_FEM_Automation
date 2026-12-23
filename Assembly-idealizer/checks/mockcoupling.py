@@ -120,14 +120,24 @@ class Simulation:
         return NS(PropertyTable=table, TargetSetManager=NS(SetTargetSetGroup=lambda *a: target.append(a)), CommitAddBc=commit, Destroy=lambda: None)
 
 
+class Field(Thing):
+    def __init__(self, name, data): super().__init__(name, data=data)
+    def EditFieldTable(self, x, y, values): self.data.update(x=x, y=y, values=values, edits=self.data['edits'] + 1)
+
+
 class Fields:
     CreateScalarFieldWrapper = staticmethod(lambda e: e)
     CreateScalarFieldWrapperWithExpression = staticmethod(lambda e: e)
     GetNameVariable = staticmethod(lambda name, measure: (name, measure))
     CreateIndependentVariable = staticmethod(lambda field, name, unit, *limits: name + (unit.TypeName,) if len(limits) == 10 else 1/0)
     CreateDependentVariable = staticmethod(lambda field, name, unit: name + (unit.TypeName,))
-    CreateFieldTable = staticmethod(lambda name, x, y, values: dict(x=x, y=y, values=values))
-    CreateScalarFieldWrapperWithField = staticmethod(lambda field, scale: field if scale == 1 else 1/0)
+    def __init__(self): self.Fields = []
+    def CreateFieldTable(self, name, x, y, values):
+        assert name not in [f.Name for f in self.Fields]
+        self.Fields.append(Field(name, dict(x=x, y=y, values=values, edits=0)))
+        return self.Fields[-1]
+    def DeleteField(self, field): self.Fields.remove(field)
+    CreateScalarFieldWrapperWithField = staticmethod(lambda field, scale: dict(field=field.Name, scale=scale))
 
 
 class Units(list):
@@ -142,7 +152,7 @@ class Sim(Thing):
     def __init__(self, path):
         super().__init__(FullPath=path, Simulation=None, CaeGroups=Groups(), UnitCollection=units,
                          Expressions=NS(CreateSystemExpressionWithUnits=lambda value, unit: (value, getattr(unit, 'TypeName', unit))),
-                         FieldManager=Fields)
+                         FieldManager=Fields())
 
     def FinalizeCreation(self, afm, layer, text):
         assert afm is parts.BaseWork and layer == -1
@@ -158,7 +168,7 @@ class Sim(Thing):
         assert (components, close) == ('no', 'no')
         Path(self.FullPath).write_text(json.dumps(dict(afm=self.afm.FullPath, solution=self.Simulation.ActiveSolution and self.Simulation.ActiveSolution.Name,
                                                        couplings=self.Simulation.made,
-                                                       loads=[o.data for o in self.Simulation.Loads], groups=[g.Name for g in self.CaeGroups])), encoding='utf-8')
+                                                       loads=[o.data for o in self.Simulation.Loads], fields={f.Name: f.data for f in self.FieldManager.Fields}, groups=[g.Name for g in self.CaeGroups])), encoding='utf-8')
 
 
 class Parts(list):
@@ -173,6 +183,7 @@ class Parts(list):
             assert data['afm'] == part.afm.FullPath
             part.Simulation.made, part.Simulation.ActiveSolution = data['couplings'], data['solution'] and Thing(data['solution'])
             part.Simulation.Loads = [Thing(o['name'], data=o) for o in data['loads']]
+            part.FieldManager.Fields.extend(Field(n, d) for n, d in data['fields'].items())
             part.CaeGroups.extend(Thing(name) for name in data['groups'])
             return part, None
         part = Thing(FullPath=path)

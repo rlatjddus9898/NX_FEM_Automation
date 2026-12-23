@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace AssyIdealizer
@@ -30,13 +31,18 @@ namespace AssyIdealizer
             var active = plan.Sources.Where(s => s.On > 0 || s.Off > 0).ToList();
             var placed = model.Places.Where(p => p.Mapped).ToLookup(model.Key);
             var jobs = new List<object>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (HeatSource source in active)
             {
                 Place place = placed[source.Location].FirstOrDefault();
                 if (place == null || place.Shape == null || !Names.Equals(place.Fem, source.Fem))
                     throw new Exception("AFM에서 소자를 찾지 못했습니다. " + source.Location);
-                var points = plan.Mode == "table" && source.Average(plan.Period) != source.At(0, plan.Period) ? plan.Table(source) : new List<double[]>();
-                jobs.Add(new { name = "[HEAT" + (jobs.Count + 1).ToString("000") + "]_" + Path.GetFileNameWithoutExtension(source.Fem), location = source.Location,
+                var points = plan.Mode == "table" ? plan.Table(source) : new List<double[]>();
+                // The load and its field keep this name in the next run, so that the field is updated.
+                string plain = "[HEAT]_" + Regex.Replace(source.Location, @"[^\w.-]+", "_"), name = plain;
+                for (int i = 2; !names.Add(name); i++)
+                    name = plain + "_" + i;
+                jobs.Add(new { name, location = source.Location,
                                fem = source.Fem, box = place.Box(), power = plan.Mode == "average" ? source.Average(plan.Period) : source.On, points });
             }
 
@@ -57,7 +63,7 @@ namespace AssyIdealizer
             try
             {
                 CheckStop();
-                RunSimJournal("heat", "발열 입력", journal, sim, runner);
+                RunSimJournal("heat", "발열 반영", journal, sim, runner);
             }
             catch
             {
@@ -73,7 +79,7 @@ namespace AssyIdealizer
                     File.Copy(At("heat.log"), Path.Combine(folder, "heat_report.txt"), true);
             }
             string note = File.ReadAllText(At("heat.ok"), Encoding.UTF8);
-            return Path.GetFileName(sim) + "에 발열 소자 " + jobs.Count + "개 입력" + (note == "" ? "" : ", " + note);
+            return Path.GetFileName(sim) + "에 발열 소자 " + jobs.Count + "개 반영" + (note == "" ? "" : ", " + note);
         }
 
         /// <summary>Coupling.py and Heat.py report through files named after the action.</summary>

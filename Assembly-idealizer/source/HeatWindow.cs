@@ -25,7 +25,7 @@ namespace AssyIdealizer
         readonly Label status, total;
         readonly Button apply, stop, fill, load;
         Engine engine;
-        bool running, filling;
+        bool running, filling, changed; // changed: the SIM does not have these values yet
         /// <summary>The placement of the current row, for the 3D view.</summary>
         public event Action<Place> Picked = delegate { };
 
@@ -81,7 +81,7 @@ namespace AssyIdealizer
             chart.Paint += (o, e) => DrawChart(e.Graphics);
             chart.Resize += (o, e) => chart.Invalidate();
             status = Add(new Label { Bounds = new Rectangle(16, 584, 640, 48), Anchor = Left | Right | Bottom, AutoEllipsis = true, UseMnemonic = false });
-            apply = AddButton("SIM에 발열 입력", new Rectangle(664, 584, 180, 40), Right | Bottom, Apply);
+            apply = AddButton("저장 (SIM Field에 반영)", new Rectangle(664, 584, 180, 40), Right | Bottom, Apply);
             apply.BackColor = Accent;
             apply.ForeColor = Color.White;
             apply.FlatStyle = FlatStyle.Flat;
@@ -93,9 +93,15 @@ namespace AssyIdealizer
                 try { plan = HeatPlan.Read(PlanFile); }
                 catch (Exception ex) { Say("저장된 발열표를 읽지 못했습니다. " + ex.Message, true); }
             Fill(plan);
+            changed = false;
+            KeyPreview = true;
+            KeyDown += (o, e) => { if (e.Control && e.KeyCode == Keys.S && apply.Enabled) { e.SuppressKeyPress = true; Apply(); } };
             grid.CellValueChanged += (o, e) => { if (!filling) Recount(); };
             grid.SelectionChanged += (o, e) => { if (!filling && grid.CurrentRow != null) Picked((Place)grid.CurrentRow.Tag); };
-            period.ValueChanged += (o, e) => Recount();
+            foreach (NumericUpDown number in new[] { period, cycles })
+                number.ValueChanged += (o, e) => { if (!filling) Recount(); };
+            foreach (RadioButton mode in modes)
+                mode.CheckedChanged += (o, e) => { if (!filling) Recount(); };
             onlyHeat.CheckedChanged += (o, e) => ShowRows();
             FormClosing += CloseSafely;
         }
@@ -195,6 +201,7 @@ namespace AssyIdealizer
             else
                 Say("발열량이 빈 부품은 발열하지 않습니다. 입력한 값은 소자 전체의 W입니다.", false);
             chart.Invalidate();
+            changed = true;
         }
 
         void Fill(HeatPlan plan)
@@ -326,6 +333,7 @@ namespace AssyIdealizer
                 catch (Exception ex) { text = null; error = ex.Message; }
                 Post(() => {
                     SetRunning(false);
+                    changed = error != null;
                     if (error == null && plan.Mode == "table")
                         text += ". 솔루션을 과도해석으로 두고 종료 시간을 " + HeatPlan.Text(plan.Period * plan.Cycles) + " s로 맞추세요.";
                     Say(error == null ? text : error + "\nSIM은 입력 전 그대로입니다.", error != null);
@@ -360,6 +368,17 @@ namespace AssyIdealizer
                 e.Cancel = true;
                 Say("입력 중에는 닫을 수 없습니다. 먼저 [중지]를 누르세요.", true);
                 return;
+            }
+            if (changed && e.CloseReason == CloseReason.UserClosing)
+            {
+                var answer = MessageBox.Show(this, "바뀐 발열표를 아직 SIM에 반영하지 않았습니다. 지금 반영할까요?", Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (answer != DialogResult.No)
+                {
+                    e.Cancel = true;
+                    if (answer == DialogResult.Yes)
+                        Apply();
+                    return;
+                }
             }
             // Closing never loses the table silently.
             if (!Store() && e.CloseReason == CloseReason.UserClosing &&

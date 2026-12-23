@@ -364,10 +364,13 @@ class AssemblyRun(unittest.TestCase):
         return run, json.loads(sims[0].read_text(encoding='utf-8')) if len(sims) == 1 else sims
 
     @staticmethod
-    def rows(load):
-        name, table = load['value']
-        values = [round(v*load['count'], 6) for v in table['values'][1::2]]
-        return name, table['x'], table['y'], list(zip(table['values'][::2], values))
+    def rows(sim, index=0):
+        """The field of a load holds the total power. The load divides it over the elements."""
+        load = sim['loads'][index]
+        name, wrapper = load['value']
+        assert wrapper['field'] == load['name'] and abs(wrapper['scale']*load['count'] - 1) < 1e-9
+        table = sim['fields'][wrapper['field']]
+        return name, table['x'], table['y'], list(zip(table['values'][::2], table['values'][1::2]))
 
     def test_heat_table_per_placement(self):
         self.run_exe(self.stack(), fem=True)
@@ -375,28 +378,28 @@ class AssemblyRun(unittest.TestCase):
         run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, '2000-2400'), ('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'),
                              ('board', 'board_i.fem', 3, 1, ''))
         self.assertEqual((run.returncode, len(sim['loads'])), (0, 3), run.stdout + run.stderr)
-        first, second, steady = sim['loads']
         self.assertEqual([load['low'] for load in sim['loads']], [[0, 0, 0], [100, 0, 0], [0, 0, 2]])
-        self.assertEqual(self.rows(first), ('Heat Load', [['time', 'Time', 'Second']], [['heat load', 'Power', 'Watt']],
+        self.assertEqual(self.rows(sim), ('Heat Load', [['time', 'Time', 'Second']], [['heat load', 'Power', 'Watt']],
                                             [(0, 1), (1999.9, 1), (2000, 10), (2400, 10), (2401, 1), (5000, 1)]))
-        self.assertEqual(self.rows(second)[3], [(0, 6), (1000, 6), (1001, 0), (3999.9, 0), (4000, 6), (5000, 6)])
-        self.assertEqual(steady['value'][1][1], 'Watt')
-        self.assertAlmostEqual(float(steady['value'][1][0])*steady['count'], 3)
-        # The next run replaces the loads, over several periods and as steady values.
+        self.assertEqual(self.rows(sim, 1)[3], [(0, 6), (1000, 6), (1001, 0), (3999.9, 0), (4000, 6), (5000, 6)])
+        self.assertEqual(self.rows(sim, 2)[3], [(0, 3), (5000, 3)])
+        self.assertEqual(list(sim['fields']), ['[HEAT]_plate_1', '[HEAT]_plate_2', '[HEAT]_board'])
+        # The next run updates the field and removes the others, over several periods and as steady values.
         run, sim = self.heat(('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
-        self.assertEqual([t for t, _ in self.rows(sim['loads'][0])[3]], [0, 1000, 1001, 3999.9, 4000, 6000, 6001, 8999.9, 9000, 10000])
+        self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'[HEAT]_plate_2': 1})
+        self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 1000, 1001, 3999.9, 4000, 6000, 6001, 8999.9, 9000, 10000])
         # The points of one window, a gap of one second, and a window that ends with the period.
         for times, points in (('200-300', [(0, 0), (199.9, 0), (200, 100), (300, 100), (301, 0), (5000, 0)]),
                               ('10-11, 12-20', [(0, 0), (9.9, 0), (10, 100), (11, 100), (11.5, 0), (11.9, 0), (12, 100), (20, 100), (20.5, 0), (5000, 0)])):
             run, sim = self.heat(('plate #1', 'plate_i.fem', 100, 0, times))
-            self.assertEqual(self.rows(sim['loads'][0])[3], points)
+            self.assertEqual(self.rows(sim)[3], points)
         run, sim = self.heat(('plate #1', 'plate_i.fem', 100, 0, '4000-5000'), Cycles=2)
-        self.assertEqual([t for t, _ in self.rows(sim['loads'][0])[3]], [0, 3999.9, 4000, 5000, 5001, 8999.9, 9000, 10000])
+        self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 3999.9, 4000, 5000, 5001, 8999.9, 9000, 10000])
         for mode, power in (('average', 1.72), ('peak', 10)):
             run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, '2000-2400'), Mode=mode)
             load, = sim['loads']
             self.assertAlmostEqual(float(load['value'][1][0])*load['count'], power)
-            self.assertEqual(len(sim['groups']), 1)
+            self.assertEqual((len(sim['groups']), sim['fields']), (1, {}))
 
     def test_heat_keeps_couplings_and_restores_sim(self):
         scan = self.scan(self.BOND, contacts=(self.CONTACT,))
@@ -404,7 +407,7 @@ class AssemblyRun(unittest.TestCase):
         good = ('plate #1', 'plate_i.fem', 10, 1, '2000-2400')
         run, sim = self.heat(good)
         self.assertEqual((run.returncode, len(sim['couplings']), len(sim['loads'])), (0, 1, 1), run.stdout + run.stderr)
-        for options, text in ((dict(MOCK_BC_FAIL='HEAT001'), 'BC refused'), (dict(MOCK_HEAT_NAME='Watts'), 'Distribution, Watts')):
+        for options, text in ((dict(MOCK_BC_FAIL='HEAT'), 'BC refused'), (dict(MOCK_HEAT_NAME='Watts'), 'Distribution, Watts')):
             run, after = self.heat(good, **options)
             self.assertEqual((run.returncode, after), (1, sim))
             self.assertIn(text, run.stderr)
