@@ -5,7 +5,7 @@
 NX 안에서 만든 스냅샷을 NX 밖에서 다시 돌렸을 때 **같은 답**이 나와야 한다.
 그렇지 않으면 밖에서 아무리 고쳐 봐야 안에서는 다르게 동작한다.
 
-실행:  python3 Coupling/tests/run_replay_tests.py
+실행:  python3 tests/run_replay_tests.py
 """
 from __future__ import print_function
 

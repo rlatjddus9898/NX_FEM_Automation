@@ -31,7 +31,7 @@ NX Open Journal : 설계 어셈블리에서 볼트 조인트 뽑아내기 (1단�
   [3] 조인트 목록         -> 실제 조인트와 대조 (여기가 핵심)
   [4] 고아 부품           -> 볼트가 빠졌을 가능성이 있는 곳
 
-설정을 바꾸려면 Coupling/config/bolt_scan.json 을 고치세요.
+설정을 바꾸려면 config/bolt_scan.json 을 고치세요.
 없으면 이 파일 맨 위의 기본값으로 동작합니다.
 """
 from __future__ import print_function
@@ -63,7 +63,7 @@ VERSION = "0.9.15 (2026-12-03)"
 
 
 # --------------------------------------------------------------------------
-# 기본 설정 (Coupling/config/bolt_scan.json 이 있으면 그쪽이 이깁니다)
+# 기본 설정 (config/bolt_scan.json 이 있으면 그쪽이 이깁니다)
 # --------------------------------------------------------------------------
 CONFIG_FILENAME = "bolt_scan.json"
 
@@ -450,7 +450,7 @@ def read_json(path):
 
 def load_config(part, log):
     """
-    Coupling/config/bolt_scan.json 을 찾아 읽는다. 없으면 기본값.
+    config/bolt_scan.json 을 찾아 읽는다. 없으면 기본값.
 
     .prt 옆에 둔 설정이 저장소에 딸려 온 기본 설정보다 우선한다.
     모델마다 볼트 명명이 다를 수 있으므로, 그 모델 옆의 설정이 이겨야 한다.
@@ -469,7 +469,6 @@ def load_config(part, log):
     try:
         here = os.path.dirname(os.path.abspath(__file__))
         directories.append(os.path.join(os.path.dirname(here), "config"))
-        directories.append(os.path.join(os.path.dirname(here), "Coupling", "config"))
         directories.append(os.path.join(here, "config"))
         directories.append(here)
     except Exception:
@@ -503,7 +502,7 @@ def load_config(part, log):
                 log.w("  정답지  : %d 쌍" % len(known))
             return config
 
-    log.w("  설정    : (기본값 사용 - Coupling/config/%s 없음)" % CONFIG_FILENAME)
+    log.w("  설정    : (기본값 사용 - config/%s 없음)" % CONFIG_FILENAME)
     return config
 
 
@@ -3717,8 +3716,7 @@ def load_thermal_parts(part, log):
     directories = []
     try:
         here = os.path.dirname(os.path.abspath(__file__))
-        directories.extend([here, os.path.join(os.path.dirname(here), "config"),
-                            os.path.join(os.path.dirname(here), "Coupling", "config")])
+        directories.extend([here, os.path.join(os.path.dirname(here), "config")])
     except Exception:
         pass
     part_path = get_attr(part, "FullPath")
@@ -10061,7 +10059,7 @@ def sweep_settings(bolts, parts, config, thermal_names, log):
     log.section("[6] 스스로 맞춰 보기 - 설정을 바꾸면 어떻게 달라지는가")
     log.w("  한 번에 하나씩 바꿔 본 결과입니다. **지금 설정으로 만든 결과는")
     log.w("  [3] 그대로이고, 이 표는 참고일 뿐입니다.**")
-    log.w("  마음에 드는 값이 있으면 Coupling/config/bolt_scan.json 에 적어 주세요.")
+    log.w("  마음에 드는 값이 있으면 config/bolt_scan.json 에 적어 주세요.")
 
     saved = [dict((key, bolt.get(key)) for key in TRIAL_KEYS)
              for bolt in bolts]
@@ -10167,7 +10165,7 @@ def write_snapshot(part, config, entries, thermal_names, log):
         size = os.path.getsize(path) / 1024.0
         log.w("  저장    : %s  (%.0f KB)" % (path, size))
         log.w("            판정에 쓴 형상입니다. 같은 PC 에서든 밖에서든")
-        log.w("            Coupling/tools/replay_scan.py 로 NX 없이 다시 돌려 볼 수")
+        log.w("            tools/replay_scan.py 로 NX 없이 다시 돌려 볼 수")
         log.w("            있습니다. 필요 없으면 snapshot 을 false 로.")
         return path
     except Exception as exc:
@@ -10659,7 +10657,7 @@ def run_main(quiet=False):
     log.section("[2] 볼트로 인식한 것")
     if not bolts:
         log.w("  볼트를 하나도 찾지 못했습니다.")
-        log.w("  [1] 의 이름 목록을 보고 Coupling/config/bolt_scan.json 의")
+        log.w("  [1] 의 이름 목록을 보고 config/bolt_scan.json 의")
         log.w("  bolt_name_keywords 또는 part_number_to_size 를 맞춰 주세요.")
     else:
         by_size = {}
@@ -11564,7 +11562,7 @@ def run_main(quiet=False):
     log.w("  3. [2] 에서 규격을 못 읽은 볼트가 많습니까?")
     if not config.get("known_joints"):
         log.w("")
-        log.w("  실제로 아는 조인트 몇 쌍을 Coupling/config/bolt_scan.json 의")
+        log.w("  실제로 아는 조인트 몇 쌍을 config/bolt_scan.json 의")
         log.w("  known_joints 에 적어 두시면, 다음 실행부터 [7] 에서")
         log.w("  **저널이 스스로 채점하고 못 찾은 이유까지 말해 줍니다.**")
         log.w('  예: "known_joints": [["Bracket_A", "Panel_Top"],')

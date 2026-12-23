@@ -2,7 +2,7 @@
 """
 볼트 조인트 탐침 저널의 오프라인 테스트.
 
-실행:  python3 Coupling/tests/nx_bolt_tests.py
+실행:  python3 tests/nx_bolt_tests.py
 """
 from __future__ import print_function
 
@@ -20,7 +20,6 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-REPO = os.path.dirname(ROOT)
 sys.path.insert(0, os.path.join(HERE, "fake_nx"))
 
 import NXOpen                          # noqa: E402
@@ -42,7 +41,7 @@ def check(condition, message):
 
 
 def load_journal():
-    path = os.path.join(REPO, "journal", "nx_boltscan.py")
+    path = os.path.join(ROOT, "journal", "nx_boltscan.py")
     spec = importlib.util.spec_from_file_location(
         "bolt_%d" % len(sys.modules), path)
     module = importlib.util.module_from_spec(spec)

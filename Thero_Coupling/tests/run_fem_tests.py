@@ -5,7 +5,7 @@
 .sim 의 FE 모델마다 원본 설계 부품을 찾아, FEM 이 있는 부품만 조인트의
 끝이 되게 한다. FEM 없는 부품은 볼트가 지나가도 끝이 아니라 '사이' 다.
 
-실행:  python3 Coupling/tests/run_fem_tests.py
+실행:  python3 tests/run_fem_tests.py
 """
 from __future__ import print_function
 

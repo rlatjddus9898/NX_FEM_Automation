@@ -14,10 +14,10 @@ NX 를 열지 않고 확인한다.
 
 쓰는 법
 -------
-  python3 Coupling/tools/replay_scan.py 스냅샷.json
-  python3 Coupling/tools/replay_scan.py 스냅샷.json --set max_contact_gap=2.0
-  python3 Coupling/tools/replay_scan.py 스냅샷.json --sweep max_contact_gap=0.5,1,2,4
-  python3 Coupling/tools/replay_scan.py 스냅샷.json --list        # 조인트 목록까지
+  python3 tools/replay_scan.py 스냅샷.json
+  python3 tools/replay_scan.py 스냅샷.json --set max_contact_gap=2.0
+  python3 tools/replay_scan.py 스냅샷.json --sweep max_contact_gap=0.5,1,2,4
+  python3 tools/replay_scan.py 스냅샷.json --list        # 조인트 목록까지
 """
 from __future__ import print_function
 
@@ -29,13 +29,12 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-REPO = os.path.dirname(ROOT)
 # 저널은 맨 위에서 NXOpen 을 import 한다. NX 밖에서 읽으려면 흉내가 필요하다.
 sys.path.insert(0, os.path.join(ROOT, "tests", "fake_nx"))
 
 
 def load_journal():
-    path = os.path.join(REPO, "journal", "nx_boltscan.py")
+    path = os.path.join(ROOT, "journal", "nx_boltscan.py")
     spec = importlib.util.spec_from_file_location("bolt_scan_replay", path)
     module = importlib.util.module_from_spec(spec)
     # NX와 tests/fake_nx가 모두 없는 경우에도 스냅샷 판정은 NX API를 쓰지 않는다.

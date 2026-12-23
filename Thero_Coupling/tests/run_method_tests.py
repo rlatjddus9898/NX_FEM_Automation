@@ -6,7 +6,7 @@
 여러 방식을 나란히 돌리고, 정답지(known_joints)로 채점해서 가장 나은 것을
 고른다. 각 변형이 **자기가 맡은 경우**를 실제로 잡는지를 여기서 확인한다.
 
-실행:  python3 Coupling/tests/run_method_tests.py
+실행:  python3 tests/run_method_tests.py
 """
 from __future__ import print_function
 
