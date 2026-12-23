@@ -1,0 +1,132 @@
+﻿RailPlane 0.5.8 Quad8
+EXE SHA-256  a8289311dbf3b8bfdf801063b5e49d96ad68229994cd7fa37aec31764c2628c2
+PanelJournal.cs SHA-256  4cc50bf0046c91eb60bc8a4c5c754211678256ac95fbdc53fd696c6960a4c333
+
+.NET Framework 4.8 참조로 Mono 컴파일 성공. EXE 리소스 8개와 저널 해시 대조. 기존 미사용 필드 경고 3개.
+실제 NX 2007이나 고객 PRT에서 실행하지 않았습니다. 아래 결과는 코드 비교, 테스트 대역, WinForms 시험입니다.
+
+1. 배포 EXE 직접 비교
+Panel 0.99.2의 실제 InstallJournal과 RailPlane 실행 파일을 불러와 동일 폴더에서 생성될 소스를 비교했습니다. 템플릿 검색과 선택, 3D SearchSweep 호출, 저장 안내 문구만 비교에서 제외했습니다. Panel 0.99.3의 3D Swept 크기 탐색 변경 전까지의 2,729줄도 0.99.2와 대조했습니다. Module 5.3.3의 등록 목록과 템플릿 선택 함수가 저널에 포함된 것을 별도로 확인했습니다.
+PASS generated journal matches Panel outside template selection, 3D sweep call and status
+PASS journal includes catalog lookup and NX 3815003 handling
+PASS identical temporary FEM function from installed ASSY journal
+
+2. 이상화용 임시 FEM
+Panel의 함수로 UF 기본형, 인자 수가 다른 래퍼, API 부재 시 옵션 생성, 부분 생성 시 재호출 차단을 확인했습니다. FileNew가 호출되면 시험이 실패하도록 했습니다.
+PASS Panel idealization temporary FEM long
+PASS Panel idealization temporary FEM short
+PASS Panel idealization temporary FEM options
+PASS Panel idealization temporary FEM partial
+
+3. 최종 FEM
+모의 실행기가 실제 생성된 저널을 대조하고, CAD 전용 함수 등을 제외한 FEM 저널을 Panel NX 대역으로 컴파일해 호출했습니다. 저장과 재열기 사이의 NX 동작은 대역입니다. 파일명, 절대경로, 네이티브 이름, PAX 등록명, 숫자 오류 후 NX 목록 선택, I_PRT 선행 로드와 검색 폴더 설정 및 복구를 시험했습니다. 모든 템플릿 시도가 NX 3815003으로 실패하는 경우, 906 오류, 잘못된 솔버나 링크, TRIA, 최종 검증 실패는 거부 및 파일 보존이 합격 조건입니다.
+PASS foreign
+PASS native
+PASS catalog
+PASS template
+PASS storage
+PASS solver
+PASS link
+PASS tri
+PASS verify
+PASS PAX
+PASS name
+PASS absolute
+PASS retryref
+PASS retry
+PASS native --separate
+
+4. WinForms
+모의 I_PRT 36개 삼각형과 화면 시험용 메시 535 QUAD4와 597 절점을 표시했습니다. 물성 재열기 단계에서는 증빙 파일의 전달을 검사했습니다. 실패 화면 시험에서는 NX 3815003을 강제로 발생시켰습니다. 가상 디스플레이의 클립보드에 문자열이 남지 않아 수동 복사 전환 및 선택된 문구를 확인했습니다. 실제 Windows에서의 클립보드 동작은 확인하지 못했습니다.
+PASS three tabs
+PASS property tab
+PASS separate shell properties
+PASS idealized part imported
+PASS entry only opens FEM tab
+PASS split alone publishes CAD
+PASS split result status and NX open
+PASS equal non-overlapping panes
+PASS shared NX camera
+PASS actual I_PRT triangles visible
+PASS verified element and node counts displayed
+PASS mesh linked to selected I_PRT
+PASS existing FEM read-only viewer
+PASS reopened FEM resolves associated CAD
+PASS equal non-overlapping panes
+PASS shared NX camera
+PASS selection clears previous pair immediately
+PASS direct PRT before generation
+PASS selection restores both views
+PASS size retained on return
+PASS three tabs
+PASS property tab
+PASS separate shell properties
+PASS idealized part imported
+PASS entry only opens FEM tab
+PASS split alone publishes CAD
+PASS split result status and NX open
+PASS equal non-overlapping panes
+PASS shared NX camera
+PASS actual I_PRT triangles visible
+PASS failed FEM leaves CAD only
+PASS template error code visible in summary
+PASS error copy enabled
+PASS clipboard failure is visible
+PASS NX code and FileNew stage selected for manual copy
+5. 해석적 시험 메시
+90°와 120°의 회전된 단면에 대해 보강판 3개가 있는 합성 메시의 면적, 요소, 공유 절점을 검사했습니다. NX가 생성한 메시 품질의 증빙은 아닙니다.
+PASS analytical mesh verification, rotated 90 deg, 500 mm and 3 ribs 605 QUAD4 / 669 nodes / 4 mates 
+PASS analytical mesh verification, rotated 120 deg, 500 mm and 3 ribs 605 QUAD4 / 669 nodes / 4 mates 
+
+6. 이상화 단계의 모따기
+CadQuery의 회전된 솔리드에서 면 선택을 검사했습니다. 별도의 대역으로 NX의 모따기 삭제 흐름과 복구, 실행 경로를 검사했습니다. 실제 NX Delete Face의 성공 여부는 이 시험으로 확인할 수 없습니다.
+PASS 90 section 0
+PASS 90 rib 0
+PASS 90 rib and two bevels 2
+PASS 90 unequal chamfer 1
+PASS 120 section 0
+PASS 120 rib 0
+PASS 120 rib and two bevels 2
+PASS 120 unequal chamfer 1
+PASS 18 mm four corners 4
+PASS axial thickness ramps 0
+PASS chamfer runner ok ('ok', 2)
+PASS chamfer runner reject ('partial', 0)
+PASS chamfer runner nothing ('partial', 0)
+PASS chamfer runner preview ('preview', 0)
+PASS conical rim and free cone
+PASS feature label distinguishes promotion
+PASS corner cut 1
+PASS idealization route checked 0
+PASS idealization route checked 10
+PASS idealization route catalog 0
+
+7. 작업 분리와 복구
+분할 저널은 NX 대역 참조로 컴파일했습니다. 모의 실행기의 호출 기록으로 ①과 ②의 분리 및 실패 시 PRT/FEM 파일 보존을 검사했습니다. 분할 오류, 재검증 불일치, 면 분석 오류, NX 3815003 및 FEM 재검증 오류는 주입한 시험 조건입니다.
+PASS fem missing test_rail_i.prt False
+PASS split split test_rail_i.prt False
+PASS split count test_rail_i.prt False
+PASS split success test_rail_i.prt False
+PASS fem faces test_rail_i.prt False
+PASS fem template test_rail_i.prt False
+PASS fem success test_rail_i.prt False
+PASS fem verify test_rail_i.prt False
+PASS split success test_rail_i.prt True
+PASS fem success test_rail_i_split.prt False
+
+8. 최외곽 단차
+회전된 론저론과 짧은 기준면에서 형상 판정, 호출 순서 및 재검사를 확인했습니다. 편집 전후 형상은 CadQuery로 준비했으며 NX Replace Face의 실제 형상 편집은 대역입니다.
+PASS Replace then chamfer then rescan [('replace', [10], 1), ('chamfer',)]
+PASS Replace then chamfer then rescan [('replace', [10, 14], 12), ('chamfer',)]
+PASS narrow outer datum 90 0 False [(6, 1, 2.0), (10, 1, 2.0)]
+PASS narrow outer datum 90 1.7 False [(7, 1, 2.0), (9, 1, 2.0)]
+PASS narrow outer datum 90 0 True [(12, 1, 2.0)]
+PASS narrow outer datum 90 1.7 True [(10, 1, 2.0)]
+PASS real transverse rib unchanged 90
+PASS Replace then chamfer then rescan [('replace', [10], 1), ('chamfer',)]
+PASS Replace then chamfer then rescan [('replace', [10, 14], 12), ('chamfer',)]
+PASS narrow outer datum 120 0 False [(6, 1, 2.0), (10, 1, 2.0)]
+PASS narrow outer datum 120 1.7 False [(7, 1, 2.0), (9, 1, 2.0)]
+PASS narrow outer datum 120 0 True [(12, 1, 2.0)]
+PASS narrow outer datum 120 1.7 True [(10, 1, 2.0)]
+PASS real transverse rib unchanged 120

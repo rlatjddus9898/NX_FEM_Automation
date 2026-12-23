@@ -1,0 +1,3 @@
+# Keep the released journal resources and their SHA-256 checks byte-exact.
+* -text
+*.ico binary
