@@ -1,0 +1,306 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace AssyIdealizer
+{
+    class MainWindow : Form
+    {
+        static readonly Color Ink = Color.FromArgb(28, 46, 66), Muted = Color.FromArgb(94, 110, 128),
+                              Accent = Color.FromArgb(0, 122, 112), Danger = Color.FromArgb(178, 44, 44);
+        const AnchorStyles Wide = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        const AnchorStyles TopRight = AnchorStyles.Top | AnchorStyles.Right;
+
+        readonly Settings settings = Settings.Load();
+        readonly Label drop, runner, stage, summary;
+        readonly NumericUpDown hole, blend, engraving, step;
+        readonly CheckBox fasteners;
+        readonly Button browse, chooseRunner, start, stop, openResult, openLog;
+        readonly ProgressBar meter;
+        readonly ListView list;
+        string input;
+        Engine engine;
+        bool running, closing;
+
+        public MainWindow(string file)
+        {
+            Text = "조립품 일괄 이상화 1.0";
+            Font = new Font("Malgun Gothic", 9f);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new SizeF(96, 96);
+            ClientSize = new Size(860, 620);
+            MinimumSize = new Size(760, 520);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = Color.White;
+            ForeColor = Ink;
+            AllowDrop = true;
+
+            drop = Add(new Label { Bounds = new Rectangle(16, 16, 712, 64), Anchor = Wide, BackColor = Color.FromArgb(236, 244, 246),
+                                   TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true, UseMnemonic = false,
+                                   Text = "조립품 PRT 파일을 여기에 끌어다 놓으세요" });
+            browse = AddButton("파일 선택", 740, 16, 104, 64, Browse);
+            browse.Anchor = TopRight;
+
+            hole = AddLimit("홀 최대 지름", 16, settings.Hole);
+            blend = AddLimit("블렌드 최대 반경", 146, settings.Blend);
+            engraving = AddLimit("음각 최대 깊이", 276, settings.Engraving);
+            step = AddLimit("단차 최대 높이", 406, settings.Step);
+            Add(new Label { Text = "단위 mm, 0은 제거 안 함", Bounds = new Rectangle(536, 119, 170, 22), ForeColor = Muted });
+            fasteners = Add(new CheckBox { Text = "체결류 제외 (M3~M12, washer, insert, 인서트, hscs가 이름에 있는 부품)",
+                                           Bounds = new Rectangle(16, 150, 560, 24), Checked = settings.SkipFasteners });
+
+            if (!Engine.IsRunner(settings.Runner))
+                settings.Runner = Engine.FindRunner();
+            runner = Add(new Label { Bounds = new Rectangle(16, 184, 712, 24), Anchor = Wide, ForeColor = Muted,
+                                     TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false });
+            chooseRunner = AddButton("NX 경로", 740, 182, 104, 28, () => ChooseRunner());
+            chooseRunner.Anchor = TopRight;
+
+            start = AddButton("하위 부품 전체 이상화", 16, 220, 712, 40, Start);
+            start.Anchor = Wide;
+            start.BackColor = Accent;
+            start.ForeColor = Color.White;
+            start.FlatStyle = FlatStyle.Flat;
+            start.Font = new Font(Font.FontFamily, 11f, FontStyle.Bold);
+            stop = AddButton("중지", 740, 220, 104, 40, Stop);
+            stop.Anchor = TopRight;
+
+            meter = Add(new ProgressBar { Bounds = new Rectangle(16, 270, 828, 10), Anchor = Wide });
+            stage = Add(new Label { Bounds = new Rectangle(16, 284, 828, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
+                                    TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
+
+            list = Add(new ListView { Bounds = new Rectangle(16, 312, 828, 210), View = View.Details, FullRowSelect = true,
+                                      ShowItemToolTips = true,
+                                      Anchor = Wide | AnchorStyles.Bottom });
+            list.Columns.Add("상태", 110);
+            list.Columns.Add("부품", 200);
+            list.Columns.Add("저장된 파일", 200);
+            list.Columns.Add("내용", 290);
+            summary = Add(new Label { Bounds = new Rectangle(16, 530, 580, 78), AutoEllipsis = true, UseMnemonic = false,
+                                      Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom });
+            openLog = AddButton("실행 기록", 608, 534, 112, 34, () => Open(engine.WorkDir));
+            openResult = AddButton("결과 폴더", 732, 534, 112, 34, () => Open(ResultFolder()));
+            openLog.Anchor = openResult.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+
+            DragEnter += (o, e) => e.Effect = !running && Dropped(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            DragDrop += (o, e) => { if (!running && Dropped(e) != null) SelectInput(Dropped(e)); };
+            FormClosing += CloseSafely;
+            RefreshState();
+            if (file != null)
+                Shown += (o, e) => { if (SelectInput(file)) Start(); };
+        }
+
+        T Add<T>(T control) where T : Control
+        {
+            Controls.Add(control);
+            return control;
+        }
+
+        Button AddButton(string text, int x, int y, int w, int h, Action click)
+        {
+            var button = Add(new Button { Text = text, Bounds = new Rectangle(x, y, w, h) });
+            button.Click += (o, e) => click();
+            return button;
+        }
+
+        NumericUpDown AddLimit(string text, int x, double value)
+        {
+            Add(new Label { Text = text, Bounds = new Rectangle(x, 94, 124, 20) });
+            return Add(new NumericUpDown { Bounds = new Rectangle(x, 116, 112, 26), DecimalPlaces = 2, Increment = .5M,
+                                           Maximum = 100000, Value = (decimal)Math.Max(0, Math.Min(100000, value)) });
+        }
+
+        static string Dropped(DragEventArgs e)
+        {
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            return files != null && files.Length == 1 && files[0].EndsWith(".prt", StringComparison.OrdinalIgnoreCase) ? files[0] : null;
+        }
+
+        void Browse()
+        {
+            using (var dialog = new OpenFileDialog { Title = "조립품 PRT 선택", Filter = "NX 조립품|*.prt" })
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                    SelectInput(dialog.FileName);
+        }
+
+        bool SelectInput(string file)
+        {
+            if (!File.Exists(file) || !file.EndsWith(".prt", StringComparison.OrdinalIgnoreCase))
+            {
+                Say("PRT 파일이 아닙니다. " + file, true);
+                return false;
+            }
+            input = Path.GetFullPath(file);
+            drop.Text = input;
+            engine = null;
+            list.Items.Clear();
+            meter.Value = 0;
+            stage.Text = "";
+            Say("원본은 그대로 두고, 조립품 옆의 새 폴더에 부품마다 *_i.prt를 저장합니다.", false);
+            RefreshState();
+            return true;
+        }
+
+        bool ChooseRunner()
+        {
+            using (var dialog = new OpenFileDialog { Title = "NX 설치 폴더의 NXBIN\\run_journal.exe 선택", Filter = "NX 저널 실행기|run_journal.exe" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK || !Engine.IsRunner(dialog.FileName))
+                    return false;
+                settings.Runner = dialog.FileName;
+            }
+            RefreshState();
+            return true;
+        }
+
+        void Start()
+        {
+            if (input == null || (!Engine.IsRunner(settings.Runner) && !ChooseRunner()))
+                return;
+            settings.Hole = (double)hole.Value;
+            settings.Blend = (double)blend.Value;
+            settings.Engraving = (double)engraving.Value;
+            settings.Step = (double)step.Value;
+            settings.SkipFasteners = fasteners.Checked;
+            if (settings.Hole + settings.Blend + settings.Engraving + settings.Step == 0)
+            {
+                Say("제거할 항목을 하나 이상 0보다 크게 입력하세요.", true);
+                return;
+            }
+            try { settings.Save(); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+
+            list.Items.Clear();
+            meter.Value = 0;
+            stage.Text = "NX를 시작하는 중입니다. 창 없이 실행됩니다.";
+            Say("", false);
+            var job = engine = new Engine();
+            job.Update = p => Post(() => ShowProgress(p));
+            running = true;
+            RefreshState();
+            string file = input;
+            new Thread(() =>
+            {
+                string error = null;
+                try { job.Run(file, null, settings); }
+                catch (Exception ex) { error = ex.Message; }
+                Post(() => Finish(error));
+            }) { IsBackground = true }.Start();
+        }
+
+        void Post(Action action)
+        {
+            try { BeginInvoke(action); }
+            catch (InvalidOperationException) { }  // The window is already gone.
+        }
+
+        void Stop()
+        {
+            try { engine.Stop(); }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is UnauthorizedAccessException))
+                    throw;
+                Say("중지 요청을 저장하지 못했습니다. " + ex.Message, true);
+                return;
+            }
+            stop.Enabled = false;
+            Say("중지 요청됨. NX가 현재 작업을 마치면 멈추고, 이미 저장된 부품은 남깁니다.", false);
+        }
+
+        void ShowProgress(Progress p)
+        {
+            int percent;
+            if (Int32.TryParse(p.percentage, out percent))
+                meter.Value = Math.Max(0, Math.Min(100, percent));
+            stage.Text = p.overall + "   |   " + p.file + "   |   " + p.stage;
+        }
+
+        void Finish(string error)
+        {
+            running = false;
+            if (closing)
+            {
+                Close();
+                return;
+            }
+            stage.Text = "";
+            foreach (var part in engine.Parts.OrderByDescending(p => p.Problem))
+            {
+                var row = new ListViewItem(new[] { part.Status, Path.GetFileName(part.Source),
+                                                   part.Saved ? Path.GetFileName(part.Output) : "", part.Detail });
+                row.ToolTipText = part.Source + "\n" + part.Detail;
+                if (part.Problem)
+                    row.ForeColor = Danger;
+                else if (!part.Saved)
+                    row.ForeColor = Muted;
+                list.Items.Add(row);
+            }
+            if (error != null)
+                Say(error, true);
+            else
+            {
+                string status = engine.Result.status;
+                bool good = (status == "ok" || status == "unchanged") && engine.Parts.Any(p => p.Saved);
+                if (good)
+                    meter.Value = 100;
+                Say((good ? "완료. " : status == "stopped" ? "" : status == "error" ? "실패. " : "확인 필요. ") + engine.Result.message, !good);
+            }
+            RefreshState();
+        }
+
+        string ResultFolder()
+        {
+            string output = engine == null || engine.Result == null ? null : engine.Result.output;
+            if (String.IsNullOrEmpty(output))
+                return null;
+            return Directory.Exists(output) ? output : Path.GetDirectoryName(output);
+        }
+
+        static void Open(string folder)
+        {
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+
+        void Say(string text, bool problem)
+        {
+            summary.Text = text;
+            summary.ForeColor = problem ? Danger : Ink;
+        }
+
+        void RefreshState()
+        {
+            runner.Text = Engine.IsRunner(settings.Runner) ? "NX   " + settings.Runner : "NX를 찾지 못했습니다. [NX 경로]에서 run_journal.exe를 선택하세요.";
+            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, fasteners })
+                c.Enabled = !running;
+            start.Enabled = !running && input != null;
+            start.BackColor = start.Enabled ? Accent : Color.FromArgb(200, 210, 214);
+            stop.Enabled = running;
+            openResult.Enabled = !running && ResultFolder() != null;
+            openLog.Enabled = !running && engine != null && engine.WorkDir != null;
+        }
+
+        void CloseSafely(object sender, FormClosingEventArgs e)
+        {
+            if (!running || e.CloseReason != CloseReason.UserClosing)
+                return;
+            // Never abandon a running NX process. Close once the journal has stopped.
+            e.Cancel = true;
+            if (closing || MessageBox.Show(this, "이상화가 진행 중입니다. 중지하고 닫을까요?\nNX가 현재 작업을 마친 뒤 창이 닫힙니다.",
+                                           Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+            if (!running)
+            {
+                e.Cancel = false;
+                return;
+            }
+            closing = true;
+            Stop();
+        }
+    }
+}

@@ -1,0 +1,80 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Windows.Forms;
+
+[assembly: AssemblyTitle("Assembly Idealizer")]
+[assembly: AssemblyProduct("Assembly Idealizer")]
+[assembly: AssemblyVersion("1.0.0.0")]
+
+namespace AssyIdealizer
+{
+    static class Program
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            if (args.Length > 0 && args[0] == "--run")
+                return RunConsole(args);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            // Dropping an assembly on the EXE icon passes its path as the only argument.
+            Application.Run(new MainWindow(args.Length > 0 ? args[0] : null));
+            return 0;
+        }
+
+        // --run <assembly.prt> [--out dir] [--nx run_journal.exe] [--hole mm] [--blend mm]
+        //                      [--engraving mm] [--step mm] [--skip-fasteners]
+        static int RunConsole(string[] args)
+        {
+            try
+            {
+                if (args.Length < 2)
+                    throw new Exception("--run 뒤에 조립품 PRT를 지정하세요.");
+                var settings = new Settings();
+                string output = null;
+                for (int i = 2; i < args.Length; i++)
+                {
+                    string option = args[i];
+                    if (option == "--skip-fasteners")
+                    {
+                        settings.SkipFasteners = true;
+                        continue;
+                    }
+                    if (++i >= args.Length)
+                        throw new Exception(option + " 값이 없습니다.");
+                    switch (option)
+                    {
+                        case "--out": output = args[i]; break;
+                        case "--nx": settings.Runner = Path.GetFullPath(args[i]); break;
+                        case "--hole": settings.Hole = Number(args[i]); break;
+                        case "--blend": settings.Blend = Number(args[i]); break;
+                        case "--engraving": settings.Engraving = Number(args[i]); break;
+                        case "--step": settings.Step = Number(args[i]); break;
+                        default: throw new Exception("지원하지 않는 옵션 " + option);
+                    }
+                }
+                if (settings.Runner == "")
+                    settings.Runner = Engine.FindRunner();
+                var engine = new Engine();
+                engine.Run(args[1], output, settings);
+                foreach (var part in engine.Parts)
+                    Console.WriteLine(part.Status + "\t" + part.Source + "\t" + part.Output);
+                Console.WriteLine(engine.Result.message);
+                string status = engine.Result.status;
+                return status == "ok" || status == "unchanged" ? 0 : status == "error" ? 1 : 2;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+        }
+
+        static double Number(string text)
+        {
+            return Double.Parse(text, CultureInfo.InvariantCulture);
+        }
+    }
+}
