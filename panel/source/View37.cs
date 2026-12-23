@@ -11,29 +11,30 @@ namespace PanelCore
 // Triangle buffers are strictly display data and never enter the FEM pipeline.
 class Camera37
 {
+    internal float[] BoundaryBounds;
     public double Yaw, Elevation, Zoom, X, Y, Z, Radius = 1, OffsetX, OffsetY;
-    public bool Markers = true, Moving;
-    public int Selected = -1, Group;
+    public bool Moving;
     public event Action Updated = delegate {};
     public void Refresh()
     {
         Updated();
     }
-    public void Fit(Scene37 scene, bool top = false)
+    public void Fit(Scene37 scene)
     {
         double ax = 1e9, ay = 1e9, az = 1e9, bx = -1e9, by = -1e9, bz = -1e9;
-        if (scene != null)
-            foreach (var a in new[] { scene.Before, scene.After })
-                if (a != null)
-                    for (int i = 0; i < a.Length; i += 3)
-                    {
-                        ax = Math.Min(ax, a[i]);
-                        ay = Math.Min(ay, a[i + 1]);
-                        az = Math.Min(az, a[i + 2]);
-                        bx = Math.Max(bx, a[i]);
-                        by = Math.Max(by, a[i + 1]);
-                        bz = Math.Max(bz, a[i + 2]);
-                    }
+        var arrays = scene == null ? new[] { BoundaryBounds }
+            : new[] { scene.Before, scene.After, BoundaryBounds };
+        foreach (var a in arrays)
+            if (a != null)
+                for (int i = 0; i < a.Length; i += 3)
+                {
+                    ax = Math.Min(ax, a[i]);
+                    ay = Math.Min(ay, a[i + 1]);
+                    az = Math.Min(az, a[i + 2]);
+                    bx = Math.Max(bx, a[i]);
+                    by = Math.Max(by, a[i + 1]);
+                    bz = Math.Max(bz, a[i + 2]);
+                }
         X = (ax + bx) / 2;
         Y = (ay + by) / 2;
         Z = (az + bz) / 2;
@@ -41,21 +42,10 @@ class Camera37
                      ? 1
                      : Math.Max(.00001,
                                 Math.Sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay) + (bz - az) * (bz - az)) * .5);
-        Yaw = top ? 0 : .505;
-        Elevation = top ? Math.PI / 2 : .85;
+        Yaw = .505;
+        Elevation = .85;
         OffsetX = OffsetY = 0;
         Zoom = 1;
-        Selected = -1;
-        Refresh();
-    }
-    public void FocusMark(Mark37 m, int id)
-    {
-        Selected = id;
-        X = m.X;
-        Y = m.Y;
-        Z = m.Z;
-        OffsetX = OffsetY = 0;
-        Zoom = Math.Max(2, Math.Min(25, Radius / Math.Max(m.Size * 2, .01)));
         Refresh();
     }
 }
@@ -64,11 +54,43 @@ class View37 : Control
 {
     readonly Camera37 cam;
     readonly bool right;
-    Point start, down;
-    public Action<int> PickMark = delegate {};
+    Point start;
     public Action FitAll = delegate {};
     MouseButtons dragging;
-    public Scene37 Scene;
+    Scene37 scene;
+    SplitOverlay boundary;
+    internal SplitOverlay Overlay { get { return boundary; } }
+    public Scene37 Scene
+    {
+        get { return scene; }
+        set
+        {
+            scene = value;
+            if (right) SetBoundary(null);
+        }
+    }
+    public void SetBoundary(string part)
+    {
+        if (!right) return;
+        boundary = null;
+        cam.BoundaryBounds = null;
+        try
+        {
+            boundary = SplitOverlay.Load(part, scene == null ? null : scene.After);
+            if (boundary != null && (scene == null || scene.After == null))
+            {
+                cam.BoundaryBounds = boundary.Bounds;
+                cam.Fit(scene);
+            }
+        }
+        catch (Exception ex)
+        {
+            // A missing or damaged comparison sidecar must not disable the
+            // original NXCM1 viewer or the user's FEM commands.
+            System.Diagnostics.Trace.WriteLine("분할 표시 생략 · " + ex.Message);
+        }
+        Invalidate();
+    }
     public string Empty, Hint;
     float[] depth;
     int[] color;
@@ -85,7 +107,7 @@ class View37 : Control
         {
             Focus();
             Capture = true;
-            down = start = e.Location;
+            start = e.Location;
             dragging = e.Button;
             cam.Moving = true;
         };
@@ -98,12 +120,7 @@ class View37 : Control
                 cam.Refresh();
             }
         };
-        MouseUp += (o, e) =>
-        {
-            Capture = false;
-            if (e.Button == MouseButtons.Left && Math.Abs(e.X - down.X) + Math.Abs(e.Y - down.Y) < 4)
-                Hit(e.Location);
-        };
+        MouseUp += (o, e) => Capture = false;
         MouseMove += (o, e) =>
         {
             if (dragging == MouseButtons.None)
@@ -130,11 +147,7 @@ class View37 : Control
             cam.Zoom = next;
             cam.Refresh();
         };
-        DoubleClick += (o, e) =>
-        {
-            down = new Point(-55, -55);
-            FitAll();
-        };
+        DoubleClick += (o, e) => FitAll();
     }
     protected override void Dispose(bool disposing)
     {
@@ -211,6 +224,79 @@ class View37 : Control
             return 0x335066;
         return c;
     }
+    Vertex EdgePoint(P p, double height)
+    {
+        P q = boundary.Frame.World(p, height);
+        return Project(q.x, q.y, q.z);
+    }
+    // Clip to the major screen axis before walking a line. Correct its depth
+    // to the pixel centre on the cap so the rear surface stays hidden even
+    // when the camera is nearly level with the panel.
+    void BoundaryLine(Vertex a, Vertex b, P normal, int w, int h, int samples)
+    {
+        double dx = b.X - a.X, dy = b.Y - a.Y;
+        bool alongX = Math.Abs(dx) > Math.Abs(dy);
+        double from = alongX ? a.X : a.Y, to = alongX ? b.X : b.Y;
+        if (Math.Abs(to - from) < 1e-5) return;
+        int first = (int)Math.Max(0, Math.Min(alongX ? w : h, Math.Ceiling(Math.Min(from, to))));
+        int last = (int)Math.Max(-1, Math.Min((alongX ? w : h) - 1, Math.Floor(Math.Max(from, to))));
+        double radius = .7 * samples * Math.Sqrt(dx * dx + dy * dy) / Math.Abs(to - from);
+        bool cap = Math.Abs(normal.z) > 1e-5;
+        for (int i = first; i <= last; ++i)
+        {
+            double t = (i - from) / (to - from);
+            double center = alongX ? a.Y + dy * t : a.X + dx * t;
+            if (center < -radius || center >= (alongX ? h : w) + radius) continue;
+            double z = a.Z + (b.Z - a.Z) * t;
+            for (int j = (int)Math.Ceiling(center - radius); j <= center + radius; ++j)
+            {
+                if (j < 0 || j >= (alongX ? h : w)) continue;
+                int k = alongX ? j * w + i : i * w + j;
+                if (depth[k] == Blank) continue;
+                double surface = cap ? z - (j - center) * (alongX ? normal.y : normal.x) / normal.z : z;
+                if (Math.Abs(surface - depth[k]) <= (cap ? .08 + .001 * scale : 1.5 * samples))
+                    color[k] = 0x182f58;
+            }
+        }
+    }
+    P CapNormal()
+    {
+        P n = boundary.Frame.z;
+        double a = si * n.x - co * n.y;
+        return new P(co * n.x + si * n.y, se * a - ce * n.z, ce * a + se * n.z);
+    }
+    void DrawSeams(int w, int h, int samples)
+    {
+        P n = CapNormal();
+        double level = n.z >= 0 ? boundary.Frame.h : 0;
+        if (Math.Abs(n.z) > 1e-5)
+            foreach (var edge in boundary.Seams)
+                BoundaryLine(EdgePoint(edge.A, level), EdgePoint(edge.B, level), n, w, h, samples);
+        foreach (P p in boundary.Ends)
+            BoundaryLine(EdgePoint(p, 0), EdgePoint(p, boundary.Frame.h), new P(), w, h, samples);
+    }
+    void Wireframe(Graphics g)
+    {
+        double h = boundary.Frame.h, near = CapNormal().z >= 0 ? h : 0;
+        Action<Pen, Vertex, Vertex> draw = (p, a, b) =>
+            g.DrawLine(p, (float)a.X, (float)a.Y, (float)b.X, (float)b.Y);
+        using (var rim = new Pen(Home.Teal, 1.4f))
+        using (var rear = new Pen(Color.FromArgb(147, 175, 190), 1))
+        using (var cut = new Pen(Color.FromArgb(24, 47, 88), 1.6f))
+        {
+            foreach (var e in boundary.Rims)
+            {
+                draw(rear, EdgePoint(e.A, h - near), EdgePoint(e.B, h - near));
+                draw(rear, EdgePoint(e.A, 0), EdgePoint(e.A, h));
+            }
+            foreach (var e in boundary.Rims)
+                draw(rim, EdgePoint(e.A, near), EdgePoint(e.B, near));
+            foreach (var e in boundary.Seams)
+                draw(cut, EdgePoint(e.A, near), EdgePoint(e.B, near));
+            foreach (P p in boundary.Ends)
+                draw(cut, EdgePoint(p, 0), EdgePoint(p, h));
+        }
+    }
     void DrawModel(Graphics g, float[] a)
     {
         int samples = cam.Moving || Width * Height > 1450000 ? 1 : 2;
@@ -231,6 +317,7 @@ class View37 : Control
         for (int i = 0; i < a.Length; i += 9)
             Raster(Project(a[i], a[i + 1], a[i + 2]), Project(a[i + 3], a[i + 4], a[i + 5]),
                    Project(a[i + 6], a[i + 7], a[i + 8]), w, h, depth, color, right);
+        if (boundary != null) DrawSeams(w, h, samples);
         scale /= samples;
         ox /= samples;
         oy /= samples;
@@ -263,74 +350,6 @@ class View37 : Control
             g.DrawImageUnscaled(image, 0, 0);
         }
     }
-    static readonly Color[] colors = { Color.Gray,
-                                       Color.FromArgb(218, 108, 28),
-                                       Color.FromArgb(121, 79, 180),
-                                       Color.FromArgb(0, 106, 201),
-                                       Color.FromArgb(218, 108, 28),
-                                       Color.FromArgb(218, 108, 28),
-                                       Color.FromArgb(26, 130, 111),
-                                       Color.FromArgb(26, 130, 111) };
-    public static int Category(int kind)
-    {
-        return kind == 4 || kind == 5 ? 1 : kind >= 6 ? 4 : kind;
-    }
-    public static Color CategoryColor(int group)
-    {
-        return colors[group == 4 ? 6 : group];
-    }
-    void Hit(Point p)
-    {
-        if (!cam.Markers || Scene == null || (right ? Scene.After : Scene.Before) == null || cam.Selected >= 0)
-            return;
-        int nearest = -1;
-        double min = 14 * 14;
-        int step = Math.Max(1, (Scene.Marks.Length + 11999) / 12000);
-        for (int i = 0; i < Scene.Marks.Length; i += step)
-        {
-            var m = Scene.Marks[i];
-            if (cam.Group != 0 && Category(m.Kind) != cam.Group)
-                continue;
-            var v = Project(m.X, m.Y, m.Z);
-            double dist = (v.X - p.X) * (v.X - p.X) + (v.Y - p.Y) * (v.Y - p.Y);
-            if (dist < min)
-            {
-                min = dist;
-                nearest = i;
-            }
-        }
-        if (nearest >= 0)
-            PickMark(nearest);
-    }
-    void DrawMarks(Graphics g)
-    {
-        if (!cam.Markers)
-            return;
-        using (var p = new Pen(Color.White, 2)) using (
-            var white = new Pen(Color.FromArgb(215, 255, 255, 255), 4)) using (var fill = new SolidBrush(Color.White))
-        {
-            int step = Math.Max(1, (Scene.Marks.Length + 11999) / 12000);
-            for (int i = cam.Selected < 0 ? 0 : cam.Selected; i < Scene.Marks.Length; i += step)
-            {
-                var m = Scene.Marks[i];
-                if (cam.Group != 0 && Category(m.Kind) != cam.Group)
-                    continue;
-                var a = Project(m.X, m.Y, m.Z);
-                if (a.X >= -16 && a.Y >= -16 && a.X < Width + 16 && a.Y < Height + 16)
-                {
-                    float r = cam.Selected >= 0 ? 11 : Scene.Marks.Length > 150 ? 3.5f : 6;
-                    float x = (float)a.X, y = (float)a.Y;
-                    p.Color = m.State == 3 ? Color.Firebrick : m.State == 4 ? Color.Gray : colors[m.Kind];
-                    fill.Color = Color.FromArgb(68, p.Color);
-                    g.DrawEllipse(white, x - r, y - r, 2 * r, 2 * r);
-                    g.FillEllipse(fill, x - r, y - r, 2 * r, 2 * r);
-                    g.DrawEllipse(p, x - r, y - r, 2 * r, 2 * r);
-                }
-                if (cam.Selected >= 0)
-                    break;
-            }
-        }
-    }
     void Axis(Graphics g, double x, double y, Color color, string text)
     {
         float cx = 51, cy = Height - 48;
@@ -354,15 +373,18 @@ class View37 : Control
         oy = Height * .5 + cam.OffsetY;
         scale = .465 * Math.Min(Width, Height * 1.14) / cam.Radius * cam.Zoom;
         var surface = Scene == null ? null : right ? Scene.After : Scene.Before;
-        if (surface != null)
+        if (surface != null || boundary != null)
         {
-            DrawModel(g, surface);
-            DrawMarks(g);
+            if (surface != null)
+                DrawModel(g, surface);
+            else Wireframe(g);
             Axis(g, co, si * se, Color.IndianRed, "X");
             Axis(g, si, -se * co, Home.Teal, "Y");
             Axis(g, 0, -ce, Home.Blue, "Z");
+            string info = boundary == null ? (surface.Length / 9).ToString("N0") + " 삼각형"
+                : (surface == null ? "경계선 보기" : "I_PRT") + "   ·   " + boundary.Count.ToString("N0") + "개 영역";
             TextRenderer.DrawText(
-                g, Math.Round(cam.Zoom * 100) + "%   ·   " + (surface.Length / 9).ToString("N0") + " 삼각형", tiny,
+                g, Math.Round(cam.Zoom * 100) + "%   ·   " + info, tiny,
                 new Rectangle(0, Height - 36, Width - 18, 22), Home.Muted,
                 TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         }

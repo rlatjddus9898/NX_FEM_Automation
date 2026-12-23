@@ -35,7 +35,8 @@ class Edge:
     def __init__(self,edge):
         self.edge = edge
         self.Tag = edge.hashCode()
-        self.SolidEdgeType = 'Circular' if edge.geomType()=='CIRCLE' else 'Linear'
+        self.SolidEdgeType = {'CIRCLE':'Circular','LINE':'Linear','BSPLINE':'Spline',
+                              'BEZIER':'Spline','ELLIPSE':'Elliptical'}.get(edge.geomType(),'Other')
         self.GetLength = edge.Length
     def GetVertices(self):
         return [NS(X=x,Y=y,Z=z) for x,y,z in
@@ -51,16 +52,28 @@ class Face:
         adaptor = BRepAdaptor_Surface(f.wrapped)
         b = f.BoundingBox()
         bounds = (b.xmin,b.ymin,b.zmin,b.xmax,b.ymax,b.zmax)
-        kind = {'CYLINDER':16,'PLANE':22,'CONE':17}[f.geomType()]
-        sign, radius = 1,0.
+        kind = {'CYLINDER':16,'PLANE':22,'CONE':17,'TORUS':19,
+                'EXTRUSION':20,'BSPLINE':43}[f.geomType()]
+        sign, radius, extra = 1,0.,0.
         if kind==22:
             point, axis = f.Center().toTuple(), f.normalAt().toTuple()
+        elif kind in (20,43):
+            # A general B-surface has no single analytic axis.
+            point = f.Center().toTuple()
+            axis = adaptor.Direction().Coord() if kind==20 else (0.,0.,0.)
+            sign = -1 if 'REVERSED' in str(f.wrapped.Orientation()) else 1
+        elif kind == 19:
+            obj = adaptor.Torus()
+            point,axis = obj.Location().Coord(),obj.Axis().Direction().Coord()
+            sign = -1 if 'REVERSED' in str(f.wrapped.Orientation()) else 1
+            radius,extra = obj.MajorRadius(),obj.MinorRadius()
+            # Tests can opt into NX's native blend metadata separately.
         else:
             obj = adaptor.Cylinder() if kind==16 else adaptor.Cone()
             point,axis = obj.Location().Coord(),obj.Axis().Direction().Coord()
             sign = -1 if 'REVERSED' in str(f.wrapped.Orientation()) else 1
             radius = obj.Radius() if kind==16 else obj.RefRadius()
-        self.data = kind,point,axis,bounds,radius,0.,sign
+        self.data = kind,point,axis,bounds,radius,extra,sign
 
 
 class Kernel:
@@ -81,9 +94,16 @@ class Kernel:
         assert shape.isValid()
         self.shape=shape
         self.faces={f.hashCode():Face(f) for f in shape.Faces()}
+        self.edges={e.hashCode():e for e in shape.Edges()}
 
     def AskFaceData(self,tag): return self.faces[tag].data
     def AskFaceUvMinmax(self,tag): return self.faces[tag].f.uvBounds()
+    def AskFaceProps(self,tag,uv):
+        # NX returns position at index 0 and outward unit normal at index 5.
+        normal, point = self.faces[tag].f.normalAt(*uv)
+        return point.toTuple(),None,None,None,None,normal.toTuple(),None
+    def AskCurveProps(self,tag,param,*unused):
+        return self.edges[tag].positionAt(param).toTuple(),None,None,None,None,None
     def AskMassProps3d(self,*a): return [0,self.shape.Volume()/1.e9],None
     def SetUndoMark(self,*a): return self.shape
     def DeleteUndoMark(self,*a): pass

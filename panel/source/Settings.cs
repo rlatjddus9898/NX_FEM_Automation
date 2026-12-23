@@ -13,32 +13,45 @@ public enum Reference
     Mid,
     Outer
 }
+public enum HoleSelection
+{
+    Closed,
+    Through,
+    AllDrills,
+    Fasteners
+}
 public class Settings
 {
-    const string A = "01  CAD · 형상 정리", B = "02  FEM 복사본 · 분할 및 대상", C = "03  적층 구조  |  mm",
+    const string A = "01  CAD · 형상 정리", B = "02  I_PRT · 분할 및 대상", C = "03  적층 구조  |  mm",
                  D = "04  메시  |  mm", E = "05  품질 허용치", F = "06  상부 Facesheet", G = "07  하부 Facesheet",
                  H = "08  Core · 등가 물성", I = "09  계면 · 각 접합면 기준", J = "10  실행 환경";
-    [Category(A), DisplayName("홀 최대 지름 (mm)")]
+    [Category(A), DisplayName("홀 최대 지름·폭 (mm)")]
     public double AssyHole { get; set; }
-    [Category(A), DisplayName("블렌드 최대 반경 (mm)")]
-    public double AssyBlend { get; set; }
+    [Category(A), DisplayName("홀 메우기 범위"), Description("Closed는 B-Spline과 연결 평면을 포함한 닫힌 홀 전체, Through는 원형 관통 홀, AllDrills는 막힌 홀과 측면 홀 포함, Fasteners는 체결 표기·배열이 있는 관통 홀만 메웁니다.")]
+    public HoleSelection HoleMode { get; set; }
     [Category(A), DisplayName("음각 최대 깊이 (mm)")]
     public double AssyText { get; set; }
-    [Category(A), DisplayName("단차 최대 높이 (mm)")]
+    [Category(A), DisplayName("단차 최대 높이 (mm)"), Description("패널의 평행면에 적용합니다. 0이면 해제합니다. 창 사이의 면내 거리 제한 없이 내벽의 연장 평면 사이 수직거리를 비교합니다. 두 창은 유지합니다.")]
     public double AssyStep { get; set; }
+    [Browsable(false), Category(A)]
+    public string KeepFaces { get; set; }
+    [Browsable(false), Category(A)]
+    public string RemoveFaces { get; set; }
     [Category(A), DisplayName("원본 PRT Promote")]
     public bool Promote { get; set; }
     [Category(A), DisplayName("제외할 이름")]
     public string Exclusions { get; set; }
-    [Category(B), DisplayName("개구부 자동 분할")]
+    [Category(B), DisplayName("외곽·단차 등 모든 면도 분할 도구로 사용")]
+    public bool AllFaces { get; set; }
+    [Browsable(false), Category(B), DisplayName("기존 I_PRT 개구부 분할")]
     public bool CutHoles { get; set; }
     [Category(B), DisplayName("외곽 자동 분할")]
     public bool CutOutline { get; set; }
     [Category(B), DisplayName("수동 분할선"),
-     Description("로컬 시작점과 방향. 예시 100,0 0,1;0,80 1,0  |  자동 분할을 꺼서 교체할 수 있습니다.")]
+     Description("로컬 시작점과 방향. 예시 100,0 0,1;0,80 1,0  |  전체 면 옵션을 끄면 내벽 분할에 추가합니다.")]
     public string Lines { get; set; }
     [Category(B), DisplayName("대상 Body ID"),
-     Description("공란은 자동 선택. 입력 예 B1,B2,B3. 직접 가져온 I_PRT에서는 분할된 전체 Body를 선택합니다.")]
+     Description("FEM 기준 Body를 지정합니다. 입력 예 B1,B2,B3. Split은 모든 Solid를 선택합니다.")]
     public string Bodies { get; set; }
     [Category(B), DisplayName("상하 방향 전환")]
     public bool Flip { get; set; }
@@ -50,7 +63,7 @@ public class Settings
     public double Core { get; set; }
     [Category(C), DisplayName("Shell 기준면")]
     public Reference Surface { get; set; }
-    [Category(D), DisplayName("목표 크기")]
+    [Browsable(false), Category(D)]
     public double Size { get; set; }
     [Category(D), DisplayName("두께 방향 층 수")]
     public int Layers { get; set; }
@@ -64,8 +77,12 @@ public class Settings
     public double Growth { get; set; }
     [Category(D), DisplayName("최소 모서리 길이")]
     public double MinSize { get; set; }
+    [Category(D), DisplayName("분할 후 FEM 자동 생성")]
+    public bool AutoFem { get; set; }
+    [Browsable(false), Category(D)]
+    public bool LargestMesh { get; set; }
     [Category(D), DisplayName("Mesh Mating"),
-     Description("공통 노드로 구현하며 꺼진 경우에는 분리된 다중 영역을 차단합니다.")]
+     Description("FEM 생성 시 NX Mesh Mating을 실행합니다. 빠른 FEM 생성에서는 항상 켭니다.")]
     public bool Mating { get; set; }
     [Category(E), DisplayName("QUAD 종횡비 상한")]
     public double QuadAR { get; set; }
@@ -120,18 +137,22 @@ public class Settings
     public string Runner { get; set; }
     [Category(J), DisplayName("ugraf.exe 경로")]
     public string Viewer { get; set; }
-    [Category(J), DisplayName("결과 폴더")]
+    [Browsable(false), Category(J), DisplayName("이전 버전 저장 폴더")]
     public string Folder { get; set; }
-    [Category(J), DisplayName("NX Solver")]
-    public string Solver { get; set; }
-    [Category(J), DisplayName("NX Analysis")]
-    public string Analysis { get; set; }
+    internal const string ThermalSolver = "NX SPACE SYSTEMS THERMAL";
+    // Consume legacy settings without allowing stale values to affect any job.
+    [Category(J), DisplayName("NX Solver"), ReadOnly(true)]
+    public string Solver { get { return ThermalSolver; } set {} }
+    [Category(J), DisplayName("NX Analysis"), ReadOnly(true)]
+    public string Analysis { get { return "Thermal"; } set {} }
     public Settings()
     {
-        Promote = CutHoles = CutOutline = Mating = Perfect = true;
-        AssyHole = AssyBlend = 25;
+        AutoFem = false;
+        LargestMesh = AllFaces = Promote = CutHoles = CutOutline = Mating = Perfect = true;
+        AssyHole = 25;
+        HoleMode = HoleSelection.Closed;
         AssyText = .6;
-        AssyStep = 2;
+        AssyStep = 10;
         Exclusions = "insert, 인서트, hscs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
         Size = 20;
         Local = Mount = 12;
@@ -143,9 +164,8 @@ public class Settings
         Jac = .15;
         Warp = 5;
         Skew = 75;
-        Upper = Lower = Lines = Bodies = Angle = Sites = Runner = Viewer = "";
-        Solver = "NX NASTRAN";
-        Analysis = "Thermal";
+        KeepFaces = RemoveFaces = Upper = Lower = Lines = Bodies = Angle = Sites = Runner = Viewer = "";
+
         Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PanelLab");
     }
 #if PANEL_TESTS
@@ -156,9 +176,42 @@ public class Settings
                               Kx = 1.2,          Ky = .8,           Kz = 2.5,  Angle = "0" };
     }
 #endif
+    public static string HoleScopeLabel(HoleSelection mode)
+    {
+        switch (mode)
+        {
+            case HoleSelection.Closed: return "닫힌 홀 전체 (B-Spline·평면 포함)";
+            case HoleSelection.Through: return "원형 관통 홀";
+            case HoleSelection.AllDrills: return "원형 관통 홀 + 막힌 홀·측면 홀";
+            case HoleSelection.Fasteners: return "체결 표기·배열이 있는 관통 홀만";
+            default: throw new ArgumentOutOfRangeException("mode");
+        }
+    }
     public Settings Copy()
     {
         return (Settings)MemberwiseClone();
+    }
+    // Only the FEM tab owns mesh sizing. Keep the previous FEM choices
+    // when applying CAD settings, including when the manual line is disabled.
+    internal Settings WithIdealOptions(string exclusions,HoleSelection mode,string lines,bool allFaces,bool outline)
+    {
+        var updated=Copy();
+        updated.Exclusions=exclusions;
+        updated.HoleMode=mode;
+        updated.Lines=lines.Trim();
+        updated.AllFaces=allFaces;
+        updated.CutHoles=true;
+        updated.CutOutline=outline;
+        updated.AutoFem=false;
+        updated.CheckCad();
+        return updated;
+    }
+    // Legacy CutHoles is retained for settings compatibility only.
+    public Settings ForIdealization()
+    {
+        Settings copy = Copy();
+        copy.CutHoles = true;
+        return copy;
     }
     // Preserve dimensions and node topology, but never reuse thermal data in a mesh-only job.
     public Settings ForMesh()
@@ -207,6 +260,8 @@ public class Settings
     }
     public void CheckCad()
     {
+        if (!Enum.IsDefined(typeof(HoleSelection), HoleMode))
+            throw new Exception("홀 메우기 범위를 확인하세요.");
         foreach (var p in GetType().GetProperties().Where(t => t.PropertyType == typeof(string)))
             if (((string)p.GetValue(this, null) ?? "").IndexOfAny(new[] { '\r', '\n', '\0' }) >= 0)
                 throw new Exception("설정은 한 줄로 입력하십시오. " + p.Name);
@@ -217,8 +272,7 @@ public class Settings
                 if (double.IsNaN(n) || double.IsInfinity(n) || n < 0)
                     throw new Exception("유효하지 않은 수치: " + p.Name);
             }
-        if (Size <= 0 || MinSize <= 0 || Size < MinSize)
-            throw new Exception("메시 크기를 확인하십시오.");
+
     }
     public double Resistance()
     {
@@ -235,6 +289,8 @@ public class Settings
     internal void CheckGeometry(Design d, bool allowFullDepth)
     {
         CheckCad();
+        if (Size <= 0 || MinSize <= 0 || Size < MinSize)
+            throw new Exception("메시 크기를 확인하십시오.");
         d.f.Validate();
         if (new[] { d.f.h, d.upper, d.lower }.Any(v => Double.IsNaN(v) || Double.IsInfinity(v) || v < 0) ||
             (d.upper > 0) != (d.lower > 0))

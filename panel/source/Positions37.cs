@@ -6,118 +6,84 @@ namespace PanelCore
 {
 partial class Home
 {
+    WorkflowFooter idealFooter;
     void Meter37(int percent)
     {
-        int pct = Math.Min(100, Math.Max(0, percent));
-        activity37.Width = meter37.Width * pct / 100;
-        meter37.Visible = percent >= 0;
-        percent37.Text = percent >= 0 ? pct + "%" : "";
-        notice.Width = desk.Width - (percent >= 0 ? 502 : 276);
+        idealFooter.SetProgress(busy ? Math.Min(99,percent) : percent);
     }
-    void Filter37(int group)
+}
+
+// Identical layout for the three tabs. All dimensions use the original
+// idealization footer, including its right-hand command slot.
+internal sealed class WorkflowFooter : Panel
+{
+    internal const int BarHeight=47;
+    const AnchorStyles RightTop=AnchorStyles.Right|AnchorStyles.Top;
+    internal readonly Label State, Detail;
+    internal readonly Button Command;
+    readonly Label percent,done;
+    readonly Panel track,fill;
+    int value=-1;
+    internal WorkflowFooter(Control host,Action action,bool journal=false)
     {
-        if (scene == null)
-            return;
-        group37 = group37 == group ? 0 : group;
-        camera.Group = group37;
-        markers.Checked = true;
-        RefreshMarks37();
-        camera.Fit(scene);
+        BackColor=Color.White;
+        int w=host.ClientSize.Width;
+        SetBounds(0,host.ClientSize.Height-BarHeight,w,BarHeight);
+        Anchor=AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
+        host.Controls.Add(this);
+        State=Home.L(this,"준비",16,6,127,34,Home.Ft(9.5f,true),Home.Teal);
+        Detail=Home.L(this,"",148,6,w-502,34,Home.Ft(9),Home.Muted);
+        Detail.UseMnemonic=false;
+        Detail.Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right;
+        track=new Panel{Bounds=new Rectangle(w-344,19,168,8),Anchor=RightTop,BackColor=Home.Line};
+        fill=new Panel{Bounds=new Rectangle(0,0,0,8),BackColor=Home.Teal};
+        Controls.Add(track);
+        track.Controls.Add(fill);
+        percent=Home.L(this,"",w-170,6,58,34,Home.Ft(9,true),Home.Teal);
+        percent.Anchor=RightTop;
+        percent.TextAlign=ContentAlignment.MiddleCenter;
+        Command=Home.B(this,journal?"실행 기록":"중지",w-108,8,96,action,null,30);
+        Command.Anchor=RightTop;
+        Command.Visible=journal;
+        done=Home.DoneBadge(this,w-108,8,96,30);
+        done.Anchor=RightTop;
+        SetProgress(-1);
     }
-    void RefreshMarks37()
+    internal void SetProgress(int pc)
     {
-        syncing = true;
-        positions.BeginUpdate();
-        try
-        {
-            positions.Items.Clear();
-            shownMarks.Clear();
-            int[] counts = new int[4];
-            int total = 0;
-            if (scene != null)
-            {
-                for (int i = 0; i < scene.Marks.Length; i++)
-                {
-                    int group = View37.Category(scene.Marks[i].Kind);
-                    counts[group - 1]++;
-                    if (group37 != 0 && group37 != group)
-                        continue;
-                    total++;
-                    if (shownMarks.Count < 5000)
-                        shownMarks.Add(i);
-                }
-            }
-            var values = scene == null ? new int[4]
-                                       : new[] { scene.Item.Holes, scene.Item.Blends, scene.Item.Texts, scene.Levels };
-            for (int i = 0; i < 4; i++)
-            {
-                var b = filters37[i];
-                b.Enabled = scene != null && counts[i] > 0;
-                var color = View37.CategoryColor(i + 1);
-                bool selected = i + 1 == group37;
-                b.BackColor = selected ? color : Color.White;
-                b.ForeColor = selected ? Color.White : color;
-                b.FlatAppearance.BorderColor = selected ? color : Line;
-                b.Text = categories37[i] + "   " + (scene == null ? "—" : values[i].ToString());
-                deskTips.SetToolTip(b, categories37[i] + "   ·   " + counts[i] +
-                                           "개 위치 (실패 및 취소 포함)   ·   다시 누르면 전체 표시");
-            }
-            positions.Items.Add(scene == null ? "변경 위치"
-                                              : (group37 == 0 ? "전체 위치" : categories37[group37 - 1] + " 위치") +
-                                                    "   ·   " + total + "개");
-            foreach (int index in shownMarks)
-                positions.Items.Add((index + 1) + "    " + scene.Marks[index]);
-            positions.SelectedIndex = 0;
-            positions.Enabled = shownMarks.Count > 0;
-        }
-        finally
-        {
-            positions.EndUpdate();
-            syncing = false;
-        }
-        ShowPosition37();
+        value=Math.Max(-1,Math.Min(100,pc));
+        fill.Width=track.Width*Math.Max(0,value)/100;
+        track.Visible=value>=0;
+        percent.Text=value<0?"":value+"%";
+        Detail.Width=Math.Max(0,ClientSize.Width-(value<0?276:502));
     }
-    void ShowPosition37()
+    internal void Begin(string title,bool canStop=true)
     {
-        int idx = positions.SelectedIndex - 1;
-        previousMark.Enabled = idx >= 0;
-        nextMark.Enabled = idx + 1 < shownMarks.Count;
-        string help = "왼쪽 드래그 회전    ·    오른쪽 이동    ·    휠 확대";
-        if (idx >= 0 && scene != null && idx < shownMarks.Count)
-        {
-            var m = scene.Marks[shownMarks[idx]];
-            help = String.Format("X  {0:0.##}     Y  {1:0.##}     Z  {2:0.##}   mm", m.X, m.Y, m.Z);
-        }
-        selection37.Text = help;
-        deskTips.SetToolTip(selection37, help);
+        State.Text=title;
+        State.ForeColor=Home.Teal;
+        done.Visible=false;
+        Command.Visible=Command.Enabled=canStop;
+        SetProgress(0);
     }
-    void PickMark37(int index)
+    internal void Advance(int index,int count,int pc)
     {
-        if (scene == null || index < 0 || index >= scene.Marks.Length)
-            return;
-        int found = shownMarks.IndexOf(index);
-        if (found < 0)
-        {
-            shownMarks.Add(index);
-            positions.Items.Add((index + 1) + "    " + scene.Marks[index]);
-            found = shownMarks.Count - 1;
-        }
-        positions.SelectedIndex = found + 1;
+        SetProgress(Batch(value,index,count,pc));
     }
-    void MarkSelected37()
+    // Stage-weighted progress is not an elapsed-time forecast. Ignore
+    // regressions on NX retries and reserve 100 for successful readback.
+    internal static int Batch(int previous,int index,int count,int pc)
     {
-        if (scene == null)
-            return;
-        int row = positions.SelectedIndex - 1;
-        if (row < 0)
-            camera.Fit(scene);
-        else if (row < shownMarks.Count)
-        {
-            markers.Checked = true;
-            int ix = shownMarks[row];
-            camera.FocusMark(scene.Marks[ix], ix);
-        }
-        ShowPosition37();
+        if(count<1 || index<0 || index>=count)throw new ArgumentOutOfRangeException();
+        int step=(int)((100L*index+Math.Max(0,Math.Min(100,pc)))/count);
+        return Math.Min(99,Math.Max(previous,step));
+    }
+    internal void End(string title,bool success=false,bool warning=false)
+    {
+        Command.Enabled=Command.Visible=false;
+        done.Visible=success;
+        State.Text=title;
+        State.ForeColor=warning?Color.Firebrick:Home.Teal;
+        SetProgress(success?100:-1);
     }
 }
 }

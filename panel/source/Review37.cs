@@ -10,6 +10,14 @@ class Record37
 {
     public int Id, Holes, Blends, Texts, Flags;
     public string Prefix, Name, Message, Status, Source;
+    internal string OriginalPrefix;
+    internal Record37 WithOriginal(Record37 original)
+    {
+        var copy=(Record37)MemberwiseClone();
+        copy.OriginalPrefix=original.Prefix;
+        copy.Flags|=1;
+        return copy;
+    }
     public string Label
     {
         get {
@@ -22,7 +30,7 @@ class Record37
             case "partial":
                 return "일부 처리";
             case "preview":
-                return "미리보기";
+                return "";
             case "unchanged":
                 return "변경 없음";
             case "error":
@@ -34,24 +42,62 @@ class Record37
             case "empty":
                 return "빈 부품";
             case "container":
-                return "조립품";
+                return (Message ?? "").StartsWith("미선택",StringComparison.Ordinal) ? "미선택" : "조립품";
             case "missing":
                 return "파일 누락";
             case "pending":
                 return "대기";
             default:
-                return Status;
+                return PartRow37.DisplayStatus(Status);
             }
         }
     }
     public override string ToString()
     {
-        return Id + "    " + Name + "   ·   " + Label;
+        return Id + "    " + Name + (Label.Length==0 ? "" : "   ·   " + Label);
     }
 }
 
 // Read only complete LF-terminated records. Working and final rows with the
 // same number refer to one part. A writer never overwrites published buffers.
+// Per-input references to the most recent scan. No geometry arrays, output
+// paths or FEM permissions are retained here. The full source path is stable
+// when a subset run renumbers the review entries or omits a sibling.
+sealed class SourceViews37
+{
+    readonly Dictionary<string,Record37> parts = new Dictionary<string,Record37>(StringComparer.OrdinalIgnoreCase);
+    internal void Refresh(string path, Action<string> log)
+    {
+        parts.Clear();
+        if (!File.Exists(path)) return;
+        try
+        {
+            var scan = new Index37(path);
+            scan.Refresh();
+            if (!scan.Preview) return;
+            foreach (var part in scan.Parts)
+            {
+                if ((part.Flags & 1)==0 || String.IsNullOrEmpty(part.Source)) continue;
+                parts[part.Source] = new Record37 { Id=part.Id, Source=part.Source, Name=part.Name,
+                    Prefix=part.Prefix, Status="preview", Message="", Flags=1 };
+            }
+        }
+        catch (Exception ex) { log("원본 형상 목록 확인 필요 · "+ex.Message); }
+    }
+    internal Record37 Resolve(PartRow37 row, Record37 current)
+    {
+        string source=row.Prototype.Source;
+        if (String.IsNullOrEmpty(source)) return null;
+        if (current!=null && !String.Equals(current.Source,source,StringComparison.OrdinalIgnoreCase))
+            current=null;
+        if (current!=null && (current.Flags&1)!=0 && File.Exists(current.Prefix+".a")) return current;
+        Record37 original;
+        if (!parts.TryGetValue(source,out original) || !File.Exists(original.Prefix+".a")) return current;
+        if (current==null || (current.Status=="container" && (current.Flags&6)==0)) return original;
+        return current.WithOriginal(original);
+    }
+}
+
 class Index37
 {
     public readonly string FileName;
@@ -203,16 +249,18 @@ class Scene37
             Marks = changes;
         }
     }
-    public Scene37(Record37 rec, bool preview, Scene37 previous)
+    public Scene37(Record37 rec, bool preview, Scene37 previous, bool loadMarks = true)
     {
         Item = rec;
         int flags = rec.Flags;
         try
         {
             if ((flags & 1) != 0)
-                Before = previous != null && previous.Item.Prefix == rec.Prefix && previous.Before != null
-                             ? previous.Before
-                             : Surface(rec.Prefix + ".a");
+            {
+                string source = rec.OriginalPrefix ?? rec.Prefix;
+                Before = previous != null && (previous.Item.OriginalPrefix ?? previous.Item.Prefix)==source && previous.Before!=null
+                             ? previous.Before : Surface(source + ".a");
+            }
         }
         catch (Exception e)
         {
@@ -234,7 +282,7 @@ class Scene37
         }
         try
         {
-            if ((flags & 8) != 0)
+            if (loadMarks && (flags & 8) != 0)
                 Positions(rec.Prefix + (rec.Status == "working" ? ".d" : ".c"));
         }
         catch (Exception e)

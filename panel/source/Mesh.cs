@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 namespace PanelCore
 {
-public class Net
+public partial class Net
 {
     public Design g;
     public Settings s;
@@ -17,6 +17,10 @@ public class Net
     public double min = 1e100, maxAR, maxHex, minJac = 1, skew, area;
     public int shared;
     public double[] nodalArea;
+    // Actual in-plane dimensions in mm, independent of the requested seed.
+    public double[] ZoneMaxEdges { get; private set; }
+    public double MaximumEdge { get; private set; }
+    public double AreaEquivalent { get { return quads.Count == 0 ? 0 : Math.Sqrt(area / quads.Count); } }
     public int Add(P p)
     {
         int i;
@@ -48,59 +52,207 @@ public class Net
                 v = Math.Min(v, s.Local + r[i].Distance(p) * (s.Growth - 1));
         return v;
     }
-    public bool Mapped()
+    // Keep each CAD chord intact. One seed count is shared by both directions
+    // of an interface, even if it represents only part of a logical side.
+    class SpanSeed
     {
-        if (g.zones.Any(
-                r => r.Count != 1 || r[0].Count != 4 ||
-                     Enumerable.Range(0, 4).Any(i => (r[0][i] - r[0].At(i - 1)).Det(r[0].At(i + 1) - r[0][i]) < 1e-7)))
-            return false;
-        var seeds = new Dictionary<string, int>();
-        var groups = new List<string[]>();
-        foreach (Region r in g.zones)
+        public P a, b;
+        public int n;
+        public double length;
+        public double[] parameters = null;
+        public P At(int k)
         {
-            Ring a = r[0];
-            string[] e = new string[4];
-            groups.Add(e);
-            for (int i = 0; i < 4; i++)
+            if (k == 0) return a;
+            if (k == n) return b;
+            return a + (b - a) * (parameters == null ? k / (double)n : parameters[k]);
+        }
+    }
+    class Side
+    {
+        public List<SpanSeed> spans = new List<SpanSeed>();
+        public List<bool> forward = new List<bool>();
+        public int Count { get { return spans.Sum(e => e.n); } }
+        public void Include(P a, P b, double size, Dictionary<string, SpanSeed> table)
+        {
+            string key = Edge(a, b);
+            SpanSeed e;
+            if (!table.TryGetValue(key, out e))
             {
-                P u = a[i], v = a.At(i + 1);
-                string k = e[i] = Edge(u, v);
-                double size = sites.Count > 0 ? Math.Min(s.Mount, s.Size) : s.Size;
-                if (g.zones.Count > 1)
-                    size = Math.Min(size, s.Local);
-                int n = Math.Max(1, (int)Math.Ceiling((u - v).Len / size - 1e-8));
-                seeds[k] = n;
+                double length = (b - a).Len;
+                if (a.Key == b.Key || length / size > 500000)
+                    throw new Exception("분할 경계 시드 수 또는 길이 오류");
+                e = new SpanSeed { a = a, b = b, length = length,
+                                   n = Math.Max(1, (int)Math.Ceiling(length / size - 1e-8)) };
+                table.Add(key, e);
+            }
+            spans.Add(e);
+            forward.Add(a.Key == e.a.Key);
+        }
+        public void Raise(int count)
+        {
+            // Allocate by length, preserving counts already imposed by a
+            // neighbour. The most densely seeded segments set lower bounds.
+            double length = spans.Sum(e => e.length);
+            foreach (SpanSeed e in spans.OrderBy(e => e.length / e.n))
+            {
+                e.n = Math.Max(e.n, (int)Math.Round(count * e.length / length));
+                count -= e.n;
+                length -= e.length;
             }
         }
-        bool more = true;
-        while (more)
+        public P[] Points()
         {
-            more = false;
-            foreach (string[] e in groups)
+            P[] a = new P[Count + 1];
+            int offset = 0;
+            for (int i = 0; i < spans.Count; i++)
+            {
+                var e = spans[i];
+                for (int k = 0; k <= e.n; k++)
+                    a[offset + k] = e.At(forward[i] ? k : e.n - k);
+                offset += e.n;
+            }
+            return a;
+        }
+    }
+    // Restrict point-to-segment checks to vertices in the shorter sorted
+    // interval. A dense arc elsewhere on the panel should not be scanned
+    // in full for every linear side.
+    class Breakpoints
+    {
+        readonly P[] x, y;
+        public Breakpoints(IEnumerable<Ring> rings)
+        {
+            var a = rings.SelectMany(r => r).GroupBy(p => p.Key).Select(h => h.First()).ToArray();
+            x = a.OrderBy(p => p.x).ToArray();
+            y = a.OrderBy(p => p.y).ToArray();
+        }
+        static int Lower(P[] a, bool useX, double value)
+        {
+            int lo = 0, hi = a.Length;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) / 2;
+                if ((useX ? a[mid].x : a[mid].y) < value) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
+        public IEnumerable<P> Inside(P u, P v)
+        {
+            const double eps = 1e-6;
+            int i = Lower(x, true, Math.Min(u.x, v.x) - eps), j = Lower(x, true, Math.Max(u.x, v.x) + eps);
+            int k = Lower(y, false, Math.Min(u.y, v.y) - eps), l = Lower(y, false, Math.Max(u.y, v.y) + eps);
+            P[] a = x;
+            if (l - k < j - i) { a = y; i = k; j = l; }
+            for (; i < j; i++)
+            {
+                P p = a[i];
+                if (p.Dist(u, v) < eps && (p-u).Len > eps && (p-v).Len > eps)
+                    yield return p;
+            }
+        }
+    }
+    public bool Mapped()
+    {
+        double size = sites.Count > 0 ? Math.Min(s.Mount, s.Size) : s.Size;
+        if (g.zones.Count > 1) size = Math.Min(size, s.Local);
+        var groups = SeedSides(size);
+        if (groups == null || !MatchSides(groups)) return false;
+        EmitMapped(groups);
+        return true;
+    }
+    List<Side[]> SeedSides(double size)
+    {
+        var loops = new List<Ring>();
+        var corners = new List<List<int>>();
+        foreach (Region r in g.zones)
+        {
+            if (r.Count != 1) return null;
+            Ring a = r[0];
+            List<int> k = Cut.Corners(a);
+            if (k.Count != 4 || k.Any(i => (a[i] - a.At(i - 1)).Det(a.At(i + 1) - a[i]) <= 1e-10))
+                return null;
+            loops.Add(a);
+            corners.Add(k);
+        }
+        var points = new Breakpoints(loops);
+        var table = new Dictionary<string, SpanSeed>();
+        var groups = new List<Side[]>();
+        for (int z = 0; z < loops.Count; z++)
+        {
+            Ring a = loops[z];
+            var k = corners[z];
+            Side[] sides = new Side[4];
+            for (int i = 0; i < 4; i++)
+            {
+                var side = sides[i] = new Side();
+                for (int j = k[i]; j != k[(i + 1) % 4]; j = (j + 1) % a.Count)
+                {
+                    P u = a[j], v = a.At(j + 1), d = v - u;
+                    // NX can trim a long straight side into two neighbours.
+                    // Reinsert their seam endpoints after logical simplification.
+                    P from = u;
+                    foreach (P q in points.Inside(u, v).OrderBy(p => (p - u).Dot(d)))
+                    {
+                        side.Include(from, q, size, table);
+                        from = q;
+                    }
+                    side.Include(from, v, size, table);
+                }
+            }
+            groups.Add(sides);
+        }
+        return groups;
+    }
+    static bool MatchSides(List<Side[]> groups)
+    {
+        // Seed propagation is monotone; incompatible cyclic T-junctions
+        // must go through the conforming fallback instead of looping.
+        for (int pass = 0; ; pass++)
+        {
+            bool changed = false;
+            foreach (Side[] sides in groups)
                 for (int i = 0; i < 2; i++)
                 {
-                    int n = seeds[e[i]], m = seeds[e[i + 2]];
-                    if (n != m)
-                    {
-                        seeds[e[i]] = seeds[e[i + 2]] = Math.Max(n, m);
-                        more = true;
-                    }
+                    Side a = sides[i], b = sides[i + 2];
+                    int n = a.Count, m = b.Count;
+                    if (Math.Max(n, m) > 500000) return false;
+                    if (n == m) continue;
+                    if (n < m) a.Raise(m);
+                    else b.Raise(n);
+                    changed = true;
                 }
+            if (!changed) break;
+            if (pass > 2 * groups.Count + 8) return false;
         }
+        return groups.Sum(sides => (long)sides[0].Count * sides[1].Count) <= 500000;
+    }
+    void EmitMapped(List<Side[]> groups)
+    {
         for (zone = 0; zone < groups.Count; zone++)
         {
-            Ring a = g.zones[zone][0];
-            int n = seeds[groups[zone][0]], m = seeds[groups[zone][1]];
+            Side[] sides = groups[zone];
+            P[] bottom = sides[0].Points(), right = sides[1].Points(),
+                top = sides[2].Points(), left = sides[3].Points();
+            int n = bottom.Length - 1, m = right.Length - 1;
+            // Coons interpolation reproduces all four boundary polylines.
+            // Return shared samples directly to avoid rounding at seams.
             Func<int, int, P> at = (i, j) =>
             {
+                if (j == 0) return bottom[i];
+                if (j == m) return top[n - i];
+                if (i == 0) return left[m - j];
+                if (i == n) return right[j];
                 double u = i / (double)n, v = j / (double)m;
-                return (a[0] * (1 - u) + a[1] * u) * (1 - v) + (a[3] * (1 - u) + a[2] * u) * v;
+                P basePoint = (bottom[0] * (1 - u) + bottom[n] * u) * (1 - v) +
+                              (top[n] * (1 - u) + top[0] * u) * v;
+                return bottom[i] * (1 - v) + top[n - i] * v +
+                       left[m - j] * (1 - u) + right[j] * u - basePoint;
             };
             for (int j = 0; j < m; j++)
                 for (int i = 0; i < n; i++)
                     Q(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
         }
-        return true;
     }
     struct Tri
     {
@@ -274,7 +426,7 @@ public class Net
         }
     }
     public string method = "";
-    public static Net Build(Design d, Settings input, Action<string> log, bool meshOnly = false)
+    static Settings CheckInput(Design d, Settings input, Action<string> log, bool meshOnly)
     {
         Settings s = meshOnly ? input.ForMesh() : input.Copy();
         if (meshOnly)
@@ -285,12 +437,26 @@ public class Net
         }
         else
             s.Check(d);
+        return s;
+    }
+    static Net NewMesh(Design d, Settings s)
+    {
+        Net n = new Net { g = d, s = s };
+        foreach (string token in (s.Sites ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
+            n.sites.Add(P.Parse(token));
+        return n;
+    }
+    public static Net Build(Design d, Settings input, Action<string> log, bool meshOnly = false)
+    {
+        return BuildChecked(d, CheckInput(d, input, log, meshOnly), log);
+    }
+    static Net BuildChecked(Design d, Settings s, Action<string> log)
+    {
         Exception last = null;
+        string mappedFailure = "";
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            Net n = new Net { g = d, s = s };
-            foreach (string token in (s.Sites ?? "").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
-                n.sites.Add(P.Parse(token));
+            Net n = NewMesh(d, s);
             try
             {
                 if (attempt == 0 && n.Mapped())
@@ -307,10 +473,11 @@ public class Net
             catch (Exception ex)
             {
                 last = ex;
+                if (n.method == "Mapped") mappedFailure = "Mapped · " + ex.Message + Environment.NewLine;
                 log("Seed " + (attempt + 1) + " / " + ex.Message);
             }
         }
-        throw new Exception("QUAD / HEXA 실패. 승인 CAD 변경 없이 중단. " + last.Message);
+        throw new Exception("QUAD / HEXA 실패. 승인 CAD 변경 없이 중단. " + mappedFailure + last.Message);
     }
     public int N
     {
@@ -374,6 +541,7 @@ public class Net
         };
         double dz = s.Core / L;
         nodalArea = new double[N];
+        ZoneMaxEdges = new double[g.zones.Count];
         double[] surf = new double[g.zones.Count];
         for (int k = 0; k < quads.Count; k++)
         {
@@ -385,7 +553,7 @@ public class Net
                 P a = pts[v] - pts[u], b = pts[q[(j + 3) % 4]] - pts[u];
                 double len = a.Len, det = a.Det(b);
                 qa += det * .25;
-                if (det <= 1e-10)
+                if (Double.IsNaN(det) || Double.IsInfinity(det) || det <= 1e-10)
                     throw new Exception("음의 체적 / QUAD " + (k + 1) + " @ " + pts[u]);
                 double jac = det / (len * b.Len);
                 jmin = Math.Min(jmin, jac);
@@ -397,6 +565,9 @@ public class Net
                 {
                     if (other < 0)
                         throw new Exception("비다양체 모서리 " + pts[u]);
+                    int[] neighbour = quads[other];
+                    if (neighbour[(Array.IndexOf(neighbour, v) + 1) % 4] != u)
+                        throw new Exception("동일 방향으로 겹친 요소 경계 " + pts[u]);
                     parent[root(k)] = root(other);
                     if (owner[k] != owner[other])
                         shared++;
@@ -407,6 +578,8 @@ public class Net
             }
             area += qa;
             surf[owner[k]] += qa;
+            ZoneMaxEdges[owner[k]] = Math.Max(ZoneMaxEdges[owner[k]], longest);
+            MaximumEdge = Math.Max(MaximumEdge, longest);
             for (int j = 0; j < 4; j++)
             {
                 P u = pts[q[j]], v = pts[q[(j + 1) % 4]], w = pts[q[(j + 3) % 4]];
@@ -422,11 +595,20 @@ public class Net
             skew = Math.Max(skew, sk);
             if (min < s.MinSize - 1e-7 || ar > s.QuadAR + 1e-7 || hr > s.HexAR + 1e-7 || sk > s.Skew + 1e-7 ||
                 jmin < s.Jac - 1e-7)
+            {
+                string hint = "";
+                if (dz / shortest > s.HexAR + 1e-7)
+                {
+                    double needed = Math.Ceiling(s.Core / (s.HexAR * shortest));
+                    if (needed <= 200 && s.Core / needed >= s.MinSize)
+                        hint = " · 이 요소의 두께 방향 층 수는 최소 " + needed + "개가 필요합니다.";
+                }
                 throw new Exception(String.Format("{0} Q{1} @ {2}  min={3:F3} AR={4:F2}/{5:F2} J={6:F3} Skew={7:F2}",
-                                                  g.zones[owner[k]].id, k + 1, pts[q[0]], min, ar, hr, jmin, sk));
+                                                  g.zones[owner[k]].id, k + 1, pts[q[0]], min, ar, hr, jmin, sk) + hint);
+            }
         }
         for (int j = 0; j < surf.Length; j++)
-            if (Math.Abs(surf[j] - g.zones[j].Area) > 1e-6 * g.zones[j].Area)
+            if (surf[j] <= 0 || Math.Abs(surf[j] - g.zones[j].Area) > 1e-6 * g.zones[j].Area)
                 throw new Exception("영역 면적 불일치 " + g.zones[j].id);
         if (parent.Any(i => root(i) != root(0)) || nodalArea.Any(a => a <= 0))
             throw new Exception("분리된 영역 또는 고립 노드 발견");

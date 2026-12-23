@@ -14,6 +14,40 @@ namespace PanelCore
 {
 public class Job
 {
+    public string HiddenParts = "";
+    // A 0.18 comparison can contain just the first loaded component.
+    // Preserve the approved result, but refresh its inventory on re-import.
+    internal const int CurrentInventory = 25;
+    public string TreeLedger = "";
+    internal string InventoryHash = "";
+    internal SourceViews37 SourceViews = new SourceViews37();
+    internal string SingleResult = "";
+    public List<PartResult37> StoredParts = new List<PartResult37>();
+    public List<string> RestoredSources = new List<string>();
+    internal Job PanelCopy()
+    {
+        var copy = (Job)MemberwiseClone();
+        copy.SourceViews = new SourceViews37();
+        copy.GeneratedPanels = new List<Job>();
+        copy.StoredParts = new List<PartResult37>();
+        copy.RestoredSources = new List<string>();
+        copy.History = copy.HiddenParts = copy.TreeLedger = "";
+        return copy;
+    }
+    public int InventoryRevision;
+    internal bool NeedsScan37()
+    {
+        return !Direct && (!File.Exists(Comparison) || InventoryRevision < CurrentInventory &&
+            (Directory.Exists(AssemblyOutput) || String.Equals(Path.GetFileName(Review),
+                    "summary.csv",StringComparison.OrdinalIgnoreCase)));
+    }
+    internal string PreferredReview37()
+    {
+        if (!Direct && InventoryRevision>=CurrentInventory && File.Exists(LastPreview) && File.Exists(PreviewReport) &&
+            String.Equals(Path.GetFileName(PreviewReport),"summary.csv",StringComparison.OrdinalIgnoreCase))
+            return LastPreview;
+        return File.Exists(Comparison) ? Comparison : LastPreview;
+    }
     public string FemHash = "";
     public string Id = Guid.NewGuid().ToString("N"), Source = "", Ideal = "", Hash = "", Approval = "", ApprovedAt = "",
                   ApprovedBy = "", Status = "Pending", Result = "", Folder = "", Review = "", Cad = "", Fem = "",
@@ -21,7 +55,10 @@ public class Job
                   MasterHash = "", LastCheck = "", Boundary = "";
     public string Comparison = "", LastPreview = "", PreviewReport = "";
     public bool Direct;
-    public string QuickGeometry = "", AssemblyOutput = "", OriginalFolder = "";
+    internal bool PartialCad;
+    public List<Job> GeneratedPanels = new List<Job>();
+    public string MatingState = "";
+    public string QuickGeometry = "", AssemblyOutput = "", OriginalFolder = "", LastFemFolder = "";
     public bool HasQuickMesh
     {
         get { return CanGenerate && !String.IsNullOrEmpty(QuickGeometry) && File.Exists(Fem); }
@@ -29,10 +66,11 @@ public class Job
     public bool CanGenerate
     {
         get { return Status != "Rejected" && Status != "Rework" && Result != "CAD 실패" &&
-                     !String.IsNullOrEmpty(Hash) && File.Exists(Ideal); }
+                     !String.IsNullOrEmpty(Hash) && File.Exists(Ideal) && !File.Exists(Ideal+".panel-cad-only"); }
     }
     internal void CheckInput(string version)
     {
+        ResultPaths.CheckModel(Ideal);
         if (!CanGenerate || version != Hash || Version(Ideal) != version)
             throw new Exception("현재 I_PRT를 확인하세요. 파일이 변경됐다면 다시 불러오세요.");
         if (MasterHash.Length > 0 && Version(Source) != MasterHash)
@@ -69,9 +107,11 @@ public class Job
     }
     public void Reset(string state, string text)
     {
+        PartResults37.Sync(this);
         Approval = ApprovedAt = ApprovedBy = Bind = "";
         Status = state;
-        Fem = Report = FemHash = QuickGeometry = AssemblyOutput = "";
+        GeneratedPanels.Clear();
+        Fem = Report = FemHash = QuickGeometry = AssemblyOutput = MatingState = LastFemFolder = "";
         Record(text);
     }
     public void Attach(string path)
@@ -144,6 +184,7 @@ public class Job
             throw new Exception("I_PRT 버전을 다시 확인하십시오.");
         if (MasterHash.Length > 0 && Version(Source) != MasterHash)
             throw new Exception("원본 참조가 변경되었습니다. 재작업이 필요합니다.");
+        if (File.Exists(Ideal+".panel-cad-only")) throw new InvalidDataException("CAD 보존본 · "+File.ReadAllText(Ideal+".panel-cad-only"));
         if (Result == "CAD 실패")
             throw new Exception("실패한 재작업은 재실행하거나 검토할 I_PRT를 불러오십시오.");
         Approval = Hash;
@@ -175,6 +216,7 @@ public class Job
 }
 public class DataStore
 {
+    public int PanelRevision = 41;
     public List<Job> Jobs = new List<Job>();
     public Settings Config = new Settings();
     public static string PathName =
@@ -183,10 +225,30 @@ public class DataStore
     {
         if (!File.Exists(PathName))
             return new DataStore();
-        using (var r = File.OpenRead(PathName)) return (DataStore) new XmlSerializer(typeof(DataStore)).Deserialize(r);
+        // Apply the requested limit once to old factory settings and old disabled jobs.
+        string xml = File.ReadAllText(PathName, Encoding.UTF8);
+        using (var r = new StringReader(xml))
+        {
+            var store = (DataStore)new XmlSerializer(typeof(DataStore)).Deserialize(r);
+            bool legacy = xml.IndexOf("<PanelRevision>", StringComparison.Ordinal) < 0;
+            // 0.29 unifies the step threshold at 10 mm once on upgrade.
+            // Later explicit edits (including 0 for off) are persisted.
+            if (legacy || store.PanelRevision < 29) store.Config.AssyStep = 10;
+            // 0.17 saved the restrictive round-hole scope even when the user
+            // never opened settings. Upgrade once without resetting face masks or size.
+            if (store.PanelRevision < 18) store.Config.HoleMode = HoleSelection.Closed;
+            if (store.PanelRevision < 25)
+                foreach (var job in store.Jobs)
+                    if (!job.Direct && job.StoredParts.Count==0) PartResults37.TryCapture(job,delegate {});
+            // Existing jobs predate the separate, selection-based native FEM window.
+            if (legacy || store.PanelRevision < 27) store.Config.AutoFem = false;
+            store.PanelRevision = Math.Max(41, store.PanelRevision);
+            return store;
+        }
     }
     public void Save()
     {
+        if(ResultPaths.Active)return;
         Directory.CreateDirectory(Path.GetDirectoryName(PathName));
         string temp = PathName + "." + Guid.NewGuid().ToString("N") + ".tmp";
         using (var s = File.Create(temp)) new XmlSerializer(typeof(DataStore)).Serialize(s, this);
@@ -249,7 +311,7 @@ public partial class Flow
         using (var r = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream(name),
                                         Encoding.UTF8)) return r.ReadToEnd();
     }
-    public static string InstallJournal(string path, string act)
+    public static string InstallJournal(string path, string act, bool sweep = false)
     {
         if (act == "assyscan" || act == "assy")
         {
@@ -260,13 +322,203 @@ public partial class Flow
                 input.CopyTo(dest);
             if (!Job.Version(py).StartsWith(AssyHash, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("NX ASSY 3.7.7 원본 저널 확인 실패");
+            string source = File.ReadAllText(py, Encoding.UTF8);
+            string installed = PanelJournalSource(source);
+            File.WriteAllText(py, installed, new UTF8Encoding(false));
             return py;
         }
+        // Give run_journal a single self-contained source file per NX process.
+        if (act=="afm" || act=="afmcheck")
+        {
+            var journal=Path.Combine(path,"panel_"+act+".vb");
+            var text=Journal("PanelAssembly.vb").Replace("__ACTION__",act)
+                .Replace("__PANEL_RUN_DIRECTORY__",path.Replace("\"","\"\""));
+            File.WriteAllText(journal,text,Encoding.UTF8);
+            return journal;
+        }
+        if (act=="nullcoat")
+        {
+            string vb=Path.Combine(path,"panel_nullcoat.vb");
+            string text=Journal("PanelNullShell.vb").Replace("__PANEL_RUN_DIRECTORY__",path.Replace("\"","\"\""));
+            File.WriteAllText(vb,text,Encoding.UTF8);
+            return vb;
+        }
         string src = Path.Combine(path, "panel_" + act + ".cs");
-        File.WriteAllText(
-            src, Journal("PanelJournal.cs").Replace("__PANEL_RUN_DIRECTORY__", path.Replace("\"", "\"\"")).Replace("__ACTION__", act),
-            Encoding.UTF8);
+        // Geometry-only NX runs do not compile or import CAE APIs.
+        // A caller cannot select a second meshing path by omitting the legacy flag.
+        string symbols = act=="coat" || act=="coatcheck" ? "#define PANEL_NATIVE\r\n#define PANEL_LAYERS\r\n#define PANEL_FEM\r\n#define PANEL_SWEEP\r\n" : act == "fem" || act == "verify"
+            ? "#define PANEL_FEM\r\n#define PANEL_SWEEP\r\n" : "";
+        bool layers=act=="coat" || act=="coatcheck";
+        string sourceCode=symbols+Journal("PanelJournal.cs")
+            .Replace("// __PANEL_COAT_BODY__",layers?Journal("PanelCoat.txt"):"")
+            .Replace("__ACTION__",act)
+            .Replace("__PANEL_RUN_DIRECTORY__",path.Replace("\"","\"\""));
+
+        File.WriteAllText(src,sourceCode,Encoding.UTF8);
         return src;
+    }
+    static string CatalogInstallRoot(string runner)
+    {
+        string bin=Path.GetDirectoryName(Path.GetFullPath(runner));
+        string leaf=Path.GetFileName(bin);
+        if(String.Equals(leaf,"NXBIN",StringComparison.OrdinalIgnoreCase)||
+           String.Equals(leaf,"UGII",StringComparison.OrdinalIgnoreCase))bin=Path.GetDirectoryName(bin);
+        return bin;
+    }
+    static bool CatalogLocalPath(string path)
+    {
+        // Reject directory junctions and file links, including links in a known path.
+        try
+        {
+            for(string p=path;p!=null;p=Path.GetDirectoryName(p))
+                if((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)return false;
+            return true;
+        }
+        catch(IOException){return false;}
+        catch(UnauthorizedAccessException){return false;}
+    }
+    static string[] CatalogChildren(string folder)
+    {
+        try{return Directory.GetFileSystemEntries(folder).OrderBy(p=>p,StringComparer.OrdinalIgnoreCase).ToArray();}
+        catch(IOException){return new string[0];}
+        catch(UnauthorizedAccessException){return new string[0];}
+    }
+    IEnumerable<string> OpticalCatalogs(string runner)
+    {
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var roots=new List<string>();
+        foreach(string value in new[]{CatalogInstallRoot(runner),Environment.GetEnvironmentVariable("UGII_BASE_DIR")})
+        {
+            if(String.IsNullOrWhiteSpace(value))continue;
+            string root=value.Trim().Trim('"');
+            if(!Path.IsPathRooted(root)||!Directory.Exists(root))continue;
+            root=Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar);
+            if(root.Length==0||root.Length<=Path.GetPathRoot(root).Length||!CatalogLocalPath(root)||!seen.Add(root))continue;
+            roots.Add(root);
+            string exact=Path.Combine(root,"NXCAE_extras","tmg","if","catalogs","optical_prop.xml");
+            if(File.Exists(exact)&&CatalogLocalPath(exact)&&seen.Add(exact))yield return exact;
+        }
+        // Only traverse NX thermal application trees. The queue is bounded per
+        // installation so an unrelated or oversized subtree cannot expand the search.
+        foreach(string root in roots)
+        {
+            var queue=new Queue<Tuple<string,int>>();
+            foreach(string dir in CatalogChildren(root))
+            {
+                string name=Path.GetFileName(dir).ToUpperInvariant();
+                if(name=="NXCAE_EXTRAS"||name=="NXCAE"||name=="TMG"||name=="NXCAEEXTRAS")queue.Enqueue(Tuple.Create(dir,0));
+                else if((name=="SIMULATION"||name=="UGII")&&Directory.Exists(dir)&&CatalogLocalPath(dir))
+                    foreach(string child in CatalogChildren(dir))
+                    {
+                        string branch=Path.GetFileName(child).ToUpperInvariant();
+                        if(branch=="TMG"||branch=="NXCAE_EXTRAS"||branch=="NXCAE"||branch=="CATALOGS")
+                            queue.Enqueue(Tuple.Create(child,0));
+                    }
+            }
+            int remaining=512;
+            while(queue.Count!=0&&remaining-- > 0)
+            {
+                Cancelled();
+                var node=queue.Dequeue();
+                if(!Directory.Exists(node.Item1)||!CatalogLocalPath(node.Item1))continue;
+                foreach(string path in CatalogChildren(node.Item1))
+                {
+                    if(Directory.Exists(path))
+                    {
+                        if(node.Item2<6&&queue.Count<512)queue.Enqueue(Tuple.Create(path,node.Item2+1));
+                        continue;
+                    }
+                    string file=Path.GetFileName(path).ToUpperInvariant().Replace("_","").Replace("-","");
+                    if(file!="OPTICALPROP.XML"&&file!="OPTICALPROPERTIES.XML"&&file!="THERMOOPTICALPROPERTIES.XML")continue;
+                    if(File.Exists(path)&&CatalogLocalPath(path)&&seen.Add(path))yield return path;
+                }
+            }
+        }
+    }
+    void ProbeOpticalCatalog(string runner,string folder,string source,string plus)
+    {
+        string output=Path.Combine(folder,"optical-types.tsv"),seed=Path.Combine(folder,"optical-seed.xml");
+        if(File.Exists(output)||File.Exists(seed))throw new IOException("이전 광학 검사 자료가 남아 있습니다. "+folder);
+        string code="MISSING",report="NX 광학 카탈로그 파일 없음 · FEM 내부 카드 사용";
+        var attempts=new List<string>();
+        try
+        {
+            int n=0;
+            foreach(string catalog in OpticalCatalogs(runner).Take(8))
+            {
+                Cancelled();
+                ++n;
+                string dir=Path.Combine(folder,n==1?"optprobe":"optprobe_"+n);
+                string copy=null;
+                try
+                {
+                    if(Directory.Exists(dir))throw new IOException("광학 검사 폴더 중복");
+                    Directory.CreateDirectory(dir);
+                    string temp=Path.Combine(dir,"probe.fem");
+                    File.Copy(source,temp,false);
+                    copy=temp;
+                    Cancelled();
+                    string args=String.Join("\r\n",plus.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)
+                        .Where(line=>!line.StartsWith("LayerPhase=",StringComparison.Ordinal)&&!line.StartsWith("OpticalCatalog=",StringComparison.Ordinal)))+
+                        "\r\nLayerPhase=OpticalProbe\r\nOpticalCatalog="+catalog+"\r\n";
+                    Run(dir,"coat",copy,"",true,args);
+                    Cancelled();
+                    string result=Path.Combine(dir,"optical-types.tsv");
+                    var lines=File.ReadAllLines(result,Encoding.UTF8);
+                    if(lines.Length==0)
+                    {
+                        code="EMPTY";
+                        report="NX 카탈로그에서 흡수율과 방사율을 모두 지원하는 카드가 확인되지 않음";
+                        attempts.Add("EMPTY · "+catalog);
+                        continue;
+                    }
+                    foreach(string line in lines)
+                    {
+                        var fields=line.Split('\t');
+                        if(fields.Length!=4||fields[3]!="3"||fields.Take(3).Any(String.IsNullOrWhiteSpace))
+                            throw new InvalidDataException("광학 카탈로그 검사 결과 형식 오류");
+                    }
+                    string sample=Path.Combine(dir,"optical-seed.xml");
+                    bool hasSeed=File.Exists(sample)&&CatalogLocalPath(sample)&&new FileInfo(sample).Length>0;
+                    Cancelled();
+                    File.Move(result,output);
+                    if(hasSeed)
+                    {
+                        try{File.Move(sample,seed);}
+                        catch(IOException ex){hasSeed=false;attempts.Add("광학 카드 XML 이동 실패 · "+ex.Message);}
+                        catch(UnauthorizedAccessException ex){hasSeed=false;attempts.Add("광학 카드 XML 이동 실패 · "+ex.Message);}
+                    }
+                    code="READY";
+                    report="NX 카탈로그에서 두 광학값을 지원하는 카드 유형 "+lines.Length+"개 확인"+(hasSeed?" · 단일 카드 XML 확보":"");
+                    attempts.Add("READY · "+catalog);
+                    return;
+                }
+                catch(OperationCanceledException){throw;}
+                catch(Exception ex)
+                {
+                    if(code!="EMPTY"){code="ERROR";report="NX 광학 카탈로그 조회 실패 · FEM 내부 카드 사용";}
+                    attempts.Add("ERROR · "+catalog+" · "+ex.Message);
+                }
+                finally
+                {
+                    try{if(copy!=null)File.Delete(copy);}
+                    catch(Exception ex){attempts.Add("검사 사본 정리 실패 · "+ex.Message);}
+                }
+            }
+        }
+        catch(OperationCanceledException){code="ERROR";report="NX 광학 카탈로그 조회 취소";throw;}
+        catch(Exception ex){code="ERROR";report="NX 광학 카탈로그 검색 실패 · FEM 내부 카드 사용 · "+ex.Message;}
+        finally
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(folder,"optical-catalog-code.txt"),code,Encoding.UTF8);
+                File.WriteAllLines(Path.Combine(folder,"optical-catalog.txt"),new[]{report}.Concat(attempts),Encoding.UTF8);
+            }
+            catch(IOException){}
+            catch(UnauthorizedAccessException){}
+            log(report);
+        }
     }
     public virtual void Run(string folder, string act, string src, string dst, bool direct = false, string plus = "")
     {
@@ -275,28 +527,49 @@ public partial class Flow
         if (!File.Exists(runner) ||
             !Path.GetFileName(runner).Equals("run_journal.exe", StringComparison.OrdinalIgnoreCase))
             throw new Exception("NX 2007 run_journal.exe 경로를 실행 환경에서 지정하십시오.");
-        if (dst != "" && File.Exists(dst))
+        bool editFresh = act == "ideal";
+        if (editFresh && (src != dst || !File.Exists(src) || !plus.Contains("FreshIdeal=True\r\n") ||
+                          !File.Exists(src + ".panel-pending")))
+            throw new InvalidDataException("이번 실행에서 만든 I_PRT만 분할할 수 있습니다.");
+        string beforeEdit = editFresh ? Job.Version(src) : "";
+        if (!editFresh && dst != "" && File.Exists(dst))
             throw new Exception("중복 출력 파일 " + dst);
         var content = s.Serialize() + "Action=" + act + "\r\nSource=" + src + "\r\nOutput=" + dst +
                       "\r\nDirect=" + direct + "\r\n" + plus;
+        bool sweep = plus.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries).Contains("NativeSweep=True");
+        if ((act=="fem" || act=="verify") && !sweep)
+            throw new InvalidOperationException("FEM은 NX CAE 템플릿과 3D Swept Mesh로만 처리할 수 있습니다.");
+        if(act=="fem" || act=="coat" || act=="coatcheck")
+            content+="\r\nNxInstallRoot="+CatalogInstallRoot(runner)+"\r\n";
+        if(act=="coat" && plus.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries).Contains("LayerPhase=Properties"))
+        {
+            PrepareDiscovery(runner,folder,src,plus);
+        }
+        if(act=="coat" && plus.Split(new[]{'\n','\r'},StringSplitOptions.RemoveEmptyEntries).Contains("LayerPhase=NullOptics") &&
+           !File.Exists(Path.Combine(folder,"optical-types.tsv")))
+            ProbeOpticalCatalog(runner,folder,src,plus);
         string script = InstallJournal(folder, act);
         string strategy = "Direct", prefix = Path.Combine(folder, act);
         string error = prefix + ".error", retry = prefix + ".retry", ok = prefix + ".ok";
         for (;;)
         {
             Cancelled();
-            if ((dst != "" && (File.Exists(dst) || Directory.Exists(dst))) ||
+            if ((!editFresh && dst != "" && (File.Exists(dst) || Directory.Exists(dst))) ||
                 File.Exists(error) || File.Exists(retry) || File.Exists(ok))
                 throw new IOException("기존 NX 결과 또는 상태 파일이 있습니다. " + folder);
             File.WriteAllText(prefix + ".ini", content + "\r\nLoadStrategy=" + strategy + "\r\n", Encoding.UTF8);
-            log("NX Open · " + act + "  " + Path.GetFileName(src) + "  " + strategy);
-            int exit = JournalProcess(runner, script, folder, act);
+            log("NX Open · " + (script.EndsWith(".vb",StringComparison.OrdinalIgnoreCase)?"VB.NET · ":"") + act + "  " + Path.GetFileName(src) + "  " + strategy);
+            string phase=plus.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault(x=>x.StartsWith("LayerPhase=",StringComparison.Ordinal));
+            int exit;
+            using(TimeNx(act+(phase==null?"":" / "+phase.Substring(11)),src))
+                exit=JournalProcess(runner,script,folder,act);
             Cancelled();
             if (File.Exists(error))
             {
                 string reason = File.ReadAllText(error).Trim();
                 string next = File.Exists(retry) ? File.ReadAllText(retry).Trim() : "";
-                bool written = File.Exists(ok) || (dst != "" && (File.Exists(dst) || Directory.Exists(dst)));
+                bool written = File.Exists(ok) || (editFresh ? Job.Version(src) != beforeEdit : (dst != "" && (File.Exists(dst) || Directory.Exists(dst))));
                 if (!RetryLoad(strategy, next, written))
                     throw new Exception(act + " · " + reason + Environment.NewLine + "기록 폴더 " + folder);
                 // Only the opening phase can request a retry. Start a fresh NX process
@@ -309,7 +582,7 @@ public partial class Flow
             }
             if (exit != 0 || !File.Exists(ok) || File.Exists(retry) ||
                 dst != "" && (!File.Exists(dst) || new FileInfo(dst).Length == 0))
-                throw new Exception(act + " 확인 실패 · " + exit + " · " + prefix + ".stdout.txt");
+                throw new Exception(FailureDetail(folder,act,exit));
             return;
         }
     }
@@ -319,6 +592,23 @@ public partial class Flow
         if (current == "Direct") return next == "Nested" || next == "AsSaved" || next == "Previous";
         if (current == "Nested") return next == "AsSaved" || next == "Previous";
         return false;
+    }
+    // Progress is optional. A Windows File.ReadAllText handle would deny
+    // write access to NX until the last byte has been read and closed.
+    internal static FileStream OpenStage(string path)
+    {
+        return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+    }
+    internal static string ReadStage(string path)
+    {
+        try
+        {
+            using (var stream = OpenStage(path))
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+                return reader.ReadToEnd().Trim();
+        }
+        catch (IOException) { return ""; }
+        catch (UnauthorizedAccessException) { return ""; }
     }
     int JournalProcess(string runner, string script, string folder, string act)
     {
@@ -338,13 +628,27 @@ public partial class Flow
             p.Start();
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
+            string stageFile = Path.Combine(folder,act+".stage");
+            string lastShown = "";
             while (!p.WaitForExit(300))
             {
+                if ((act=="fem" || act=="nullcoat" || act=="afm" || act=="afmcheck") && !stop && File.Exists(stageFile))
+                {
+                    // Show NX builder and quality-check stages while the journal runs.
+                    string detail = ReadStage(stageFile);
+                    if (detail!=lastShown && detail.Length>0)
+                    {
+                        lastShown=detail;
+                        if(act=="nullcoat")LayerProgress(detail);
+                        else if(act=="afm" || act=="afmcheck")AssemblyProgress(act=="afm"?52:91,detail);
+                        else FemProgress(72,detail);
+                    }
+                }
                 if (stop)
                 {
-                    if (act=="split")
+                    if (act=="split" || act=="ideal" || act=="derive" || act=="fem" || act=="verify" || act=="afm" || act=="afmcheck")
                     {
-                        string flag=Path.Combine(folder,"split.stop");
+                        string flag=Path.Combine(folder,act+".stop");
                         if (!File.Exists(flag)) File.WriteAllText(flag,"stop");
                         continue;
                     }
@@ -364,160 +668,91 @@ public partial class Flow
         }
     }
     public Action<int, string> FemProgress = delegate {};
+    // Advanced workspace batches retain approval checks at each NX handoff.
     public void Fem(Job j, bool native)
     {
-        BuildFem(j, native, false, null);
-    }
-    // The current input is checked at every step. A click does not grant batch approval.
-    public void QuickFem(Job j, Settings materials = null)
-    {
-        BuildFem(j, true, true, materials);
-    }
-    static string NextFem(string folder, string stem)
-    {
-        for (int i = 1; i < 10000; i++)
-        {
-            string path = Path.Combine(folder, stem + (i == 1 ? "" : "_" + i.ToString("00")) + ".fem");
-            if (!File.Exists(path) && !Directory.Exists(path))
-                return path;
-        }
-        throw new IOException("사용 가능한 FEM 파일명이 없습니다.");
-    }
-    void BuildFem(Job j, bool native, bool quick, Settings materials)
-    {
-        bool meshOnly = quick && materials == null;
-        var settings = s;
-        string version = j.Hash;
-        Action check = () =>
-        {
+        var settings=s.Copy();
+        string approved=j.Approval;
+        Action check=delegate {
             Cancelled();
-            if (quick)
-            {
-                if (materials != null)
-                {
-                    if (version != j.Hash) throw new Exception("I_PRT가 변경되었습니다.");
-                    j.CheckMesh();
-                }
-                else j.CheckInput(version);
-            }
-            else
-            {
-                j.Guard(settings);
-                if (j.Approval != version) throw new Exception("승인 변경");
-            }
+            j.Guard(settings);
+            if (j.Approval!=approved) throw new InvalidOperationException("승인 변경");
         };
         check();
-        string stem = Path.GetFileNameWithoutExtension(j.Ideal);
-        if (stem.Length > 2 && stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
-            stem = stem.Substring(0, stem.Length - 2);
-        string parent = Path.GetDirectoryName(Path.GetFullPath(j.Ideal));
-        string origin = Directory.Exists(j.OriginalFolder) ? j.OriginalFolder : Path.GetDirectoryName(j.Source);
-        string refs = "ReferenceDir=" + parent + "\r\nOriginalDir=" + origin + "\r\n";
-        string folder = Fresh(quick ? parent : settings.Folder, stem + "_fem");
-        log("작업 폴더 · " + folder);
+        if (native) NativeSweep(j,settings.LargestMesh,settings.Size,false,check);
+        else ExportBdf(j,settings,check);
+    }
+
+    // The mesh dialog works on the current I_PRT. It never grants a batch approval.
+    public void QuickFem(Job j)
+    {
+        NativeSweep(j,s.LargestMesh,s.Size,false);
+    }
+
+    internal string ExportMaterials(Job j, Settings materials)
+    {
+        if (materials==null) throw new ArgumentNullException("materials");
+        string version=j.Hash, source=j.Ideal, mesh=j.Fem, meshHash=j.FemHash;
+        Action check=delegate {
+            Cancelled();
+            if (version!=j.Hash || source!=j.Ideal || mesh!=j.Fem || meshHash!=j.FemHash)
+                throw new InvalidOperationException("선택한 I_PRT 또는 FEM이 변경되었습니다.");
+            j.CheckMesh();
+        };
+        return ExportBdf(j,materials,check);
+    }
+
+    // Independent thermal analysis only. Use the saved panel boundary if
+    // available. The only journal permitted here is a read-only geometry query.
+    // The generated BDF is never imported, passed to a mesh builder or used to
+    // update a verified NX result.
+    string ExportBdf(Job j, Settings materials, Action check)
+    {
+        check();
+        string input=j.Ideal;
+        if (File.Exists(input+".panel-nonpanel") || File.Exists(input+".panel-pending"))
+            throw new InvalidDataException("분할이 끝난 패널 I_PRT를 선택하세요.");
+        var cfg=materials.Copy();
+        cfg.CheckCad();
+        cfg.CheckMaterials();
+        FemProgress(10,"열해석 BDF · 패널 경계 확인");
+        Design design=ReadSweepDesign(j);
+        check();
+        FemProgress(40,"열해석 BDF · 적층과 메시 품질 확인");
+        Net grid=cfg.LargestMesh ? Net.BuildLargest(design,cfg,log,false) : Net.Build(design,cfg,log,false);
+        check();
+        string folder=Fresh(Path.GetDirectoryName(input),"Thermal_BDF");
         try
         {
-            s = materials == null ? settings.Copy() : materials.Copy();
-            s.Runner = settings.Runner;
-            if (meshOnly)
-            {
-                s = s.ForMesh();
-                s.Up = s.Down = s.Core = s.Glue = 0;
-                s.Perfect = true;
-                s.Surface = Reference.Inner;
-            }
-            if (!j.Direct) s.Bodies = "";
-            string originalBodies = s.Bodies;
-            s.CheckCad();
-            if (materials != null) s.CheckMaterials();
-            string input = j.Ideal;
-            FemProgress(5, "패널 형상 확인 중");
-            if (s.CutHoles || s.CutOutline || !String.IsNullOrWhiteSpace(s.Lines))
-            {
-                input = Path.Combine(folder, stem + "_split.prt");
-                Run(folder, "split", j.Ideal, input, true, refs);
-                check();
-                s.Bodies = File.ReadAllText(Path.Combine(folder, "split.bodies")).Trim();
-            }
-            FemProgress(24, "적층과 경계 읽는 중");
-            Run(folder, "read", input, "", true, refs);
+            FemProgress(75,"열해석 BDF · 물성 및 독립 계산 결과 저장");
+            var thermal=new Thermal(grid);
+            thermal.Run(folder);
             check();
-            Design g = Design.Read(Path.Combine(folder, "read.boundary"));
-            FemProgress(40, "메시 생성 및 품질 확인 중");
-            Net n = Net.Build(g, s, log, meshOnly);
-            s = n.s;
-            Cancelled();
-            if (meshOnly)
-                Thermal.ExportMesh(n, folder);
-            else
+            thermal.Export(folder);
+            string deck=Path.Combine(folder,"thermal.bdf");
+            if (!File.Exists(deck) || new FileInfo(deck).Length==0)
+                throw new InvalidDataException("열해석 BDF 저장 실패");
+            File.WriteAllText(Path.Combine(folder,"materials.txt"),grid.s.Serialize(),Encoding.UTF8);
+            File.WriteAllText(Path.Combine(folder,"input.txt"),input+"\r\n"+j.Hash+"\r\n"+
+                j.ApprovedAt+" "+j.ApprovedBy+"\r\n",Encoding.UTF8);
+            string report=Path.Combine(folder,"quality.txt");
+            File.AppendAllText(report,"\r\n독립 열해석용 BDF · 기존 NX FEM과 별도 계산\r\n"+deck+"\r\n",Encoding.UTF8);
+            check();
+            if (!j.HasQuickMesh && String.IsNullOrEmpty(j.Fem))
             {
-                Thermal test = new Thermal(n);
-                test.Run(folder);
-                test.Export(folder);
+                j.Report=report;
+                j.Folder=folder;
+                j.Result="열해석 BDF 검증 완료";
             }
-            string report = Path.Combine(folder, "quality.txt");
-            string config = s.Serialize();
-            check();
-            File.WriteAllText(Path.Combine(folder, quick ? "input.txt" : "approved.txt"),
-                              j.Ideal + "\r\n" + (quick ? "" : j.ApprovedAt + " " + j.ApprovedBy + "\r\n") +
-                              version + "\r\n" + config, Encoding.UTF8);
-            if (!native)
-            {
-                j.Report = report;
-                j.Folder = folder;
-                j.Result = "메시 검증 완료";
-                j.Record(j.Result);
-                return;
-            }
-            FemProgress(55, "FEM용 파트 생성 중");
-            string part = Path.Combine(folder, stem + "_layers.prt");
-            Run(folder, "derive", input, part, true, refs);
-            check();
-            FemProgress(72, meshOnly ? "NX FEM 저장 중" : "열물성 적용 및 FEM 저장 중");
-            string target = quick ? NextFem(parent, stem + (meshOnly ? "_i" : "_i_material"))
-                                  : Path.Combine(folder, stem + "_fem.fem");
-            Run(folder, "fem", "", target, false, refs + "MeshOnly=" + meshOnly + "\r\nWorkPart=" + part);
-            check();
-            FemProgress(90, "저장된 FEM의 절점과 요소 확인 중");
-            Run(folder, "verify", target, "", false, refs + "WorkPart=" + part);
-            check();
-            string stat = Path.Combine(folder, "material-status.txt");
-            if (File.Exists(stat))
-            {
-                string detail = File.ReadAllText(stat);
-                File.AppendAllText(report, Environment.NewLine + detail, Encoding.UTF8);
-                log(detail);
-            }
-            if (materials != null && !File.Exists(Path.Combine(folder, "materials.applied")))
-                throw new Exception("NX에서 물성 적용에 실패했습니다. 기존 FEM을 유지합니다. " + stat);
-            if (new FileInfo(target).Length == 0) throw new IOException("저장된 FEM이 비어 있습니다.");
-            string resultHash = Job.Version(target);
-            var geometry = s.Copy();
-            geometry.Bodies = originalBodies;
-            if (quick && j.Fem != "") j.Record("이전 FEM 보존 · " + j.Fem);
-            j.QuickGeometry = meshOnly ? geometry.Serialize() : quick ? j.QuickGeometry : "";
-            j.Fem = target;
-            j.FemHash = resultHash;
-            j.Folder = folder;
-            j.Report = report;
-            j.FEMConfig = config;
-            j.Status = "Mesh Verified";
-            j.Result = meshOnly ? (s.Up == 0 ? "FEM 생성 완료 · 전체 두께 기준, 표피 두께 및 물성 미입력"
-                                              : "FEM 생성 완료 · 적층 감지, 물성 미입력")
-                     : materials != null ? "물성 적용본 생성 완료 · NX에서 물성 및 계면 확인 필요"
-                                         : "NX 메시 재확인 · 열물성 및 연결 검토 필요";
-            j.Record(j.Result + " · " + target);
-            FemProgress(100, j.Result);
+            j.Record("열해석 BDF 별도 저장 · "+deck);
+            FemProgress(100,"열해석 BDF 저장 완료");
+            return folder;
         }
         catch (Exception ex)
         {
-            if (!quick && j.Approved) j.Status = "Failed";
-            j.Record("FEM 중단 · " + ex.Message + " · " + folder);
+            RetainFailure(Path.Combine(folder,"thermal.bdf"));
+            log("열해석 BDF 중단 · "+ex.Message+" · "+folder);
             throw;
-        }
-        finally
-        {
-            s = settings;
         }
     }
 #if PANEL_TESTS
@@ -533,7 +768,19 @@ public partial class Flow
         Directory.CreateDirectory(folder);
         TestReview37(folder,log);
         MeshOnlyTests.Run(folder, log);
+        RescueMeshTests.Run(folder, log);
         QuickFemTests.Run(folder, log);
+        TestPanelStage(folder, log);
+        PartitionTests.Run();
+        log("PASS  분할 계획 · 회전 개구부 및 비정형 외곽");
+        MappedTests.Run(log);
+        MaxMeshTests.Run(log);
+        PartResultsTests.Run(dir,log);
+        TreeTests.Run(log);
+        IdealScopeTests.Run(folder, log);
+        ResultPathsTests.Run(folder, log);
+        SplitOverlay.Test();
+        log("PASS  3D 경계 표시");
         var jobs = new List<Job>();
         Settings s = Settings.Sample();
         for (int i = 0; i < 20; i++)

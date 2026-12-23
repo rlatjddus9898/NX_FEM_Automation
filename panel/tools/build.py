@@ -1,4 +1,4 @@
-"""Build and verify Panel Lab locally. No Git, credentials, or network required."""
+"""Build and verify Panel locally. No Git, credentials, or network required."""
 import argparse
 import ast
 import hashlib
@@ -13,19 +13,19 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.15"
-EXE, ALIAS = f"PanelLab_{VERSION}.exe", "PanelLab.exe"
-KIT = "PanelLab_TestKit.zip"
+VERSION = "0.99.4"
+EXE, ALIAS = f"Panel_{VERSION}.exe", "Panel.exe"
+KIT = "Panel_TestKit.zip"
 TEST_EXE = "PanelLabChecks.exe"
 MANIFEST = "build.json"
-PORTABLE = f"PanelLab_{VERSION}_Win64.zip"
+PORTABLE = f"Panel_{VERSION}_Win64.zip"
 ARTIFACTS = (EXE, ALIAS, KIT, PORTABLE)
 OUTPUTS = (*ARTIFACTS, "SHA256SUMS", MANIFEST)
-FIXED = {"Build.cmd", "Panel.ico", "Guide.txt", "NX_Assy_37.py", "Example37.txt", "README.txt"}
-CHECKS = ("docs/verification_0.15.txt", "docs/verification_0.14.txt", "checks/string_api_0.13.txt", "checks/legacy_review_0.13.txt", "checks/comparison_0.13.png",
-          "docs/verification_0.13.txt", "checks/scripts/test_idealize.py", "checks/idealization_0.12.txt", "checks/journal_0.12.txt",
-          "checks/bridge_0.12.txt", "checks/comparison_0.12.png", "docs/verification_0.12.txt", "checks/idealization_0.10.txt",
-          "checks/journal_0.11.txt", "checks/removal_0.11.txt", "checks/removal_0.11.png")
+VB_FILES = ("PanelNullShell.vb", "PanelAssembly.vb")
+FIXED = set(VB_FILES) | {"PanelCoat.txt", "CommonPolicy.py", "PanelPolicy.py", "PanelInventory.py", "Build.cmd", "Panel.ico", "Guide.txt", "NX_Assy_37.py", "Example37.txt", "README.txt"}
+CHECKS = ("checks/scripts/test_assembly.py","checks/scripts/AssemblyShim.cs","checks/scripts/test_panel_roundtrip.py","checks/scripts/test_fem_entry.py","checks/scripts/NullJournalShim.cs","checks/scripts/test_native_null.py","checks/scripts/vb_type_fixture.py","checks/scripts/test_vb_journals.py","checks/scripts/test_coat.py","checks/scripts/test_persistence.py","checks/scripts/test_rich_fields.py","checks/scripts/test_shell_optics.py","checks/scripts/test_core_radiation.py","checks/scripts/test_shell_top.py","checks/scripts/test_layer_names.py","checks/scripts/test_aluminium.py","checks/scripts/test_om_lifetime.py","checks/scripts/test_om_abort.py","checks/scripts/test_om_recovery.py","checks/scripts/test_collector_top.py","checks/scripts/test_radiation_type.py","checks/scripts/test_numeric_radiation.py","checks/scripts/test_hidden_optics.py","checks/scripts/test_optical_catalog.py","checks/scripts/test_free_coat.py","checks/scripts/test_null_shell.py","checks/scripts/test_null_binding.py","checks/scripts/test_null_auto.py","checks/scripts/test_null_type.py","checks/scripts/test_card_recovery.py","checks/scripts/test_native_optics.py","checks/scripts/test_native_host.py","checks/scripts/CoatShim.cs","checks/scripts/test_idealize.py", "checks/scripts/test_policy.py", "checks/scripts/test_inventory.py","checks/scripts/test_replace.py",
+          "checks/scripts/nx_cad_test.py", "checks/scripts/NxCadShim.cs", "checks/scripts/test_pipeline.py", "checks/scripts/test_freeform.py", "checks/scripts/test_innerblend.py",
+          "checks/scripts/nx_fem_test.py", "checks/scripts/NxFemShim.cs", "docs/verification_0.99.4.txt")
 
 
 def command(*args, cwd=None, env=None, timeout=120):
@@ -60,7 +60,9 @@ def load_sources():
         result[name] = data
     if digest(result["NX_Assy_37.py"]) != "48aa491fb65790ab0558dbc1f0bc12ffbc7d4875a3021261c286e84ffc42fb03":
         raise ValueError("Original NX ASSY 3.7.7 journal changed")
-    ast.parse(result["NX_Assy_37.py"].decode("utf-8-sig"), filename="NX_Assy_37.py", feature_version=6)
+    for name,data in result.items():
+        if name.endswith(".py"):
+            ast.parse(data.decode("utf-8-sig"), filename=name, feature_version=6)
     return result
 
 
@@ -87,8 +89,8 @@ def check_release(binary):
     if binary[:2] != b"MZ" or binary[offset:offset+6] != b"PE\0\0\x64\x86":
         raise ValueError("Missing Windows x64 PE")
     # VS_FIXEDFILEINFO stores the Windows file version as two high/low word pairs.
-    major, minor = map(int, VERSION.split("."))
-    fixed = struct.pack("<4I", 0xFEEF04BD, 0x10000, (major << 16) | minor, 0)
+    major, minor, patch = map(int, VERSION.split("."))
+    fixed = struct.pack("<4I", 0xFEEF04BD, 0x10000, (major << 16) | minor, patch << 16)
     if fixed not in binary or EXE.encode("utf-16le") not in binary:
         raise ValueError("Windows file version or original filename does not match " + EXE)
     # The app still has its read-only comparison example. Only the checks
@@ -101,7 +103,7 @@ def check_release(binary):
 
 def check_summary(summary):
     required = [f"{i:02d} " for i in range(1, 11)] + [
-        "승인", "NXCM1", "비교", "삭제", "저널", "참조 폴더", "로드 재시도", "물성 분리", "FEM 생성"]
+        "제외 부품 숨김", "승인", "NXCM1", "비교", "삭제", "저널", "참조 폴더", "로드 재시도", "물성 분리", "FEM 생성"]
     missing = [name for name in required if "PASS  " + name not in summary]
     if missing:
         raise ValueError("Missing test results: " + ", ".join(missing))
@@ -142,19 +144,39 @@ def build_and_test(src, results):
         release = [name for name in cs if name != "Fixtures.cs" and not name.endswith("Tests.cs")]
         common = [*compiler, "-langversion:5", "-platform:x64", "-optimize+", "-noconfig",
                   "-nostdlib", *reference_args, "-resource:build/Journal.cs,PanelJournal.cs",
-                  "-resource:NX_Assy_37.py,NX_Assy_37.py", "-resource:Example37.txt,Example37.txt",
-                  "-resource:Guide.txt,Guide.txt", "-win32icon:Panel.ico"]
+                  "-resource:NX_Assy_37.py,NX_Assy_37.py", *["-resource:"+f+","+f for f in ("CommonPolicy.py", "PanelPolicy.py", "PanelInventory.py")], "-resource:Example37.txt,Example37.txt",
+                  *["-resource:"+name+","+name for name in VB_FILES], "-resource:PanelCoat.txt,PanelCoat.txt","-resource:Guide.txt,Guide.txt", "-win32icon:Panel.ico"]
         command(*common, "-target:winexe", "-out:build/" + EXE, *release, cwd=src, env=env)
         command(*common, "-target:exe", "-define:PANEL_TESTS", "-out:build/" + TEST_EXE, *cs, cwd=src, env=env)
     binary = (out / EXE).read_bytes()
     check_release(binary)
     command(*launcher, str(out / TEST_EXE), "--self-test", str(results), env=env, cwd=src, timeout=240)
     check_summary((results / "test.txt").read_text(encoding="utf-8-sig"))
+    installed = (results / "state" / "NX_Assy_37.py").read_text(encoding="utf-8-sig")
+    ast.parse(installed, filename="NX_Assy_37.py", feature_version=6)
+    if "class PanelPolicy(" not in installed or "class PartBatch(_assy_part_batch)" not in installed:
+        raise ValueError("Incomplete embedded panel journal")
+    # Validate the exact script assembled from the EXE's resources, including
+    # handoff changes and standalone imports, rather than a stock-only copy.
+    env["PANEL_INSTALLED_JOURNAL"] = str(results / "state" / "NX_Assy_37.py")
+    if os.name != "nt" and os.environ.get("PANEL_CAD_TESTS") == "1":
+        from concurrent.futures import ThreadPoolExecutor
+        env["PANEL_VB_EXE"] = str(out/EXE)
+        cases = ("test_vb_journals","test_panel_roundtrip","test_fem_entry","test_native_null","test_coat","test_persistence","test_rich_fields","test_shell_optics","test_core_radiation","test_shell_top","test_layer_names","test_aluminium","test_om_lifetime","test_om_abort","test_om_recovery","test_collector_top","test_radiation_type","test_numeric_radiation","test_hidden_optics","test_optical_catalog","test_free_coat","test_null_shell","test_null_binding","test_null_auto","test_null_type","test_card_recovery","test_native_optics","test_native_host","test_idealize","test_inventory","test_policy","test_replace","test_freeform","test_innerblend","nx_cad_test","nx_fem_test","test_pipeline","test_assembly")
+        def check_case(test):
+            transcript = command(sys.executable,"-B",str(ROOT/"checks/scripts"/(test+".py")), env=env, timeout=620 if test=="test_vb_journals" else 300)
+            (results/(test+".txt")).write_text(transcript+"\n",encoding="utf-8")
+            print("PASS", test, flush=True)
+        # Jobs create private temporary directories and separate result files.
+        workers = min(4, max(1, int(os.environ.get("PANEL_TEST_WORKERS","1"))))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(check_case, cases))
     return binary
 
 
 def build(sources):
     dest = ROOT / "dist"
+    dest.mkdir(exist_ok=True)
     if any((dest / name).is_symlink() for name in OUTPUTS):
         raise ValueError("Do not follow artifact symlinks")
     with tempfile.TemporaryDirectory(prefix="panel-test-") as scratch, \
@@ -171,24 +193,22 @@ def build(sources):
         with zipfile.ZipFile(stage / PORTABLE, "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr(EXE, binary)
             z.write(src / "README.txt", "README.txt")
-        with zipfile.ZipFile(dest / KIT) as old, zipfile.ZipFile(stage / KIT, "w", zipfile.ZIP_DEFLATED) as z:
-            # Preserve independently checked CAD fixtures and the historical verification records.
-            for member in old.namelist():
-                if member == "02_검증결과.txt":
-                    z.writestr("checks/0.9_verification.txt", old.read(member))
-                elif member.startswith(("CAD/", "checks/")) and member != "checks/test.txt" and member not in CHECKS:
-                    z.writestr(member, old.read(member))
+        with zipfile.ZipFile(stage / KIT, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(ROOT / "tools/build.py","tools/build.py")
+            z.write(ROOT / "README.md","README.md")
+            z.write(ROOT / "AGENTS.md","AGENTS.md")
+            z.writestr("dist/","")
             for member in CHECKS:
                 z.write(ROOT / member, member)
-            z.write(ROOT / "docs/verification_0.11.txt", "02_검증_0.11.txt")
-            z.write(ROOT / "docs/verification_0.10.txt", "03_이상화_0.10.txt")
             for name in sources:
                 z.write(src / name, "source/" + name)
             z.writestr(EXE, binary)
             z.writestr("SHA256.txt", digest(binary) + "  " + EXE + "\r\n")
             z.write(src / "README.txt", "README.txt")
             z.write(src / "Guide.txt", "01_사용안내.txt")
-            z.write(results / "test.txt", "checks/test.txt")
+            for log in sorted(results.glob("*.txt")):
+                z.write(log, "checks/" + log.name)
+            z.write(results / "state" / "NX_Assy_37.py", "checks/installed/Panel_Journal.py")
             for p in sorted(results.glob("TC[0-9][0-9]/*")):
                 if p.is_file() and not p.is_symlink() and p.suffix in (".txt", ".csv", ".bdf", ".vtk"):
                     z.write(p, "examples/" + p.relative_to(results).as_posix())
@@ -202,7 +222,7 @@ def build(sources):
                 "test_target": TEST_EXE, "fem_test": "passed (independent)", "material_separation_test": "passed",
                 "approval_test": "passed", "removal_tests": "passed (simulated file moves)",
                 "comparison_test": "passed", "nx_assy_37_sha256": digest(sources["NX_Assy_37.py"]),
-                "nx2007": "not run", "compiler": "Framework64" if os.name == "nt" else "Mono (Microsoft .NET Framework 4.8 references)"}
+                "cad_kernel_tests": (results / "test_pipeline.txt").exists(), "nx2007": "not run", "compiler": "Framework64" if os.name == "nt" else "Mono (Microsoft .NET Framework 4.8 references)"}
         (stage / MANIFEST).write_bytes((json.dumps(data, indent=2) + "\n").encode())
         if load_sources() != sources:
             raise RuntimeError("Source changed during tests. Run the build again.")

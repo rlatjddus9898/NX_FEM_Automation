@@ -54,7 +54,9 @@ internal sealed class MaterialForm : Form
         kl = Field("하부 열전도율", 428, 196, Number(defaults.Kl));
         down = Field("하부 두께", 428, 229, Number(needThickness ? defaults.Down : geometry.Down), !needThickness);
 
-        string note = needThickness
+        string note = needThickness && geometry.Core<=0
+            ? "저장할 때 실제 패널 두께와 입력한 상·하부 두께를 대조합니다."
+            : needThickness
             ? "전체 두께 " + Number(geometry.Core) + " mm에서 상·하부 두께를 빼고 코어를 다시 계산합니다."
             : "형상에서 확인한 상·하부 두께를 사용합니다. 코어 두께 " + Number(geometry.Core) + " mm";
         Home.L(this, note, 18, 256, 608, 26, Home.Ft(9), Home.Muted);
@@ -77,9 +79,9 @@ internal sealed class MaterialForm : Form
 
         var footer = new Panel { BackColor = Home.Paper, Bounds = new Rectangle(0, 458, 646, 70) };
         Controls.Add(footer);
-        Home.L(footer, "물성 적용본을 새 FEM으로 저장합니다.", 18, 16, 320, 38, Home.Ft(9), Home.Muted);
+        Home.L(footer, "BDF를 별도 저장하고 기존 FEM은 유지합니다.", 18, 16, 320, 38, Home.Ft(9), Home.Muted);
         CancelButton = Home.B(footer, "취소", 360, 16, 82, () => DialogResult = DialogResult.Cancel, null, 38);
-        AcceptButton = Home.B(footer, "물성 적용본 생성", 452, 16, 174, Submit, Home.Teal, 38);
+        AcceptButton = Home.B(footer, "열해석 BDF 저장", 452, 16, 174, Submit, Home.Teal, 38);
         ActiveControl = upper;
     }
 
@@ -148,7 +150,7 @@ internal sealed class MaterialForm : Form
         {
             cfg.Up = ReadNumber(up);
             cfg.Down = ReadNumber(down);
-            if (cfg.Up + cfg.Down >= geometry.Core)
+            if (geometry.Core>0 && cfg.Up + cfg.Down >= geometry.Core)
                 throw Invalid(down, "상·하부 두께의 합은 전체 두께 " + Number(geometry.Core) + " mm보다 작아야 합니다.");
             cfg.Core = 0; // Recompute with the entered skin thicknesses when the panel is read again.
         }

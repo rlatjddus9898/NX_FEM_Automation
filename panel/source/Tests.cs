@@ -85,6 +85,11 @@ public class Tests
             show(t);
             File.WriteAllText(Path.Combine(dir, "test.txt"), rep.ToString(), Encoding.UTF8);
         };
+        SweepViewTests.Run(dir,line);
+        SweepCatalogTests.Run(dir,line);
+        SweepFlowTests.Run(dir,line);
+        LayerTests.Run(dir,line);
+        AssemblyTests.Run(dir,line);
         for (int i = 1; i <= 10; i++)
         {
             var d = Fixtures.Make(i);
@@ -138,7 +143,8 @@ public class Tests
                 Assert(d.zones.Count == 8 && Math.Abs(d.Area - area) < .0001, "분할 면적");
             }
             if (i == 5)
-                Assert(d.zones[0].Count == 4 && cuts.Count < 12 && trace.Count > 0, "다중 개구부 필터");
+                Assert(d.zones[0].Count == 4 && cuts.Count(c => c.path == null) < 12 &&
+                       cuts.Any(c => c.path != null) && trace.Count > 0, "다중 개구부 간섭 제한과 국부 시트");
             if (i == 6)
                 Assert(cuts.Count > 0 && area < 480000, "노치");
             if (i == 8)
@@ -146,7 +152,9 @@ public class Tests
             if (i == 9)
             {
                 Assert(
-                    !Rules.PanelBody("Insert 21") &&
+                    !Rules.PanelBody("Insert 21") && !Rules.PanelBody("Bolt_M8_i") &&
+                    Rules.PanelBody("panel_bolt_test_i") && Rules.PanelBody("볼트_홀_패널") &&
+                    !Rules.PanelBody("PANEL_BOLT_HOLE_BRACKET") &&
                         Rules.Layers(new[] { new[] { 29d, 30, area }, new[] { 1d, 29, area }, new[] { 0d, 1, area } },
                                      out d.upper, out d.lower),
                     "Body 분류");
