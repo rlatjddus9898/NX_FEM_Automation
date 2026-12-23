@@ -1,0 +1,6 @@
+test_hardware_filtered_before_preview_cad_but_not_master_copy (test_import531.Import531.test_hardware_filtered_before_preview_cad_but_not_master_copy) ... ok
+
+----------------------------------------------------------------------
+Ran 1 test in 1.239s
+
+OK

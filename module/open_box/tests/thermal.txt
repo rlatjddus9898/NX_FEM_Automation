@@ -1,0 +1,16 @@
+filename Commit=1 Finalize=1 OK
+PASS filename
+absolute Commit=2 Finalize=1 OK
+PASS absolute
+native-filename Commit=3 Finalize=1 OK
+PASS native-filename
+native-absolute Commit=4 Finalize=1 OK
+PASS native-absolute
+presentation Commit=5 Finalize=1 OK
+PASS presentation
+catalog Commit=6 Finalize=1 OK
+PASS catalog
+missing Commit=6 Finalize=0 CAE FEM FileNew · FemTemplate · <test-dir>/SIMULATION/templates/femspacesysthermalmetric.fem · NX FileNew · femspacesysthermalmetric.fem · NX 3815003 · NX 3815003 · <test-dir>/template-search.txt
+PASS missing
+storage Commit=1 Finalize=0 CAE FEM FileNew · FemTemplate · <test-dir>/SIMULATION/templates/femspacesysthermalmetric.fem · NX 906 · NX 906
+PASS storage

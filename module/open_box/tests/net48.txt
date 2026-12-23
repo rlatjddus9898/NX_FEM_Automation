@@ -1,0 +1,4 @@
+EXE: 76 direct framework TypeRefs
+PanelDesk.dll: 213 direct framework TypeRefs
+PASS: 289 direct references matched .NET Framework 4.8, no UI Queue<T>
+Assemblies: System.Core.dll, System.Drawing.dll, System.Web.Extensions.dll, System.Windows.Forms.dll, System.dll, mscorlib.dll

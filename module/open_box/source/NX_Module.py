@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 # NX_ASSY_37_ENTRYPOINT
-"""NX Module 4.6.1 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
+"""NX Module 5.3.5 | Solid rectangular box and single-block mounting feet | Windows / NX 2007.
 One assembly -> Master-linked DUMMY PRT -> Space Systems Thermal 2D QUAD4 FEM.
-Run NX_Module_4.6.1.exe or use Tools > Journal > Play on this file in NX.
+Run NX_Module_5.3.5.exe or use Tools > Journal > Play on this file in NX.
 The original assembly is never saved. No external Python packages required.
 """
 from __future__ import print_function
@@ -193,6 +193,50 @@ class OptionUnavailable(RuntimeError):
     pass
 
 
+_COMPONENT_VERSION = re.compile(
+    r'\bis\s+not\s+a\s+valid\s+version\s+of\s+(?:the\s+)?componen(?:t|et)\s+part\b',
+    re.IGNORECASE)
+
+
+def _version_notice(report,where,code,description):
+    # Never classify a missing file, damaged database or duplicate by this text.
+    if (str(code) in ('906','1020004','641044') or
+            not _COMPONENT_VERSION.search(str(description)) or
+            is_missing(code,description) or _storage_error(description) or _name_collision(description)):
+        return False
+    if report is not None:
+        report.version_notice=True
+        report.row('구성품 버전 안내 · 계속',str(where)+' · NX '+str(code)+' · '+one_line(description))
+    return True
+
+
+def _load_call(report,where,method,*args):
+    """Only loader calls returning a status. The caller still validates actual NX objects."""
+    try:
+        return method(*args)
+    except StopRequested:
+        raise
+    except Exception as exc:
+        if (_read(exc,'nx_option_restore_error') or _read(exc,'nx_close_error') or
+                not _version_notice(report,where,_read(exc,'ErrorCode'),exc)):
+            raise
+        return None
+
+
+def _open_call(session,path,report,opener):
+    try:
+        part,status=opener(path)
+    except StopRequested:
+        raise
+    except Exception as exc:
+        if (_read(exc,'nx_option_restore_error') or _read(exc,'nx_close_error') or
+                not _version_notice(report,path,_read(exc,'ErrorCode'),exc)):
+            raise
+        # Only reuse the exact document registered by NX. Do not take ownership.
+        return _loaded_design(session,path,report,True),None,False
+    return part,status,part is not None
+
+
 def load_rows(status, report=None):
     if status is None:
         return []
@@ -207,6 +251,11 @@ def load_rows(status, report=None):
             name = str(field('GetPartName', i, '') or '(파일명 미제공)')
             code = field('GetStatus', i, None)
             desc = str(field('GetStatusDescription', i, '') or '(설명 미제공)')
+            if _version_notice(report,name,code,desc):
+                continue
+            if is_missing(code,desc) and _optional_hardware(name,report):
+                report.row('체결품 참조 생략',name+' · '+desc)
+                continue
             rows.append((name, code, desc))
             if _read(report,'reference_mode') and is_missing(code,desc):
                 key=_file_key(name)
@@ -239,6 +288,8 @@ def describe_load(row):
 def verify_rows(rows, phase, report):
     failures = []
     for row in rows:
+        if _version_notice(report,phase+' · '+str(row[0]),row[1],row[2]):
+            continue
         if str(row[1]) in ('0', '641058') and not is_missing(row[1], row[2]):
             report.row('로드 안내', phase + ' · ' + describe_load(row))
         else:
@@ -475,7 +526,7 @@ def _enum_group(module,owner,name):
 
 def _show_part(session, part, report, loading=None):
     if _read(_read(session.Parts,'Work'),'Tag')!=part.Tag:
-        value = session.Parts.SetDisplay(part,False,False)
+        value = _load_call(report,'PRT 표시',session.Parts.SetDisplay,part,False,False)
         if isinstance(value,(tuple,list)) and len(value)>1 and value[-1] is not None:
             rows = load_rows(value[-1],report)
             if loading is None:
@@ -741,7 +792,7 @@ def choose_interactive():
     f.filters = 'NX Module Assembly\0*.prt\0\0'
     f.index = 1
     f.file, f.max_file = ct.cast(buf, wt.LPWSTR), len(buf)
-    f.title = 'NX Module 4.6.1  |  원본 조립품 PRT 선택'
+    f.title = 'NX Module 5.3.5  |  원본 조립품 PRT 선택'
     f.flags = 0x80000 | 0x1000 | 0x800 | 0x08 | 0x04
     if not ct.windll.comdlg32.GetOpenFileNameW(ct.byref(f)):
         error = ct.windll.comdlg32.CommDlgExtendedError()
@@ -1373,7 +1424,7 @@ class ReviewBook(object):
 
 
 # ---------- Module-specific journal UI and reporting ----------
-TITLE = 'NX Module 4.6.1'
+TITLE = 'NX Module 5.3.5'
 def message(text, flags=0, title=TITLE):
     import ctypes as ct
     return ct.windll.user32.MessageBoxW(None, str(text), title, flags | 0x40000 | 0x10000)
@@ -1395,9 +1446,11 @@ class ModuleLog(object):
         if self.monitor:
             self.monitor.seq=seq
         self.source=os.path.abspath(src) if src else ''
+        self.thermal_dump=None
         self.reference_dir=os.path.dirname(self.source)
         self.catalog=self.reference_mode=None
         self.load_missing={}
+        self.version_notice=False
         self.unresolved=set()
         self.source_tags=set()
         self.input_paths=set()
@@ -1707,6 +1760,12 @@ def _local_parts(folder,report):
                         index[e.name.casefold()].append(e.path)
                         has_parts=True
                     elif recurse and e.is_dir(follow_symlinks=False):
+                        src=getattr(report,'source','')
+                        if src and _native_path(e.path)==_native_path(os.path.splitext(src)[0]+'_i'):
+                            continue
+                        if (e.name.casefold().endswith('_i') and
+                                any(os.path.isfile(os.path.join(e.path,k)) for k in ('Module.log','Panel.log'))):
+                            continue
                         # Skip junctions and symbolic links into other projects.
                         if os.name!='nt' or not getattr(e.stat(follow_symlinks=False),'st_file_attributes',0)&0x400:
                             sub.append(e.path)
@@ -1725,6 +1784,25 @@ def _file_key(name):
     if not leaf or leaf in ('.','..','(파일명 미제공)'):
         return ''
     return leaf if leaf.endswith('.prt') else leaf+'.prt'
+
+
+# Match filename tokens, never a parent directory or a complete occurrence chain.
+# Keep this in sync with PanelDesk for direct multi-file drops (verified at build).
+_HARDWARE_PATTERN = r'(?<![^\W_])(?:(?:WASHER|BOLT|INSERT|SCREW|NUT|SHCS|HSCS|CHCS|HARDWARE|FASTENER|(?:평|스프링)?와[셔샤]|(?:육각)?볼트|인서트|나사|너트)(?:\d+|[A-Z]|M\d+(?:[.,]\d+)?)?|M\s*(?:12(?:[.,]0+)?|(?:1[01]|[1-9])(?:[.,]\d+)?))(?:\s*[X×*]\s*\d+(?:[.,]\d+)?L?)*(?![^\W_]|[.,]\d)'
+_STRUCTURE_PATTERN = r'PANEL|PLATE|BRACK(?:ET|TE)|(?<![A-Z])BKT|FRAME|SUPPORT|LONGERON|STIFFENER|REINFORC|HOLDER|HOLE|HEAT[ _-]*PIPE|BOX|HOUSING|CHASSIS|ENCLOSURE|패널|판넬|브래킷|브라켓|보강|지지대|구멍|홀|박스|하우징'
+_hardware_token = re.compile(_HARDWARE_PATTERN,re.I)
+_structure_token = re.compile(_STRUCTURE_PATTERN,re.I)
+
+
+def _hardware_name(name):
+    stem=_file_key(name)[:-4]
+    return bool(_hardware_token.search(stem) and not _structure_token.search(stem))
+
+
+def _optional_hardware(name,report):
+    key=_file_key(name)
+    return (_read(report,'reference_mode') and key!=_file_key(_read(report,'source')) and
+            _hardware_name(key) and not re.search(r'(?<![a-z])(?:wave|link|master)(?![a-z])',key))
 
 
 def _local_reference(name,folder,index,parent='',resolved=None):
@@ -1777,7 +1855,20 @@ def _assembly_children(uf,part,comp=None):
     except Exception as exc:
         children=[]
         failure=exc
-    seen={_read(c,'Tag') for c in children}
+    # PanelInventory._query_panel_children: reject root, indirect children
+    # and duplicate occurrence tags, never repeated placements of one part.
+    parent_tag=_read(root,'Tag')
+    managed,children=children,[]
+    seen=set()
+    for child in managed:
+        tag=_read(child,'Tag')
+        owner=_read(_read(child,'Parent'),'Tag')
+        if child is root or (tag and (tag==parent_tag or tag in seen)):
+            continue
+        if owner and parent_tag and owner!=parent_tag:
+            continue
+        if tag:seen.add(tag)
+        children.append(child)
     for api in _assembly_apis(uf):
         try:
             parent=_read(root,'Tag')
@@ -1910,6 +2001,44 @@ def _child_files(uf,part,report):
     return names
 
 
+def _snapshot_members(part,report):
+    """Publish actual direct references before opening any member or asking for bodies."""
+    if not vars(report).get('desktop_scan') or not report.path:
+        return
+    try:
+        uf=report.uf
+        names=_child_files(uf,part,report)
+        display={}
+        for path in names:
+            leaf=_file_key(path)
+            if leaf and leaf!=_file_key(report.source) and not _hardware_name(leaf):
+                display[leaf]=os.path.basename(path.replace(chr(92),'/'))
+        try:
+            children=_assembly_children(uf,part)
+        except StopRequested:
+            raise
+        except Exception as exc:
+            children=[]
+            report.row('초기 배치 확인',one_line(exc))
+        for c in children:
+            path=_member_name(uf,c)
+            label=_text(_read(c,'DisplayName'))
+            if (path or label) and not _hardware_name(path or label):
+                leaf=_file_key(path or label)
+                if leaf!=_file_key(report.source):
+                    display[leaf]=os.path.basename(path.replace(chr(92),'/')) or label
+        if display:
+            report.scan_names.update(display)
+            index=(report.catalog or ([],{}))[1]
+            parts=[dict(id=i+1,parent=0,name=name,state='참조 확인 중' if key in index else '참조 경로 확인 중',keys=[])
+                   for i,(key,name) in enumerate(report.scan_names.items())]
+            put_json(report.path+'.parts.json',dict(parts=parts))
+    except StopRequested:
+        raise
+    except Exception as exc:
+        report.row('초기 목록 생략',one_line(exc))
+
+
 def _parent_mode(components):
     # Python bindings expose the no-children value under several names.
     for key in ('NotSet','NoneValue','None','NoneOption','None_','_None'):
@@ -1925,7 +2054,7 @@ def _self_load(part,report):
     load=_read(part,'LoadThisPartFully')
     if not callable(load):
         return []
-    return load_rows(load(),report)
+    return load_rows(_load_call(report,'PRT 완전 로드',load),report)
 
 
 class _RegistrationConflict(RuntimeError):
@@ -1991,7 +2120,7 @@ def _open_prt(session,path,report,opener,display=False):
         operation=getattr(opener,'__name__','PRT 열기')
         report.row('NX 열기',operation+' · '+path)
         try:
-            part,status=opener(path)
+            part,status,created=_open_call(session,path,report,opener)
         except Exception as exc:
             code,detail=_read(exc,'ErrorCode'),one_line(exc)
             duplicate=_already_open(code,detail)
@@ -2008,9 +2137,8 @@ def _open_prt(session,path,report,opener,display=False):
             # A registered master alone is no evidence of a complete assembly.
         else:
             rows=load_rows(status,report)
-            created=part is not None
             duplicates=[r for r in rows if _already_open(r[1],str(r[2]))]
-            if part is None and (duplicates or any(is_missing(r[1],r[2]) for r in rows)):
+            if part is None and (duplicates or _read(report,'version_notice') or any(is_missing(r[1],r[2]) for r in rows)):
                 part=_loaded_design(session,path,report,True)
             if duplicates and part is not None:
                 # Only an exact duplicate of this document can be recovered
@@ -2032,6 +2160,8 @@ def _open_prt(session,path,report,opener,display=False):
         if not created:
             report.row('열린 PRT 재사용',actual)
         if display:
+            if _native_path(path)==_native_path(report.source):
+                _snapshot_members(part,report)
             part=_show_part(session,part,report,rows)
     return part,rows,created
 
@@ -2066,6 +2196,10 @@ def _preload_members(session,part,folder,index,report,rows):
         elif _read(report,'reference_mode'):
             names.extend(n for n in missing if _file_key(n) in index)
         for name in dict.fromkeys(names):
+            # Let NX resolve hardware as part of the master. It is never a
+            # mandatory standalone prototype for the module inventory.
+            if _optional_hardware(name,report):
+                continue
             local=_local_reference(name,folder,index,parent_dir,lookup)
             if not local:
                 if _file_key(name):
@@ -2095,6 +2229,10 @@ def _preload_members(session,part,folder,index,report,rows):
                 if not callable(opener):
                     continue
                 verify_rows(nested,'하위 PRT 직접 열기',report)
+                if _read(report,'version_notice'):
+                    # Do not prevent other siblings from loading. The required map
+                    # still includes this file for final occurrence validation.
+                    continue
                 raise MissingPart('참조 파일을 열지 못했습니다. '+local)
             pending.append((proto,nested))
     return lookup
@@ -2134,6 +2272,9 @@ def _reference_tree(part,report):
         seen.add(tag)
         pulse(report,'ASSY 내부 PRT 경로 확인',len(seen),unit='개')
         proto=_component_part(c,docs)
+        if not _read(proto,'FullPath') or not _read(proto,'IsFullyLoaded',True):
+            if _optional_hardware(_member_name(uf,c) or _read(c,'DisplayName'),report):
+                continue
         yield c,proto
         # Query descendants only when their parent is available. The next
         # traversal can discover another level after its parent is opened.
@@ -2169,7 +2310,7 @@ def _check_references(part,folder,index,report,required):
             modified.add(actual)
     # A successful OpenBase alone does not prove that the occurrence in
     # the original assembly now references this file.
-    missing=set(required)-{_file_key(p) for p in matches|external}
+    missing={k for k in required if not _optional_hardware(k,report)}-{_file_key(p) for p in matches|external}
     if missing:
         raise MissingPart('조립품에 연결되지 않은 필수 PRT · '+', '.join(sorted(missing)[:8])+' · '+folder)
     if _read(report,'input_paths') is not None:
@@ -2206,7 +2347,7 @@ def _complete_references(session,part,folder,index,report,mode,rows,required):
             ensure=_read(parts,'EnsurePartsLoadedFully')
             if not callable(ensure):
                 return missing(_self_load(part,report))
-            status=ensure([part],True)
+            status=_load_call(report,'ASSY 완전 로드',ensure,[part],True)
         except Exception as exc:
             code,detail=_read(exc,'ErrorCode'),one_line(exc)
             if not is_missing(code,detail):
@@ -2270,10 +2411,12 @@ def _complete_references(session,part,folder,index,report,mode,rows,required):
             nested=missing(diagnostics)
             if proto is None:
                 verify_rows(nested,mode,report)
+                if _read(report,'version_notice'):
+                    continue
                 raise MissingPart('참조 PRT를 열지 못했습니다. '+local)
             if not created:
                 ensure=_read(parts,'EnsurePartsLoadedFully')
-                more=load_rows(ensure([proto],False),report) if callable(ensure) else _self_load(proto,report)
+                more=load_rows(_load_call(report,'하위 PRT 완전 로드',ensure,[proto],False),report) if callable(ensure) else _self_load(proto,report)
                 nested.extend(missing(more))
             names.extend(r[0] for r in nested)
             # A just-loaded prototype can unblock an earlier failed bind.
@@ -2291,7 +2434,7 @@ def _complete_references(session,part,folder,index,report,mode,rows,required):
                     targets.append(c)
             if targets:
                 report.row('하위 구성품 로드','%d개'%len(targets))
-                result=open_components(component_only,targets)
+                result=_load_call(report,'하위 부품 연결',open_components,component_only,targets)
                 status=result
                 if isinstance(result,tuple):
                     # The status and per-component array can be reversed.
@@ -2358,7 +2501,7 @@ def _open_assembly(session,path,report,display,folder,index,required):
 def _usable_subset(session,part,folder,index,report,required):
     # Allow selection only from fully loaded, placed local components.
     # A loose PRT opened during recovery cannot supply placement evidence.
-    if not _read(part,'IsFullyLoaded',False) or not report.load_missing:
+    if not _read(part,'IsFullyLoaded',False):
         return False
     bound=set()
     missing=set()
@@ -2366,9 +2509,9 @@ def _usable_subset(session,part,folder,index,report,required):
     for c,proto in _reference_tree(part,report):
         actual=_text(_read(proto,'FullPath'))
         if not actual or not _read(proto,'IsFullyLoaded',False) or _read(proto,'Bodies') is None:
-            key=_file_key(_member_name(report.uf,c) or _read(c,'DisplayName'))
+            key=_file_key(actual or _member_name(report.uf,c) or _read(c,'DisplayName'))
             if not key:
-                return False
+                key='unresolved-'+str(_read(c,'Tag',len(missing)+1))
             missing.add(key)
             continue
         local=_local_reference(actual,folder,index,resolved=required)
@@ -2382,7 +2525,7 @@ def _usable_subset(session,part,folder,index,report,required):
                 verified.add((c.Tag,body.Tag))
             except Exception:
                 continue
-    missing.update((set(report.load_missing)|set(required))-bound)
+    missing.update(k for k in (set(report.load_missing)|set(required))-bound if not _optional_hardware(k,report))
     if not verified or not missing or _file_key(part.FullPath) in missing:
         return False
     report.verified=verified
@@ -2398,27 +2541,53 @@ def _usable_subset(session,part,folder,index,report,required):
     return True
 
 
+def _load_enum(name):
+    try:
+        return _enum_group(NXOpen,'LoadOptions',name)
+    except AttributeError:
+        return None
+
+
+def _configure_load(options,change,report):
+    # Panel parent_only tolerates locked or unavailable preferences. Actual
+    # reference paths and geometry are checked separately after opening.
+    for key,value in (('AllowSubstitution',False),('AbortOnFailure',False),
+                      ('ComponentsToLoad',_read(_load_enum('LoadComponents'),'All')),
+                      ('PartLoadOption',_read(_load_enum('LoadOption'),'FullyLoad')),
+                      ('UsePartialLoading',False)):
+        if value is None or _read(options,key) is None:
+            continue
+        try:
+            change(key,value)
+            if key=='PartLoadOption':break
+        except StopRequested:
+            raise
+        except Exception as exc:
+            report.row('NX 로드 옵션 유지',key+' · '+one_line(exc))
+
+
 def open_design(session,path,report):
     parts=session.Parts
     folder=_read(report,'reference_dir') or os.path.dirname(os.path.abspath(path))
     paths,index=_read(report,'catalog') or _local_parts(folder,report)
     problem=None
     modes=['검색 폴더','기존 NX 설정','저장 당시 경로']
-    same=_read(_enum_group(NXOpen,'LoadOptions','LoadMethod'),'FromDirectory') is not None
+    same=_read(_load_enum('LoadMethod'),'FromDirectory') is not None
     if same:
         modes.insert(1,'같은 폴더')
     if len(paths)>1:
         modes.insert(1,'하위 폴더 검색')
     active=_read(report,'reference_mode')
     if active:
-        # Use NX's full assembly loader before attempting structure-only
-        # recovery. FromDirectory uses the directory of this assembly.
+        # Keep a normal full-load attempt available after the structure pass.
         modes=[active]
         if same and active!='같은 폴더':
             modes.append('같은 폴더')
         if active=='검색 폴더' and len(paths)>1:
             modes.append('하위 폴더 검색')
         modes.append('현재 입력 폴더')
+        modes=list(dict.fromkeys(modes))
+        if _read(report,'desktop_scan') and len(modes)==1:modes.append('기존 NX 설정')
     required={}
     owned=set()
     for i,mode in enumerate(modes):
@@ -2426,20 +2595,26 @@ def open_design(session,path,report):
         try:
             report.row('조립품 열기','%d/%d · %s · %s'%(i+1,len(modes),mode,path))
             with load_method(session,mode,folder,'',report,paths[1:]):
-                with _temporary_load_options(parts.LoadOptions,report) as (_,change):
-                    options=parts.LoadOptions
-                    for key in ('AllowSubstitution','AbortOnFailure'):
-                        if _read(options,key) is not None:
-                            change(key,False)
-                    components=_enum_group(NXOpen,'LoadOptions','LoadComponents')
-                    change('ComponentsToLoad',components.All)
-                    if _read(options,'PartLoadOption') is not None:
-                        change('PartLoadOption',_enum_group(NXOpen,'LoadOptions','LoadOption').FullyLoad)
-                    elif _read(options,'UsePartialLoading') is not None:
-                        change('UsePartialLoading',False)
+                options=_read(parts,'LoadOptions')
+                with _temporary_load_options(options,report) as (_,change):
+                    _configure_load(options,change,report)
+                    # Only retry after an explicit version warning. Keep the NX option
+                    # scoped to this attempt; _check_references still enforces exact
+                    # local paths and the original assembly's actual occurrences.
+                    if (active and i and _read(report,'version_notice') and
+                            mode in ('검색 폴더','하위 폴더 검색','같은 폴더','현재 입력 폴더') and
+                            _read(options,'AllowSubstitution') is not None and
+                            _read(report,'reference_mode')!='현재 입력 폴더'):
+                        try:
+                            change('AllowSubstitution',True)
+                        except Exception as err:
+                            report.row('버전 재시도 옵션 유지',one_line(err))
                     rows=[]
-                    none=_parent_mode(components)
-                    structure=((mode=='현재 입력 폴더' if active else mode in ('검색 폴더','하위 폴더 검색'))
+                    none=_parent_mode(_load_enum('LoadComponents'))
+                    early=bool(active and _read(report,'desktop_scan') and not i)
+                    structure=((early if _read(report,'desktop_scan') else
+                               (mode=='현재 입력 폴더' if active else mode in ('검색 폴더','하위 폴더 검색')))
+                               and _read(options,'ComponentsToLoad') is not None
                                and none is not None
                                and _read(report,'uf') is not None
                                and callable(_read(parts,'OpenBaseDisplay')))
@@ -2503,6 +2678,8 @@ def open_design(session,path,report):
                                 required[key]=local
                     _complete_references(session,part,folder,index,report,mode,rows,required)
                     if not _read(part,'IsFullyLoaded',True):
+                        if _read(report,'version_notice'):
+                            raise MissingPart('원본 ASSY가 부분 로드 상태입니다.')
                         raise RuntimeError('어셈블리가 부분 로드 상태입니다.')
                     return part
         except Exception as exc:
@@ -2578,41 +2755,81 @@ def rank_name(text):
 def box_candidates(uf,master,model,report):
     docs=_part_map(report)
     rows=[]
-    def visit(part,comp,labels):
+    members=[]
+    def visit(part,comp,labels,node=None):
         pulse(report,'조립 위치별 Box 후보 확인',len(rows),unit='개')
-        if not part.IsFullyLoaded:
-            raise RuntimeError('완전 로드가 필요한 구성품입니다. '+labels[-1])
         bodylist=[]
-        if _read(part,'Bodies') is None:
+        if not _read(part,'IsFullyLoaded',True):
+            report.warn('부분 로드 · '+labels[-1])
+        elif _read(part,'Bodies') is None:
             report.warn('바디 목록 확인 불가 · '+labels[-1])
         elif comp is not None or not _read(report,'unresolved'):
-            bodylist=solids_of(part)
+            try:
+                bodylist=solids_of(part)
+            except StopRequested:
+                raise
+            except Exception as exc:
+                report.warn('솔리드 확인 생략 · '+labels[-1]+' · '+one_line(exc))
         for i,body in enumerate(bodylist):
             if _read(report,'unresolved') and (comp.Tag,body.Tag) not in report.verified:
                 continue
             bname=_text(_read(body,'Name')) or 'Solid %d'%(i+1)
+            # Preserve the original ordinal for CAD keys and multi-solid filenames.
+            if _hardware_name(bname):
+                continue
             score=rank_name(' '.join([labels[-1],os.path.basename(part.FullPath),bname]))
-            # Sort by likely housing role without hiding other referenced PRTs.
             try:
                 box=model.AskBoundingBox(body.Tag)
                 volume=abs(product3(delta(box[3:],box[:3])))*unit_factor(part)**3
             except Exception:
                 volume=0.
             title=('Box 후보' if score>0 else '직접 확인')+'   |   '+'  /  '.join(labels)+'   ·   '+bname
-            rows.append(dict(label=title,score=score,volume=volume,comp=comp,bodies=[body]))
-        children=_assembly_children(uf,part,comp)
+            rows.append(dict(label=title,score=score,volume=volume,comp=comp,bodies=[body],
+                             file=part.FullPath,ordinal=i+1,multi=len(bodylist)>1))
+            if node is not None:node['keys'].append(_component_key(rows[-1]))
+        try:
+            children=_assembly_children(uf,part,comp)
+        except StopRequested:
+            raise
+        except Exception as exc:
+            report.warn('하위 참조 확인 생략 · '+labels[-1]+' · '+one_line(exc))
+            return
+        if node is not None and not node['keys'] and not children:
+            node['state']='솔리드 없음' if _read(part,'IsFullyLoaded',True) and _read(part,'Bodies') is not None else '참조 안 됨'
         for i,child in enumerate(children):
-            if child.IsSuppressed:
+            tag=_read(child,'Tag') or id(child)
+            if tag in seen:
                 continue
+            seen.add(tag)
             proto=_component_part(child,docs)
-            name=child.DisplayName
-            if not _read(proto,'FullPath') or (_read(report,'unresolved') and not _read(proto,'IsFullyLoaded',False)):
-                report.row('표시 제외',name)
+            name=_text(_read(child,'DisplayName')) or 'Component %d'%(i+1)
+            path=_text(_read(proto,'FullPath'))
+            display=path or _member_name(uf,child) or name
+            if _hardware_name(display):
                 continue
-            filename=os.path.basename(proto.FullPath)
+            info=dict(id=len(members)+1,parent=node['id'] if node else 0,
+                      name=os.path.basename(display.replace(chr(92),'/')),keys=[],state='')
+            members.append(info)
+            if _read(child,'IsSuppressed',False):
+                info['state']='억제'
+                continue
+            if not path:
+                info['state']='참조 안 됨'
+                report.warn('참조 안 됨 · '+name)
+                continue
+            filename=os.path.basename(path)
             label=filename if name.casefold() in (filename.casefold(),os.path.splitext(filename)[0].casefold()) else name+' · '+filename
-            visit(proto,child,labels+['%s [%d]'%(label,i+1)])
+            visit(proto,child,labels+['%s [%d]'%(label,i+1)],info)
+    seen=set()
     visit(master,None,[os.path.basename(master.FullPath)])
+    if _read(report,'desktop_scan'):
+        known={_file_key(m['name']) for m in members if not m['parent']}
+        for key,name in vars(report).get('scan_names',{}).items():
+            if key not in known and not _hardware_name(name):
+                members.append(dict(id=len(members)+1,parent=0,name=name,keys=[],state='참조 안 됨'))
+        report.scan_members=members
+        if members and report.path:
+            put_json(report.path+'.parts.json',dict(parts=members))
     if not rows and not getattr(report,'viewer',None):
         raise RuntimeError('선택 가능한 Box 솔리드를 찾지 못했습니다. 참조 경로와 부품 이름을 확인하세요.')
     return sorted(rows,key=lambda r:(-r['score'],-r['volume'],r['label']))
@@ -2680,7 +2897,7 @@ class LiveReview(object):
         self.item=review_item(src)
         self.book=ReviewBook(dict(output_dir=os.path.dirname(report.path),preview=False,
                                   _monitor=report.monitor),report)
-        if self.book.problem:
+        if self.book.problem and not getattr(report,'desktop_scan',False):
             raise RuntimeError(self.book.problem)
         self.meta=dict(groups=[],candidates=[],solids=[],omitted=[],info='',summary='',notice='')
         self.sequence=0
@@ -2746,7 +2963,7 @@ class LiveReview(object):
         meshes=[]
         n=0
         for i,(comp,b) in enumerate(todo):
-            name=(comp.DisplayName if comp else os.path.basename(master.FullPath))
+            name=_text(_read(comp,'DisplayName')) or os.path.basename(master.FullPath)
             pulse(self.report,'원본 조립품 3D · '+name,i,len(todo),'개')
             try:
                 occ=find_occurrence(session,uf,comp,b)
@@ -2757,9 +2974,12 @@ class LiveReview(object):
                 self.meta['omitted'].append(name)
                 self.report.row('표시 제외',name+' · '+one_line(exc))
                 continue
+            if n+data['triangles']>_MESH_LIMIT:
+                if not getattr(self.report,'desktop_scan',False):
+                    raise RuntimeError('조립품 3D 표시 한도를 초과했습니다. 최대 %s개 삼각형'%format(_MESH_LIMIT,','))
+                self.meta['omitted'].append(name)
+                continue
             n+=data['triangles']
-            if n>_MESH_LIMIT:
-                raise RuntimeError('조립품 3D 표시 한도를 초과했습니다. 최대 %s개 삼각형'%format(_MESH_LIMIT,','))
             group_ids[(_read(comp,'Tag'),b.Tag)]=len(meshes)
             meshes.append(data)
             self.meta['groups'].append(dict(name=name,count=data['triangles']))
@@ -2767,20 +2987,23 @@ class LiveReview(object):
             raise RuntimeError('원본 조립품의 3D를 읽지 못했습니다. NX 진단 로그를 확인하세요.')
         for row in rows:
             ids=[group_ids.get((_read(row['comp'],'Tag'),b.Tag)) for b in row['bodies']]
-            self.meta['candidates'].append(dict(label=row['label'],ids=ids if None not in ids else []))
+            self.meta['candidates'].append(dict(label=row['label'],ids=ids if None not in ids else [],
+                key=_component_key(row),name=_component_name(row),score=row.get('score',0)))
         if self.meta['omitted']:
             self.report.warn('원본 3D에서 솔리드 %d개 표시 누락 · %s'%(len(self.meta['omitted']),', '.join(self.meta['omitted'][:4])))
         self.item['before']=_mesh_join(meshes)
         self.book.draft(self.item)
         if not self.book.original_ready or self.book.problem:
             raise RuntimeError('원본 3D 비교 데이터 기록 실패 · '+self.book.problem)
-        self.event('original')
+        if not getattr(self.report,"batch_master",None):
+            self.event("original")
     def choose(self,rows,job,resume):
         self.meta['resume']=resume
         self.report.stage('원본 3D 검토 및 설정 대기')
         if not resume and not any(c['ids'] for c in self.meta['candidates']):
             raise RuntimeError('화면에서 확인할 수 있는 Box 후보가 없습니다.')
         reply=self.event('select',True)
+        self.report.reset_log=bool(reply.get('reset_log',False))
         if reply.get('action')!='start':
             raise StopRequested('사용자가 취소했습니다.')
         size=float(reply['size'])
@@ -3955,8 +4178,47 @@ def _pad_heights(mesh,axes,pads,tol,report):
     return out
 
 
+def _vb_outline(mesh,seed,tol,lo,hi):
+    import subprocess
+    engine=os.environ['NX_MODULE_ENGINE']
+    if not os.path.isabs(engine) or not os.path.isfile(engine):
+        raise RuntimeError('NX Module 5.3.5 실행 경로 확인 실패')
+    with tempfile.TemporaryDirectory(prefix='NXOutline_') as d:
+        src=os.path.join(d,'mesh.bin')
+        dst=os.path.join(d,'bars.bin')
+        with open(src,'xb') as fp:
+            fp.write(struct.pack('<3id',500,4,mesh['triangles'],tol))
+            for a in XYZ:
+                fp.write(struct.pack('<5d',*seed.axes[a],lo[a],hi[a]))
+                if a<2:
+                    fp.write(struct.pack('<2d',seed[a+1][0],seed[a+1][-1]))
+            fp.write(mesh['data'])
+        status=subprocess.run([engine,'--plan',src,dst],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,timeout=300,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if status.returncode:
+            raise RuntimeError('VB.NET 외곽 추출 실패 · '+status.stderr.decode('utf8','replace')[:450])
+        results={}
+        with open(dst,'rb') as fp:
+            if struct.unpack('<i',fp.read(4))!=(500,):
+                raise ValueError('VB.NET version')
+            for b in (0,1):
+                for sign in (-1,1):
+                    root,count=struct.unpack('<di',fp.read(12))
+                    results[b,sign]=root,[struct.unpack('<3d',fp.read(24)) for i in range(count)]
+            if fp.read(1):
+                raise ValueError('VB.NET outline')
+        return results
+
+
 def _projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor,extra):
-    lo,hi,step,knots,left,right=_plan_projection(mesh,seed.axes,report)
+    native=None
+    if os.environ.get('NX_MODULE_ENGINE'):
+        lo,hi=_outline_bounds(mesh,seed.axes,report)
+        report.stage('VB.NET · Z축 외곽과 독립 Foot 추출')
+        native=_vb_outline(mesh,seed,tol,lo,hi)
+        left=right=[None,None]
+    else:
+        lo,hi,step,knots,left,right=_plan_projection(mesh,seed.axes,report)
     choices=[]
     single=[]
     for b in (0,1):
@@ -3966,8 +4228,11 @@ def _projected_box(mesh,seed,report,wall_mm,floor_mm,tol,body,factor,extra):
             face=sign*seed[a+1][0 if sign<0 else -1]
             # Transverse fins can extend the scan past the corners. A ray
             # inside the wall is not evidence for a narrower housing.
-            values=[max(face,sign*t) for t in edge]
-            root,runs=_outline_runs(values,lo[b],step[b],knots[b],tol)
+            if native is not None:
+                root,runs=native[b,sign]
+            else:
+                values=[max(face,sign*t) for t in edge]
+                root,runs=_outline_runs(values,lo[b],step[b],knots[b],tol)
             if not runs and root>face+tol:
                 # Full-width low rail or a gap narrower than the scan pitch.
                 runs=[(lo[b],hi[b],root)]
@@ -4276,7 +4541,85 @@ def require_shell(bodies):
         raise RuntimeError('생성된 솔리드의 수 또는 이름이 중공 Box 형식과 다릅니다. 기존 입력은 유지합니다.')
 
 
+def _vb_compute(grid,mode,target=0.,report=None):
+    """The Windows host exports its own absolute path to the bundled NX job."""
+    import subprocess
+    engine=os.environ['NX_MODULE_ENGINE']
+    if not os.path.isabs(engine) or not os.path.isfile(engine):
+        raise RuntimeError('NX Module 5.3.5 실행 경로 확인 실패')
+    with tempfile.TemporaryDirectory(prefix='NXM5_') as d:
+        src=os.path.join(d,'input.bin')
+        dst=os.path.join(d,'output.bin')
+        gauge=getattr(grid,'gauges',(1.,0.))
+        with open(src,'xb') as stream:
+            stream.write(struct.pack('<3i3d',500,mode,len(grid.blocks),target,gauge[0],gauge[1] or 0.))
+            for v in grid.axes:
+                stream.write(struct.pack('<3d',*v))
+            for i,(zone,p,q) in enumerate(grid.blocks):
+                if zone!=('BOX' if i==0 else 'FOOT'):
+                    raise ValueError('BOX / FOOT 영역 확인')
+                stream.write(struct.pack('<6d',*p,*q))
+        process=subprocess.run([engine,'--plan',src,dst],stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180,
+                    creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        if process.returncode:
+            reason=process.stderr.decode('utf-8','replace').strip()
+            raise RuntimeError('VB.NET 계산 오류 '+str(process.returncode)+' '+reason[:450])
+        with open(dst,'rb') as stream:
+            def unpack(fmt):
+                return struct.unpack('<'+fmt,stream.read(struct.calcsize('<'+fmt)))
+            if unpack('i')!=(500,):
+                raise ValueError('VB.NET 계산 버전 불일치')
+            if mode==1:
+                result=[]
+                for i,(zone,_,_) in enumerate(grid.blocks,1):
+                    count,=unpack('i')
+                    for j in range(1,count+1):
+                        result.append(('MODULE_%s_%04d_%04d'%(zone,i,j),unpack('3d'),unpack('3d')))
+                if abs(math.fsum(product3(delta(b,a)) for _,a,b in result)-grid.volume())>max(.001,grid.volume()*2.e-5):
+                    raise RuntimeError('Split 전후 체적 불일치')
+            elif mode==2:
+                result=[]
+                for i in range(len(grid.blocks)+5):
+                    axis,sign=unpack('2i')
+                    lo,hi=unpack('3d'),unpack('3d')
+                    thick,z=unpack('di')
+                    result.append(_Plate(axis,sign,lo,hi,thick,('BOX','FOOT')[z]))
+            else:
+                area,aspect,jac,np,ne=unpack('3d2i')
+                if not 0<ne<=500000 or not 0<np<=4*ne:
+                    raise RuntimeError('QUAD4 계산 결과 크기 오류')
+                points=list(struct.iter_unpack('<3d',stream.read(24*np)))
+                elements,regions,thickness=[],[],[]
+                for a,b,c,e,z,t in struct.iter_unpack('<5id',stream.read(28*ne)):
+                    elements.append((a,b,c,e))
+                    regions.append(('BOX','FOOT')[z])
+                    thickness.append(round(t,6))
+                if len(elements)!=ne or len(points)!=np or min(thickness)<=0:
+                    raise RuntimeError('VB.NET QUAD4 출력 누락')
+                joints=_check_shell_edges(elements,regions,report)
+                if report:
+                    report.row('VB.NET 5.3.5','QUAD4 %d · 절점 %d · 접합 모서리 %d'%(ne,np,len(joints)))
+                result=dict(points=points,elements=elements,regions=regions,thickness=thickness,
+                            area=area,aspect=aspect,jac=jac,volume=grid.volume(),foot_edges=joints)
+            if stream.read(1):
+                raise RuntimeError('VB.NET 계산 출력 길이 불일치')
+            return result
+
+
+def _cached_shape(grid,mode):
+    # Only cache immutable, validated geometry. Never retain NX handles.
+    key=(os.environ['NX_MODULE_ENGINE'],tuple(map(tuple,grid.axes)),
+         tuple((z,tuple(a),tuple(b)) for z,a,b in grid.blocks),tuple(getattr(grid,'gauges',(1.,0.))))
+    cache=vars(grid).setdefault('_shape_cache',{})
+    if mode not in cache or cache[mode][0]!=key:
+        cache[mode]=(key,tuple(_vb_compute(grid,mode)))
+    return list(cache[mode][1])
+
+
 def _split_paths(grid):
+    if grid.blocks[0][0]=='BOX' and os.environ.get('NX_MODULE_ENGINE'):
+        return _cached_shape(grid,1)
     """Extend planar boundaries in the component frame before NX block creation."""
     if grid.blocks[0][0]!='BOX':
         _housing(grid)
@@ -4482,6 +4825,8 @@ def _housing(grid):
 
 
 def _skin(grid):
+    if os.environ.get('NX_MODULE_ENGINE'):
+        return _cached_shape(grid,2)
     # One closed exterior, independent of the number of saved Split solids.
     _,lo,hi=grid.blocks[0]
     t,f=grid.gauges
@@ -4602,6 +4947,8 @@ def plan_mesh(grid,target,report):
     grid.validate()
     if not math.isfinite(target) or target<=0:
         raise ValueError('요소 크기는 양수여야 합니다.')
+    if grid.blocks[0][0]=='BOX' and os.environ.get('NX_MODULE_ENGINE'):
+        return _vb_compute(grid,3,target,report)
     plates=_shell_plates(grid,target)
     levels,tiles=_plate_tiles(plates)
     widths=[[y-x for x,y in zip(v,v[1:])] for v in levels]
@@ -4703,7 +5050,7 @@ def _check_dummy_link(sf,fem,ip,master,report):
 
 def activate_fem(session,sf,fem,ip,master,report):
     if _read(session.Parts.BaseWork,'Tag')!=fem.Tag:
-        result=session.Parts.SetDisplay(fem,False,False)
+        result=_load_call(report,'FEM 표시',session.Parts.SetDisplay,fem,False,False)
         if isinstance(result,(tuple,list)) and len(result)>1:
             verify_rows(load_rows(result[-1],report),'FEM 전환',report)
     if _read(session.Parts.BaseWork,'Tag')!=fem.Tag:
@@ -4753,8 +5100,15 @@ def _check_space(fem):
         raise RuntimeError('Space Systems Thermal mm 설정 불일치 · %s / %s'%(solver,analysis))
 
 
-def _metric_template():
-    folders=[]
+class _TemplateUnavailable(RuntimeError):
+    pass
+
+
+def _metric_template(report=None):
+    root=os.environ.get('NX_MODULE_INSTALL_ROOT','')
+    folders=[os.path.join(root,'SIMULATION','templates')] if os.path.isabs(root) else []
+    if os.name=='nt':
+        folders.append(r'C:\Program Files\Siemens\NX2007\SIMULATION\templates')
     for key in ('UGII_BASE_DIR','UGII_ROOT_DIR','UGII_TEMPLATE_DIR'):
         for raw in os.getenv(key,'').split(';'):
             root=os.path.expandvars(raw.strip().strip('"'))
@@ -4762,13 +5116,19 @@ def _metric_template():
                 continue
             if key=='UGII_ROOT_DIR':
                 root=os.path.dirname(os.path.normpath(root))
-            folders.append(root if key=='UGII_TEMPLATE_DIR' else os.path.join(root,'simulation','templates'))
-    folders.append(r'C:\Program Files\Siemens\NX2007\simulation\templates')
+            folders.append(root if key=='UGII_TEMPLATE_DIR' else os.path.join(root,'SIMULATION','templates'))
+    seen=set()
     for folder in folders:
-        path=os.path.join(folder,_METRIC)
-        if os.path.isfile(path):
-            return path
-    raise RuntimeError('Thermal FEM 템플릿 누락 · '+_METRIC+' · '+' / '.join(folders))
+        path=os.path.abspath(os.path.join(folder,_METRIC))
+        if os.path.normcase(path) in seen:continue
+        seen.add(os.path.normcase(path))
+        if report is not None:report.row('Thermal 템플릿 검색',path)
+        try:
+            if os.path.isfile(path) and os.path.getsize(path)>0:
+                return path
+        except OSError:
+            continue
+    raise _TemplateUnavailable('Thermal FEM 템플릿 누락 · '+_METRIC+' · '+' / '.join(folders))
 
 
 def _palette(source):
@@ -4806,18 +5166,24 @@ def _palette(source):
 def _space_new(session,path,units,report):
     if units!=NXOpen.BasePart.Units.Millimeters:
         raise RuntimeError('Space Systems Thermal mm용 원본 파트가 필요합니다.')
-    source=_metric_template()
+    source=_metric_template(report)
     if _native_path(source)==_native_path(path):
         raise RuntimeError('템플릿과 FEM 저장 경로가 같습니다.')
     for native,key in ((False,_METRIC),(False,source),(True,_METRIC),(True,source),(False,None)):
         palette=key is None
         if palette:
-            key=_palette(source)
+            try:
+                key=_palette(source)
+            except (OSError,ImportError,LookupError) as exc:
+                report.row('PAX',one_line(exc))
+                key=None
             if not key:
                 break
+        mode=('presentation' if palette else ('native-' if native else '')+('absolute' if os.path.isabs(key) else 'filename'))
+        report.stage('Thermal FileNew · '+mode+' · '+key)
         new=session.Parts.FileNew()
+        accepted=False
         try:
-            report.row('Thermal FileNew',key)
             if not native:
                 new.ApplicationName='FemTemplate'
             new.UseBlankTemplate=False
@@ -4833,18 +5199,77 @@ def _space_new(session,path,units,report):
             if callable(post):
                 post(False)
             fem=new.Commit()
+            accepted=True
             if not fem or _native_path(fem.FullPath)!=_native_path(path) or unit_factor(fem)!=1.:
                 raise RuntimeError('Thermal FEM 경로 또는 단위 불일치')
             return fem
         except Exception as exc:
-            report.row('FileNew',one_line(exc))
-            if (os.path.exists(path) or _by_path(session,path) or _storage_error(exc) or _name_collision(exc) or
-                    not re.search('template|템플',str(exc),re.I)):
+            code=str(_read(exc,'ErrorCode',''))
+            report.row('FileNew',mode+' · '+code+' · '+one_line(exc))
+            if (accepted or os.path.exists(path) or _by_path(session,path) or _storage_error(exc) or _name_collision(exc)
+                    or isinstance(exc,StopRequested)
+                    or not (code=='3815003' or re.search(r'3815003|template|템플',str(exc),re.I))):
                 raise
             last=exc
         finally:
-            new.Destroy()
-    raise RuntimeError('Thermal 템플릿 선택 실패 · '+source+' · '+one_line(last))
+            try:
+                new.Destroy()
+            except Exception as cleanup:
+                if accepted:raise
+                report.row('FileNew 실패 후 Destroy',one_line(cleanup))
+    raise _TemplateUnavailable('Thermal 템플릿 선택 실패 · '+source+' · '+one_line(last)) from last
+
+
+_PANEL_THERMAL='// NX Module. Native FEM creation adapted from Panel 0.99.2 Nx.cs.\n// Separate journal only for a failed template lookup. No drawing or mesh edits.\nusing System;\nusing System.IO;\nusing System.Text;\nusing System.Collections.Generic;\nusing NXOpen;\nusing NXOpen.CAE;\nusing File=System.IO.File;\nusing Path=System.IO.Path;\nusing Session=NXOpen.Session;\npublic class ModuleThermalJournal\n{\n    static Session session;\n    static string dir=@"__JOB__";\n    static string femStage="Panel 0.99.2";\n    static Dictionary<string,string> cfg = new Dictionary<string,string>();\n    static string FileAt(string name){return Path.Combine(dir,name);}\n    static string Val(string key){return cfg.ContainsKey(key)?cfg[key]:"";}\n    static void Log(string text){File.AppendAllText(FileAt("panel-fem.log"),text+Environment.NewLine,Encoding.UTF8);}\n    static void Stage(string text){femStage=text;Log(text);}\n    static void Need(bool pass,string message){if(!pass)throw new InvalidOperationException(message);}\n    static string Norm(string value){\n        StringBuilder b=new StringBuilder();\n        foreach(char c in value.ToUpperInvariant())if(Char.IsLetterOrDigit(c))b.Append(c);\n        return b.ToString();\n    }\n    static Part Open(string path){\n        PartLoadStatus status;\n        Part doc=session.Parts.OpenDisplay(path,out status);\n        using(status){\n            if(status!=null&&status.NumberUnloadedParts!=0)Log("PRT load notices "+status.NumberUnloadedParts);\n        }\n        Need(doc!=null && SamePath(doc.FullPath,path) && doc.IsFullyLoaded &&\n             doc.PartUnits==BasePart.Units.Millimeters,"I_PRT 경로 또는 mm 단위 확인");\n        return doc;\n    }\n    // Read only actual displayed names for metric non-blank FEM templates.\n    static string CatalogName(){\n        var b=session.Parts.FileNew();\n        string found=null;\n        try{\n            b.ApplicationName="FemTemplate";\n            b.UseBlankTemplate=false;\n            b.Units=NXOpen.Part.Units.Millimeters;\n            var method=b.GetType().GetMethod("GetTemplates",System.Type.EmptyTypes);\n            if(method==null)return null;\n            var entries=method.Invoke(b,null) as System.Collections.IEnumerable;\n            if(entries==null)return null;\n            bool conflict=false;\n            foreach(object item in entries){\n                if(item==null)continue;\n                try{\n                    var kind=item.GetType();\n                    var units=kind.GetMethod("GetUnits",System.Type.EmptyTypes);\n                    var blank=kind.GetMethod("IsBlank",System.Type.EmptyTypes);\n                    var label=kind.GetMethod("GetName",System.Type.EmptyTypes);\n                    if(units==null||blank==null||label==null)continue;\n                    if(!Object.Equals(units.Invoke(item,null),NXOpen.Part.Units.Millimeters) ||\n                       !Object.Equals(blank.Invoke(item,null),false))continue;\n                    string value=Convert.ToString(label.Invoke(item,null)).Trim();\n                    if(!IsSpaceThermal(value.EndsWith(".fem",StringComparison.OrdinalIgnoreCase)?value.Substring(0,value.Length-4):value))continue;\n                    if(found!=null&&found!=value)conflict=true;\n                    found=value;\n                }catch(Exception ex){TemplateTrace("Catalog item "+ex.Message);}\n                finally{var d=item as IDisposable;if(d!=null)d.Dispose();}\n            }\n            return conflict?null:found;\n        }catch(Exception e){TemplateTrace("Catalog "+e.Message);return null;}\n        finally{ReleaseBuilder(b.Destroy,false,"Template list");}\n    }\n    static bool SamePath(string actual, string expected)\n    {\n        return !String.IsNullOrWhiteSpace(actual) && !String.IsNullOrWhiteSpace(expected) &&\n               String.Equals(Path.GetFullPath(actual), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);\n    }\n    static void ReleaseBuilder(System.Action destroy, bool committed, string context)\n    {\n        if (committed)\n        {\n            femStage = context + " · Destroy";\n            destroy();\n            return;\n        }\n        // Report the original creation or CommitMesh error if cleanup fails.\n        try { destroy(); }\n        catch (Exception e)\n        {\n            try { Log("실패 후 Destroy · " + e.Message); } catch (Exception) { }\n        }\n    }\n    static bool IsSpaceThermal(string name)\n    {\n        string key=Norm(name ?? "");\n        return key=="NXSPACESYSTEMSTHERMAL" || key=="SIMCENTERSPACESYSTEMSTHERMAL" ||\n               key=="SIMCENTER3DSPACESYSTEMSTHERMAL" || key=="SPACESYSTEMSTHERMAL";\n    }\n    static void ThermalReadback(FemPart fem, bool verify)\n    {\n        Need(fem.PartUnits==BasePart.Units.Millimeters,"Space Systems Thermal · FEM 길이 단위가 mm가 아닙니다.");\n        string solver,analysis;\n        fem.GetSolverAndAnalysisType(out solver,out analysis);\n        Need(IsSpaceThermal(solver) && Norm(analysis ?? "")=="THERMAL",\n             "Space Systems Thermal 설정 불일치 · "+solver+" / "+analysis);\n        string line=solver+"|"+analysis;\n        string file=FileAt("sweep-template.txt");\n        if (verify) Need(File.ReadAllText(file).Trim()==line,"재열기 후 Solver 불일치");\n        else File.WriteAllText(file,line,Encoding.UTF8);\n        Log("FEM Solver · "+solver+" / "+analysis);\n    }\n    const string MetricSpaceFile="femspacesysthermalmetric.fem";\n    static void TemplateTrace(string message)\n    {\n        File.AppendAllText(FileAt("template-search.txt"),message+Environment.NewLine,Encoding.UTF8);\n    }\n    static string InstalledSpaceTemplate()\n    {\n        var folders=new List<string>();\n        if(!String.IsNullOrWhiteSpace(Val("NxInstallRoot"))) folders.Add(Path.Combine(Val("NxInstallRoot"),"SIMULATION","templates"));\n        if(Path.DirectorySeparatorChar==\'\\\\\')\n            folders.Add(@"C:\\Program Files\\Siemens\\NX2007\\SIMULATION\\templates");\n        foreach(string key in new[]{"UGII_BASE_DIR","UGII_ROOT_DIR","UGII_TEMPLATE_DIR"})\n        {\n            foreach(string raw in (Environment.GetEnvironmentVariable(key)??"").Split(\';\'))\n            {\n                string root=raw.Trim().Trim(\'"\');\n                if(String.IsNullOrWhiteSpace(root)) continue;\n                if(key=="UGII_ROOT_DIR") root=Path.Combine(root,"..");\n                folders.Add(key=="UGII_TEMPLATE_DIR" ? root : Path.Combine(root,"SIMULATION","templates"));\n            }\n        }\n        TemplateTrace("NX SPACE SYSTEMS THERMAL | Thermal | mm");\n        var seen=new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);\n        foreach(string folder in folders)\n        {\n            try\n            {\n                if(!Path.IsPathRooted(folder) || folder.StartsWith(@"\\\\") || folder.StartsWith("//")) continue;\n                string home=Path.GetFullPath(folder);\n                if(seen.ContainsKey(home)) continue;\n                seen.Add(home,true);\n                string file=Path.Combine(home,MetricSpaceFile);\n                TemplateTrace("검색 · "+file);\n                if(Path.DirectorySeparatorChar==\'\\\\\' && new DriveInfo(Path.GetPathRoot(home)).DriveType==DriveType.Network) continue;\n                if(!File.Exists(file) || new FileInfo(file).Length==0 ||\n                    (File.GetAttributes(home)&FileAttributes.ReparsePoint)!=0 ||\n                    (File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0) continue;\n                return file;\n            }\n            catch(Exception ex) { TemplateTrace("검색 오류 · "+ex.Message); }\n        }\n        throw new FileNotFoundException("Space Systems Thermal · "+MetricSpaceFile+" 파일 확인 필요 · "+FileAt("template-search.txt"));\n    }\n\n    // FileNew may resolve a native template by its catalog key rather than\n    // a full filesystem path. Never guess a display label or use a blank part.\n    static string MetricPaletteLabel(string selected)\n    {\n        string folder=Path.GetDirectoryName(selected);\n        string found=null;\n        var flags=System.Text.RegularExpressions.RegexOptions.IgnoreCase |\n                  System.Text.RegularExpressions.RegexOptions.Singleline;\n        var timeout=TimeSpan.FromSeconds(1);\n        string[] palettes;\n        try {palettes=Directory.GetFiles(folder,"*.pax");} catch(IOException){return null;} catch(UnauthorizedAccessException){return null;}\n        foreach(string pax in palettes)\n        {\n            try\n            {\n                if((File.GetAttributes(pax)&FileAttributes.ReparsePoint)!=0 || new FileInfo(pax).Length>8388608) continue;\n                string xml=File.ReadAllText(pax);\n                if(xml.IndexOf("<!ENTITY",StringComparison.OrdinalIgnoreCase)>=0) continue;\n                xml=System.Text.RegularExpressions.Regex.Replace(xml,@"<!--.*?-->","",flags,timeout);\n                foreach(System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(\n                    xml,@"<PaletteEntry\\b[^>]*>.*?</PaletteEntry\\s*>",flags,timeout))\n                {\n                    string entry=m.Value;\n                    if(!System.Text.RegularExpressions.Regex.IsMatch(entry,\n                        @"<Filename\\b[^>]*>\\s*femspacesysthermalmetric\\.fem\\s*</Filename\\s*>",flags,timeout)) continue;\n                    if(!System.Text.RegularExpressions.Regex.IsMatch(entry,\n                        @"<Units\\b[^>]*>\\s*(?:metric|mm|millimeters?)\\s*</Units\\s*>",flags,timeout)) continue;\n                    string name=System.Text.RegularExpressions.Regex.Match(entry,\n                        @"<Presentation\\b[^>]*?\\sname\\s*=\\s*[""\']([^""\']+)[""\']",flags,timeout).Groups[1].Value.Trim();\n                    if(!IsSpaceThermal(name)) continue;\n                    if(found!=null && found!=name) return null;\n                    found=name;\n                }\n            }\n            catch(Exception ex) { TemplateTrace("PAX · "+ex.Message); }\n        }\n        return found;\n    }\n    static FemPart ThermalTemplate(string path)\n    {\n        Stage("Space Systems Thermal · mm CAE FEM 템플릿 검색");\n        string selected=InstalledSpaceTemplate();\n        Need(!SamePath(selected,path),"FEM 출력 경로가 CAE 템플릿과 같습니다.");\n        string[] modes={"filename","absolute","native-filename","native-absolute","presentation","catalog"};\n        string last="";\n        foreach(string mode in modes)\n        {\n            string key=mode=="catalog"?CatalogName():mode=="presentation" ? MetricPaletteLabel(selected) :\n                       mode.EndsWith("filename",StringComparison.Ordinal) ? MetricSpaceFile : selected;\n            if(String.IsNullOrEmpty(key)) continue;\n            bool accepted=false;\n            Stage("Space Systems Thermal · FileNew · "+mode+" · "+key);\n            try { return CreateThermalDocument(path,selected,key,mode,ref accepted); }\n            catch(Exception error)\n            {\n                var e=error.GetBaseException();\n                var nx=e as NXException;\n                last=(nx==null?"":"NX "+nx.ErrorCode+" · ")+e.Message;\n                TemplateTrace(mode+" · "+femStage+" · "+last);\n                string msg=e.Message.ToLowerInvariant();\n                if(accepted || File.Exists(path) || nx==null || nx.ErrorCode==906 ||\n                   !(nx.ErrorCode==3815003 || msg.Contains("template") || msg.Contains("템플릿") || msg.Contains("템플레이트"))) throw;\n            }\n        }\n        throw new InvalidOperationException("NX FileNew · "+MetricSpaceFile+" · "+last+" · "+FileAt("template-search.txt"));\n    }\n    static FemPart CreateThermalDocument(string path,string selected,string key,string mode,ref bool accepted)\n    {\n        var creator=session.Parts.FileNew();\n        bool committed=false;\n        try\n        {\n            bool native=mode.StartsWith("native-",StringComparison.Ordinal);\n            string app=native ? "NX default" : "FemTemplate";\n            TemplateTrace("시도 · "+mode+" · "+app+" · "+key);\n            if(!native) creator.ApplicationName=app;\n            creator.UseBlankTemplate=false;\n            creator.Units=NXOpen.Part.Units.Millimeters;\n            if(mode=="presentation"||mode=="catalog") creator.TemplatePresentationName=key;\n            else creator.TemplateFileName=key;\n            creator.MakeDisplayedPart=true;\n            creator.NewFileName=path;\n            // No interactive post-creation dialogs in run_journal.\n            var post=creator.GetType().GetMethod("AllowTemplatePostPartCreationAction",new System.Type[]{typeof(bool)});\n            if(post!=null) post.Invoke(creator,new object[]{false});\n            Need(!creator.UseBlankTemplate && creator.Units==NXOpen.Part.Units.Millimeters,\n                 "FileNew · CAE 템플릿 mm 단위 또는 빈 템플릿 설정 오류");\n            Stage("CAE FEM FileNew · "+app+" · "+selected);\n            FemPart result=creator.Commit() as FemPart;\n            accepted=true;\n            committed=true;\n            Need(result!=null && SamePath(result.FullPath,path) && result.PartUnits==BasePart.Units.Millimeters,\n                 "Space Systems Thermal 템플릿 FEM 형식, 경로 또는 단위 불일치");\n            TemplateTrace("선택 완료 · "+mode+" · "+app+" · "+key);\n            File.WriteAllText(FileAt("sweep-cae-template.txt"),app+"|Millimeters|"+selected,Encoding.UTF8);\n            return result;\n        }\n        catch (System.Reflection.TargetInvocationException error)\n        {\n            if (error.InnerException!=null) throw error.InnerException;\n            throw;\n        }\n        finally { ReleaseBuilder(creator.Destroy,committed,"CAE FEM FileNew"); }\n    }\n\n    static void Create()\n    {\n        Need(IsSpaceThermal(Val("Solver")) && Norm(Val("Analysis"))=="THERMAL",\n             "Space Systems Thermal · Solver 설정 오류");\n        string path=Val("Output");\n        Need(!String.IsNullOrWhiteSpace(path) && path.EndsWith(".fem",StringComparison.OrdinalIgnoreCase)\n             && !File.Exists(path),"새 FEM 출력 경로를 확인하세요.");\n        Need(!String.Equals(Path.GetFileNameWithoutExtension(path),Path.GetFileNameWithoutExtension(Val("WorkPart")),\n                            StringComparison.OrdinalIgnoreCase),"FEM과 I_PRT가 같은 기본 이름을 사용합니다.");\n        Stage("I_PRT 열기 · "+Val("WorkPart"));\n        Part master = Open(Val("WorkPart"));\n\n        var geometry = new List<Body>();\n        foreach (Body body in master.Bodies.ToArray())\n            if (body.IsSolidBody && !body.IsOccurrence) geometry.Add(body);\n        Need(geometry.Count>0,"I_PRT에 자체 Solid가 없습니다.");\n        Stage("Space Systems Thermal · 전체 Solid "+geometry.Count+"개 · "+path);\n        FemPart fem=ThermalTemplate(path);\n        Stage("FEM 생성 옵션 · "+geometry.Count+" Body");\n        using (FemSynchronizeOptions sync = fem.NewFemSynchronizeOptions())\n        using (FemCreationOptions opt = fem.NewFemCreationOptions())\n        {\n            opt.SetAutoGenIdeal(false);\n            opt.SetCadData(master,"");\n            sync.SetAllSynchronizeFlags(false);\n            opt.SetGeometryOptions(FemCreationOptions.UseBodiesOption.SelectedBodies,geometry.ToArray(),sync);\n            opt.SetSolverOptions(Val("Solver"),Val("Analysis"),BaseFemPart.AxisymAbstractionType.None);\n            opt.SetDescription(new string[0]);\n            Stage("FinalizeCreation");\n            fem.FinalizeCreation(opt);\n        }\n        Need(SamePath(fem.FullPath,path),"FEM 생성 경로 불일치");\n        Stage("FEM 작업 파트 지정");\n        fem.SetFemAsWork();\n        ThermalReadback(fem,false);\n\n        using(PartSaveStatus saved=fem.Save(BasePart.SaveComponents.False,BasePart.CloseAfterSave.True)){\n            Need(saved==null||(saved.NumberUnsavedParts==0&&saved.NumberUnsavedObjects==0),"FEM 저장 실패");\n        }\n        Need(File.Exists(path)&&new FileInfo(path).Length>0,"FEM 파일 확인 실패");\n    }\n    public static void Main(string[] args){\n        try{\n            foreach(string row in File.ReadAllLines(FileAt("job.ini"),Encoding.UTF8)){\n                int p=row.IndexOf(\'=\');\n                if(p>0)cfg[row.Substring(0,p)]=row.Substring(p+1);\n            }\n            session=Session.GetSession();\n            Create();\n            File.WriteAllText(FileAt("complete.txt"),Val("Nonce"),Encoding.UTF8);\n        }catch(Exception ex){\n            Exception root=ex.GetBaseException();\n            var nx=root as NXException;\n            File.WriteAllText(FileAt("failure.txt"),femStage+" · "+(nx==null?"":"NX "+nx.ErrorCode+" · ")+root.Message,Encoding.UTF8);\n        }\n    }\n}\n'
+
+
+def _panel_thermal_create(session,slot,ip,report):
+    """Panel 0.99.2 native FileNew + FinalizeCreation. Only a private FEM can be written."""
+    import subprocess
+    runner=_panel_runner()
+    if not runner:
+        raise _TemplateUnavailable('Panel FEM 생성용 run_journal.exe 경로를 확인할 수 없습니다.')
+    path=slot.path
+    if (os.path.lexists(path) or _by_path(session,path) or not os.path.basename(path).lower().startswith('nxm_')
+            or _native_path(os.path.dirname(path))!=_native_path(os.path.dirname(ip.FullPath))):
+        raise RuntimeError('Panel FEM 작업 경로 충돌 · '+path)
+    root=os.path.dirname(runner)
+    if os.path.basename(root).lower() in ('ugii','nxbin'):
+        root=os.path.dirname(root)
+    nonce=uuid.uuid4().hex
+    cfg=dict(Output=path,WorkPart=ip.FullPath,Nonce=nonce,NxInstallRoot=root,Solver=_SPACE,Analysis='Thermal')
+    if any('\n' in v or '\r' in v for v in cfg.values()):
+        raise ValueError('FEM 생성 경로 확인')
+    report.stage('Panel 0.99.2 C# · Space Systems Thermal mm · I_PRT 열기 및 FEM 생성')
+    with tempfile.TemporaryDirectory(prefix='nxm_panel_fem_') as folder:
+        def loc(name):return os.path.join(folder,name)
+        def read(name):
+            try:
+                with open(loc(name),'r',encoding='utf-8-sig',errors='replace') as f:return f.read(32000).strip()
+            except OSError:return ''
+        with open(loc('job.ini'),'w',encoding='utf-8-sig') as fp:
+            fp.write(''.join(k+'='+v+'\n' for k,v in cfg.items()))
+        script=loc('PanelThermal.cs')
+        with open(script,'w',encoding='utf-8-sig') as fp:
+            fp.write(_PANEL_THERMAL.replace('__JOB__',folder.replace('"','""')))
+        env=dict(os.environ)
+        env.pop('NX_IDEALIZE_JOB',None)
+        try:
+            with open(loc('console.txt'),'wb') as stream:
+                result=subprocess.run([runner,script],cwd=folder,env=env,stdin=subprocess.DEVNULL,
+                    stdout=stream,stderr=subprocess.STDOUT,timeout=300,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        finally:
+            for name in ('template-search.txt','panel-fem.log','console.txt'):
+                detail=read(name)
+                if detail:report.row('Panel · '+name,detail)
+        if result.returncode or read('complete.txt')!=nonce or read('failure.txt'):
+            msg=read('failure.txt') or read('console.txt')[-700:] or 'NX 저널 결과 없음'
+            raise _TemplateUnavailable('Panel FEM · '+msg)
+        slot.written=_result_version(path)
+        if not slot.written or not slot.written[2]:
+            raise RuntimeError('Panel FEM 저장 결과 없음')
+    report.stage('Panel FEM 재열기 · I_PRT 연결 및 Thermal mm 확인')
+    return slot.reopen(session,report,session.Parts.OpenBaseDisplay)
 
 
 def _items(collection):
@@ -5115,7 +5540,8 @@ def _upper_size(grid):
 def _largest_mesh(fem,plan,report):
     session=plan['session']
     fe=fem.BaseFEModel
-    def trial(size,keep=False):
+    def trial(size,keep=False,reused=False):
+        plan["attempts"]=plan.get("attempts",0)+1
         mark=session.SetUndoMark(NXOpen.Session.MarkVisibility.Invisible,'Module QUAD4')
         accepted=False
         try:
@@ -5127,7 +5553,7 @@ def _largest_mesh(fem,plan,report):
                 if _storage_error(exc) or _name_collision(exc) or str(_read(exc,'ErrorCode'))=='3520035':
                     raise
                 report.row('QUAD4 실패','%.10g mm · %s'%(size,one_line(exc)))
-                if size<=minimum or keep and size!=upper:
+                if not reused and (size<=minimum or keep and size!=upper):
                     raise
                 return False
             accepted=keep
@@ -5150,6 +5576,10 @@ def _largest_mesh(fem,plan,report):
 
     upper=_upper_size(plan['grid'])
     minimum=upper/1024.
+    cached=plan.get('last_auto',0)
+    if minimum<cached<upper and trial(cached,True,True):
+        report.row('자동 크기 재사용','%.10g mm'%cached)
+        return
     if trial(upper,True):
         return
     high=upper
@@ -5168,6 +5598,10 @@ def _largest_mesh(fem,plan,report):
     trial(low,True)
 
 
+class _MixedMesh(RuntimeError):
+    pass
+
+
 def _trial_mesh(fem,plan,report,size):
     plan['size']=size
     fe=fem.BaseFEModel
@@ -5179,22 +5613,39 @@ def _trial_mesh(fem,plan,report,size):
     except Exception as exc:
         raise _SkinError('CAE 외곽 조회 · '+one_line(exc)) from exc
     report.row('CAE 외곽면','%d개 · 본체 6방향 및 Foot 밑면'%len(faces))
-    # Freeze both selections before the first CommitMesh. Once a region
-    # is meshed, NX may omit its faces in subsequent polygon queries.
-    # Undo invalidates handles, so never reuse a selection across trials.
-    if plan.get('tabs'):
-        groups={'BOX':[],'FOOT':[]}
-        for face in faces:
-            groups[plan['face_groups'][face.Tag]].append(face)
-        if not groups['BOX'] or (len(plan['grid'].blocks)>1 and not groups['FOOT']):
-            raise _SkinError('메시 생성 전 본체 또는 Foot 선택 누락')
-        report.row('생성 전 선택','본체 %d면 · Foot 밑면 %d면'%(
-            len(groups['BOX']),len(groups['FOOT'])))
+    # Try one all-skin commit. Only a mixed NX Mesh needs the old split path.
+    session=plan.get('session') if plan.get('tabs') and len(plan['grid'].blocks)>1 else None
+    if plan.get('split_commit'):
+        for zone in ('BOX','FOOT'):
+            subset=[f for f in faces if plan['face_groups'][f.Tag]==zone]
+            if not subset:
+                raise _SkinError('메시 생성 전 '+zone+' 선택 누락')
+            _commit_skin(fem,subset,size,report,zone)
     else:
-        groups={'외곽':faces}
-    for key,subset in groups.items():
-        if subset:
-            _commit_skin(fem,subset,size,report,key)
+        mark=session.SetUndoMark(NXOpen.Session.MarkVisibility.Invisible,'Module ownership') if session else None
+        try:
+            _commit_skin(fem,faces,size,report,'전체 외곽')
+            fe.UpdateFemodel()
+            try:
+                verify_mesh(fem,plan['sf'],plan,report,False)
+                return
+            except _MixedMesh:
+                if mark is None:
+                    raise
+                session.UndoToMark(mark,None)
+                fe.UpdateFemodel()
+                cells=fe.FeelementLabelMap
+                try:
+                    if cells.NumElements or _mate_count(fe)!=plan['mates']:
+                        raise _SkinError('영역 분리 전 메시 원복 실패')
+                finally:
+                    cells.Dispose()
+                plan['split_commit']=True
+                report.row('Collector 분리','단일 Mesh에 두 영역 포함 · 4.6.1 방식으로 재생성')
+        finally:
+            if mark is not None:
+                session.DeleteUndoMark(mark,None)
+        return _trial_mesh(fem,plan,report,size)
     report.stage('2D QUAD4 · FE 갱신 및 전체 요소 검사')
     fe.UpdateFemodel()
     verify_mesh(fem,plan["sf"],plan,report,False)
@@ -5264,8 +5715,12 @@ def verify_mesh(fem,sf,plan,report,full):
     cells=fe.FeelementLabelMap
     signature=hashlib.sha256()
     owners={}
+    anchors={}
+    sides=collections.defaultdict(set)
+    handed=dot(cross(grid.axes[0],grid.axes[1]),grid.axes[2])
     try:
         label=0
+        quad=_enum_group(NXOpen.CAE,'ElementTypes','Shape').Quad
         for i in range(cells.NumElements):
             if i%1000==0:
                 pulse(report,'Thermal QUAD4 면과 연결 확인',i,cells.NumElements,'요소')
@@ -5279,7 +5734,7 @@ def verify_mesh(fem,sf,plan,report,full):
             ns=e.GetNodes()
             if not ns or any(n is None for n in ns):
                 raise RuntimeError('요소 절점 누락 · '+str(label))
-            if e.Shape!=_enum_group(NXOpen.CAE,'ElementTypes','Shape').Quad or len(ns)!=4:
+            if e.Shape!=quad or len(ns)!=4:
                 raise RuntimeError('QUAD4 이외의 요소 · '+str(label))
             pts=[project(as_xyz(n.Coordinates),grid.axes) for n in ns]
             if not all(math.isfinite(x) for p in pts for x in p):
@@ -5298,7 +5753,9 @@ def verify_mesh(fem,sf,plan,report,full):
             if plan.get('tabs'):
                 mesh=e.Mesh
                 if mesh is None or owners.setdefault(mesh.Tag,(f.region,mesh))[0]!=f.region:
-                    raise RuntimeError('본체와 Foot이 동일한 메시를 사용합니다.')
+                    raise _MixedMesh('본체와 Foot이 동일한 메시를 사용합니다.')
+                anchors.setdefault(mesh.Tag,label)
+                sides[mesh.Tag].add('TOP' if corners[0]*f.sign*handed>0 else 'BOTTOM')
             q=tuple(n.Label for n in ns)
             elems.append(q)
             signature.update(struct.pack('<5q',label,*min(q[k:]+q[:k] for k in range(4))))
@@ -5327,21 +5784,29 @@ def verify_mesh(fem,sf,plan,report,full):
         raise RuntimeError('재열기 후 절점 좌표 또는 요소 연결 변경')
     plan['mesh_hash']=signature.digest()
     plan['owners']=owners
+    plan['property_labels']={anchors[tag]:(z,next(iter(sides[tag])) if len(sides[tag])==1 else 'MIXED')
+                             for tag,(z,_) in owners.items()}
     plan['actual']=counts
+    if full and plan.get('preview') and len(elems)<=120000:
+        try:
+            with open(plan['preview'],'xb') as out:
+                pack=struct.Struct('<12f').pack
+                world={k:grid.world(p) for k,p in positions.items()}
+                for a,b,c,d in elems:
+                    out.write(pack(*world[a],*world[b],*world[c],*world[d]))
+        except (OSError,OverflowError,struct.error) as exc:
+            report.row('메시 표시 생략',one_line(exc))
     report.row('Space Systems Thermal','QUAD4 %d · 절점 %d · 공통 모서리 %d'%counts)
 
 
 # Thermal shell cards. Values on the UI wire are always SI except thickness in mm.
 _FIELDS={
- 't':'THICKNESS SHELLTHICKNESS ELEMENTTHICKNESS WALLTHICKNESS THICKSHELL MEMBRANETHICKNESS',
- 'rho':'MASSDENSITY DENSITY RHO',
- 'cp':'SPECIFICHEAT SPECIFICHEATCAPACITY SPECIFICHEATATCONSTANTPRESSURE CP SPHEAT',
- 'k':'THERMALCONDUCTIVITY CONDUCTIVITY K',
- 'alpha':'SOLARABSORPTIVITY SOLARABSORPTANCE SOLARABSORPTION SOLARABSORPTIONCOEFFICIENT ABSORPTIVITY ABSORPTANCE SOLARALPHA',
- 'epsilon':'IREMISSIVITY INFRAREDEMISSIVITY EMISSIVITY THERMALEMISSIVITY HEMISPHERICALEMISSIVITY INFRAREDEMITTANCE'}
-_SI={'rho':'KilogramPerCubicMeter KilogramPerMeterCubed kg/m3',
-     'cp':'JoulePerKilogramCelsius JoulePerKilogramKelvin J/(kg*K) J/kg/K J/(kg*C)',
-     'k':'WattPerMeterCelsius WattPerMeterKelvin W/(m*K) W/m/K W/(m*C)'}
+ 't':'THICKNESS SHELLTHICKNESS ELEMENTTHICKNESS WALLTHICKNESS THICKSHELL MEMBRANETHICKNESS T',
+ 'alpha':'SOLARABSORPTIVITY SOLARABSORPTANCE SOLARABSORPTION SOLARABSORPTIONCOEFFICIENT ABSORPTIVITY ABSORPTANCE SOLARALPHA SOLARABSORPTANCEFACTOR SOLARABSORPTIVITYCOEFFICIENT SHORTWAVEABSORPTIVITY SHORTWAVEABSORPTANCE SOLARABSORPTIONFACTOR SOLARABSORPTIVITYVALUE',
+ 'epsilon':'IREMISSIVITY INFRAREDEMISSIVITY EMISSIVITY THERMALEMISSIVITY HEMISPHERICALEMISSIVITY INFRAREDEMITTANCE IREMITTANCE THERMALEMITTANCE LONGWAVEEMISSIVITY INFRAREDEMISSIVITYVALUE HEMISPHERICALEMITTANCE THERMALIREMISSIVITY'}
+_SI={'rho':'KilogramPerCubicMeter KilogramPerMeterCubed KilogramPerMeterCube kg/m3',
+     'cp':'JoulePerKilogramCelsius JoulePerKilogramKelvin J/(kg*K) J/kg/K J/(kg*C) J/(kg*degC) JoulePerKilogramDegreeCelsius',
+     'k':'WattPerMeterCelsius WattPerMeterKelvin W/(m*K) W/m/K W/(m*C) W/(m*degC) WattPerMeterDegreeCelsius'}
 
 
 def _material_specs(values,has_foot):
@@ -5351,13 +5816,19 @@ def _material_specs(values,has_foot):
         name=str(data.get('name') or '').strip()
         if not name or len(name)>50 or any(c in name for c in '\r\n\t'):
             raise ValueError(zone+' 재질 이름 확인')
-        spec={'name':'MOD_'+zone+'_'+name}
-        for key in _FIELDS:
+        spec={'name':name}
+        for key in itertools.chain(_FIELDS,_SI):
             v=float(data[key])
             if not math.isfinite(v) or (not 0<=v<=1 if key in ('alpha','epsilon') else v<=0):
                 raise ValueError(zone+' 입력 범위 오류 · '+key)
             spec[key]=v
         specs[zone]=spec
+    if has_foot and specs['BOX']['name'].casefold()==specs['FOOT']['name'].casefold():
+        if any(specs['BOX'][f]!=specs['FOOT'][f] for f in _SI):
+            for z in specs:
+                specs[z]['name']='MOD_'+z+'_'+specs[z]['name']
+        else:
+            specs['FOOT']['name']=specs['BOX']['name']
     return specs
 
 
@@ -5372,32 +5843,61 @@ def _unit_for(fem,field):
             u=fem.UnitCollection.FindObject(name)
             if u is not None:
                 return u
-        except Exception:
-            pass
+        except Exception as exc:
+            if _prop_fatal(exc):
+                raise
     for u in _items(fem.UnitCollection):
-        if any(_key(_read(u,attr,'')) in [_key(n) for n in names] for attr in ('TypeName','Abbreviation')):
+        if any(_canon_material(_prop_get(u,attr,'')) in [_canon_material(n) for n in names] for attr in ('TypeName','Abbreviation')):
             return u
     raise RuntimeError('열물성 SI 단위 없음 · '+names[0])
 
 
 def _fields(t):
-    return [t.GetPropertyNameByIndex(i) for i in range(t.GetPropertyCount())]
+    return [k for k in dict.fromkeys(t.GetPropertyNameByIndex(i) for i in range(t.GetPropertyCount())) if k and k.strip()]
 
 
-def _thermal_scalar(fem,t,field,value,write):
-    key=next((k for k in _fields(t) if _key(k) in _FIELDS[field].split()),None)
+def _thermal_scalar(fem,t,field,value,write,key=None,access=None,builder=False):
+    key=key or next((k for k in _fields(t) if _key(k) in _FIELDS.get(field,'').split()),None)
     if not key:
         raise RuntimeError('열물성 항목 없음 · '+field+' · '+str(_fields(t)))
     unit=_unit_for(fem,field)
-    kind=_key(t.GetBasePropertyType(key))
-    if kind.endswith('SCALARFIELDWRAPPER'):
+    kind=_key(access or _nx_kind(t,key))
+    if field in ('alpha','epsilon') and _key(_probe(_nx_kind,t,key) or '').endswith('DOUBLE'):
+        kind='DOUBLE'
+    if field in ('alpha','epsilon') and kind.endswith(('FIELDWRAPPER','FIELDEXPRESSION')) and not kind.endswith('SCALARFIELDWRAPPER'):
+        wrap=kind.endswith('FIELDWRAPPER')
+        api='FieldWrapper' if wrap else ('ScalarField' if hasattr(t,'GetScalarFieldPropertyValue') else 'BaseScalarField')
         if write:
-            expr=fem.Expressions.CreateSystemExpressionWithUnits(format(value,'.16g'),unit)
-            t.SetScalarFieldWrapperPropertyValue(key,fem.FieldManager.CreateScalarFieldWrapperWithExpression(expr))
+            constant=fem.FieldManager.CreateFieldExpression(format(value,'.16g'),None)
+            entry=fem.FieldManager.CreateFieldWrapper(constant) if wrap else constant
+            getattr(t,'Set'+api+'PropertyValue')(key,entry)
+        saved=getattr(t,'Get'+api+'PropertyValue')(key)
+        result=float((saved.GetField() if wrap else saved).GetFieldExpressionString())
+    elif kind.endswith('SCALARFIELDWRAPPER'):
+        if write:
+            expr=None
+            if builder:
+                current=_probe(_prop_get(t,'GetScalarFieldWrapperPropertyValue'),key)
+                expr=_probe(_prop_get(current,'GetExpression'))
+                if expr is not None:
+                    edit=_prop_get(fem.Expressions,'EditWithUnits')
+                    try:
+                        if not callable(edit):
+                            raise AttributeError('EditWithUnits')
+                        edit(expr,unit,format(value,'.16g'))
+                    except (StopRequested,MemoryError):
+                        raise
+                    except Exception as exc:
+                        if _prop_fatal(exc):
+                            raise
+                        expr=None
+            if expr is None:
+                expr=fem.Expressions.CreateSystemExpressionWithUnits(format(value,'.16g'),unit)
+                t.SetScalarFieldWrapperPropertyValue(key,fem.FieldManager.CreateScalarFieldWrapperWithExpression(expr))
         expr=t.GetScalarFieldWrapperPropertyValue(key).GetExpression()
         actual=expr.Units
         result=expr.GetValueUsingUnits(_enum_group(NXOpen,'Expression','UnitsOption').Expression)
-    elif unit is None and kind.endswith('DOUBLE'):
+    elif unit is None and kind.endswith(('DOUBLE','REAL')):
         if write:
             t.SetDoublePropertyValue(key,value)
         result=t.GetDoublePropertyValue(key)
@@ -5414,140 +5914,2039 @@ def _thermal_scalar(fem,t,field,value,write):
         result=fem.UnitCollection.Convert(actual,unit,result)
     if not math.isclose(result,value,rel_tol=1.e-6,abs_tol=1.e-10):
         raise RuntimeError('%s 물성 불일치 · 요청 %g / NX %g'%(key,value,result))
+    return result
 
 
-def _new_material(fem,spec):
+def _invalid_om(exc):
+    msg=_canon_material(str(exc))
+    return 'INVALIDOMDATASTRUCTURE' in msg or ('OM데이터구조' in msg and any(k in msg for k in ('잘못','유효하지','올바르지')))
+
+
+def _prop_fatal(exc):
+    return isinstance(exc,(MemoryError,StopRequested)) or _storage_error(exc) or _invalid_om(exc)
+
+
+def _prop_get(obj,key,default=None):
+    try:
+        return getattr(obj,key)
+    except Exception as exc:
+        if _prop_fatal(exc):
+            raise
+        return default
+
+
+def _probe(call,*args):
+    if not callable(call):
+        return None
+    try:
+        return call(*args)
+    except (StopRequested,MemoryError):
+        raise
+    except Exception as exc:
+        if _prop_fatal(exc):
+            raise
+        return None
+
+
+def _unit_info(u):
+    return {a:str(_prop_get(u,a,'') or '') for a in ('Measure','TypeName','Abbreviation')}
+
+
+def _nx_kind(t,key,base=True):
+    method=t.GetBasePropertyType if base else t.GetPropertyType
+    value=method(key)
+    owner='BasePropertyTable' if base else 'PropertyTable'
+    group=_probe(_enum_group,NXOpen if base else _prop_get(NXOpen,'CAE'),owner,
+                 'BasePropertyType' if base else 'PropertyType')
+    
+    for enum in (group,type(value)):
+        if enum is None or enum in (str,int,float,bool):
+            continue
+        for member in ('Boolean','Integer','Double','Scalar','ScalarWithData','ScalarWithUnits',
+                       'ScalarFieldWrapper','FieldWrapper','ScalarFieldTableWrapper','ScalarTable',
+                       'PhysicalMaterial','NamedPropertyTable','NamedPropertyTableArray','Reference',
+                       'ComplexScalarFieldWrapper','DoubleArray','IntegerArray','String','StringArray','ReferenceArray',
+                       'Real','FieldExpression','ExtMenu','Material','Unknown'):
+            v=_prop_get(enum,member)
+            if v is not None and (v==value or _prop_get(v,'value',v)==_prop_get(value,'value',value)):
+                return member
+    name=_prop_get(value,'name') or _prop_get(value,'Name')
+    if name and not callable(name):
+        return str(name)
+    return re.sub(r'[\s:=(]+\s*-?\d+[\s)>]*$','',str(value).strip())
+
+
+def _inspect_field(t,name):
+    kind=_probe(_nx_kind,t,name) or 'Unknown'
+    if _key(kind).endswith('UNKNOWN'):
+        kind=_probe(_nx_kind,t,name,False) or kind
+    desc=_probe(_prop_get(t,'GetPropertyDescriptorName'),name)
+    row=dict(name=name,descriptor=str(desc or ''),kind=kind,unit=_unit_info(None))
+    code=_key(kind)
+    if code.endswith(('BOOLEAN','INTEGER')):
+        role='Boolean' if code.endswith('BOOLEAN') else 'Integer'
+        row['current']=_probe(_prop_get(t,'Get'+role+'PropertyValue'),name)
+        return row
+    if any(x in code for x in ('ARRAY','COMPLEX','VECTOR','MATRIX','SCALARTABLE','FIELDTABLE','STRING','COORDINATESYSTEM')):
+        return row
+    unit=None
+    if code.endswith('FIELDWRAPPER'):
+        wrapper=_probe(_prop_get(t,'GetScalarFieldWrapperPropertyValue'),name)
+        if wrapper is not None and _probe(_prop_get(wrapper,'GetExpression')) is not None:
+            unit=_prop_get(_probe(_prop_get(wrapper,'GetExpression')),'Units')
+            row['access']='ScalarFieldWrapper'
+    if unit is None:
+        pair=_probe(_prop_get(t,'GetBaseScalarWithDataPropertyValue'),name)
+        if isinstance(pair,(tuple,list)) and len(pair)==2:
+            unit=pair[1]
+            row.setdefault('access','ScalarWithData')
+        elif not _field_role(row):
+            wrapper=_probe(_prop_get(t,'GetScalarFieldWrapperPropertyValue'),name)
+            if wrapper is not None and _probe(_prop_get(wrapper,'GetExpression')) is not None:
+                row['access']='ScalarFieldWrapper'
+                unit=_prop_get(_probe(_prop_get(wrapper,'GetExpression')),'Units')
+            else:
+                for role in ('Boolean','Integer'):
+                    v=_probe(_prop_get(t,'Get'+role+'PropertyValue'),name)
+                    if type(v) is (bool if role=='Boolean' else int):
+                        row.update(access=role,current=v)
+                        break
+    row['unit']=_unit_info(unit)
+    return row
+
+
+def _material_dump(fem,t,report,zone,phase):
+    rows=[_inspect_field(t,name) for name in dict.fromkeys(_fields(t)) if name and name.strip()]
+    data=dict(zone=zone,phase=phase,neutral=str(_prop_get(t,'DescriptorNeutralName','')),
+              specific=str(_prop_get(t,'DescriptorSpecificName','')),fields=rows,
+              units={f:_unit_info(_probe(_unit_for,fem,f)) for f in _SI})
+    
+    if not getattr(report,'thermal_dump',None):
+        folder=os.path.dirname(report.saved_ip) if report.saved_ip else report.reference_dir
+        run=tempfile.mkdtemp(prefix='thermal-',dir=folder)
+        report.thermal_dump=os.path.join(run,'thermal-fields.txt')
+        report.row('열물성 덤프',report.thermal_dump)
+    data['snapshot']=uuid.uuid4().hex
+    payload=(json.dumps(data,ensure_ascii=False)+'\n').encode('utf-8')
+    with open(report.thermal_dump,'ab+') as stream:
+        stream.seek(0,2)
+        offset=stream.tell()
+        stream.write(payload)
+        stream.flush()
+        stream.seek(offset)
+        saved=stream.readline()
+    if saved!=payload:
+        raise RuntimeError('열물성 덤프 기록 불일치')
+    dump=json.loads(saved.decode('utf-8'))
+    _match_log(dump,report)
+    return dump
+
+
+def _field_role(row):
+    kind=_key(row.get('access',row['kind']))
+    if kind.endswith('BOOLEAN'):
+        return 'Boolean'
+    if kind.endswith('INTEGER'):
+        return 'Integer'
+    if 'COMPLEX' not in kind and kind.endswith(('SCALAR','SCALARWITHDATA','SCALARWITHUNITS','SCALARFIELDWRAPPER','DOUBLE')):
+        return 'scalar'
+    return ''
+
+
+def _canon_material(value):
+    import unicodedata
+    return ''.join(x for x in unicodedata.normalize('NFKC',str(value)).upper() if x.isalnum())
+
+
+def _quantity_words(value):
+    
+    n=_canon_material(value)
+    if any(x in n for x in ('ELECTR','RESISTIV','REFERENCE','DERIVATIVE','FACTOR','LIMIT',
+            'GRADIENT','EXPANSION','VOLUMETRIC','RELATIVE','SURFACE','AREA','ENERGY','전기','표면')):
+        return set()
+    roles=set()
+    if ('DENSITY' in n or '밀도' in n or n in ('RHO','Ρ','KGM3','GCM3','KGMM3') or
+            'KILOGRAMPERCUBICMETER' in n):
+        roles.add('rho')
+    if ('SPECIFICHEAT' in n or 'HEATCAPACITY' in n or '비열' in n or
+            n in ('CP','SPHEAT','JKGK','JKGC','JKGDEGC','KJKGK') or ('JOULEPERKILOGRAM' in n and any(x in n for x in ('KELVIN','CELSIUS','DEGREE')))):
+        roles.add('cp')
+    if ('CONDUCTIVITY' in n or 'THERMALCONDUCT' in n or '열전도' in n or
+            n in ('K','WMK','WMC','WMDEGC','WMMK') or ('WATTPERMETER' in n and any(x in n for x in ('KELVIN','CELSIUS','DEGREE')))):
+        roles.add('k')
+    return roles
+
+
+
+def _auxiliary_material(n):
+    return any(x in n for x in (
+        'MINIMUM','MAXIMUM','LOWERBOUND','UPPERBOUND','LIMIT','REFERENCE','FACTOR',
+        'SCALING','SCALE','OFFSET','MULTIPLIER','RATIO','TOLERANCE','DERIVATIVE',
+        'GRADIENT','TEMPERATUREDEPEND','ELECTRIC','LATENT','ENTHALPY','PHASECHANGE',
+        'RESISTIVITY','EXPANSION','VOLUMETRIC','잠열','보정계수','SURFACEDENSITY',
+        'AREALDENSITY','AREADENSITY','RELATIVEDENSITY','NUMBERDENSITY','ENERGYDENSITY',
+        'INSULATIONTHICKNESS','COATINGTHICKNESS','PAINTTHICKNESS','ADHESIVETHICKNESS',
+        'FILMTHICKNESS','전기','기준온도','온도의존'))
+
+
+def _axis_material(n):
+    if any(x in n for x in ('ANISOTROP','ORTHOTROP')):
+        return True
+    n=n.replace('CONDUCTIVITY','').replace('THERMAL','').replace('열전도율','').replace('열전도도','').replace('열전도','')
+    if n.endswith(('12','21','13','31','23','32','XY','YZ','ZX','XZ','YX','ZY')):
+        return True
+    return bool(re.search(r'(?:[XYZ](?:DIRECTION|AXIS)?|[123]{1,2})$',n) or
+                re.match(r'^[XYZ]',n))
+
+
+def _name_roles(text):
+    n=_canon_material(text)
+    if not n or _auxiliary_material(n):
+        return set()
+    result=_quantity_words(n)
+    if n in ('SOLARABS','SOLARALPHA','ALPHASOLAR','SOLARΑ','ΑSOLAR'):
+        result.add('alpha')
+    if n in ('IREMISS','IREPSILON','EPSILONIR','IRΕ','ΕIR'):
+        result.add('epsilon')
+    if 'k' in result and _axis_material(n):
+        result.remove('k')
+    if 'THICKNESS' in n or '두께' in n or n=='T':
+        result.add('t')
+    if ('ABSORPT' in n or 'SOLARABSORB' in n or '흡수율' in n or n=='SOLARALPHA') and not any(
+            x in n for x in ('INFRARED','LONGWAVE','VISIBLE','IRABSORPT','적외선')):
+        result.add('alpha')
+    if ('EMISSIV' in n or 'EMITTANCE' in n or '방사율' in n) and not any(
+            x in n for x in ('SOLAR','VISIBLE','SHORTWAVE','태양')):
+        result.add('epsilon')
+    return result
+
+
+def _specificity(text,role):
+    n=_canon_material(text)
+    if role not in _name_roles(n):
+        return 0
+    if any(x in n for x in ('ALTERNATE','ALTERNATIVE','SECONDARY','AUXILIARY','OPTIONAL',
+            'DEFAULT','ESTIMATE','AVERAGE','EFFECTIVE','INITIAL','BACKUP','OTHER','DEPRECATED','DUMMY','TESTONLY')):
+        return 1
+    if role=='rho':
+        if n in ('MASSDENSITY','질량밀도'):
+            return 6
+        if n in ('DENSITY','RHO','밀도'):
+            return 5
+    elif role=='cp':
+        if n in ('SPECIFICHEAT','SPECIFICHEATCAPACITY','비열'):
+            return 6
+        if n in ('CP','HEATCAPACITY'):
+            return 5
+    elif role=='k':
+        tail=n.replace('THERMAL','').replace('CONDUCTIVITY','').replace('열전도율','').replace('열전도도','').replace('열전도','')
+        if len(tail)<=2 and 'THERMAL' in n:
+            return 6
+        if len(tail)<=3:
+            return 5
+    elif role=='t':
+        if any(x in n for x in ('SHELL','ELEMENT','MEMBRANE','표피')):
+            return 6
+        if n in ('THICKNESS','두께'):
+            return 5
+    elif role=='alpha' and any(x in n for x in ('SOLAR','SHORTWAVE','태양')):
+        return 6
+    elif role=='epsilon' and any(x in n for x in ('INFRARED','IREMISS','LONGWAVE','적외선')):
+        return 6
+    return 3
+
+
+def _quantity_candidates(row,units):
+    labels=[row['name'],row['descriptor']]
+    if any(_auxiliary_material(_canon_material(label)) for label in labels):
+        return []
+    by_name=set().union(*(_name_roles(label) for label in labels))
+    
+    by_unit=set()
+    for attr in ('Measure','TypeName','Abbreviation'):
+        value=_canon_material(row['unit'][attr])
+        if not value:
+            continue
+        hits={f for f,u in units.items() if _canon_material(u[attr])==value}
+        if len(hits)==1:
+            by_unit.update(hits)
+        if value not in ('K','CP','RHO','Ρ'):
+            by_unit.update(_quantity_words(value))
+    by_name.intersection_update(units)
+    by_unit.intersection_update(units)
+    if any('k' in _quantity_words(label) and _axis_material(_canon_material(label)) for label in labels):
+        return []
+    if len(by_unit)>1 or (by_unit and by_name and by_unit!=by_name):
+        return []
+    return sorted(by_unit or by_name)
+
+
+def _rank_row(row,role,units):
+    primary=_specificity(row['name'],role)
+    desc=_specificity(row['descriptor'],role)
+    if _canon_material(row['name'])==_canon_material(row['descriptor']):
+        desc=0
+    rank=max(primary,desc)
+    physical=role in _quantity_candidates(dict(row,name='',descriptor=''),units)
+    return rank*100+15*bool(primary==rank and rank)+10*bool(desc>=3 and primary>=3)+8*physical+2*(
+        _key(row.get('access',row['kind'])).endswith('SCALARFIELDWRAPPER'))
+
+
+def _resolve_dump(dump,report=None):
+    fields={f:[] for f in _SI}
+    for row in dump['fields']:
+        role=_field_role(row)
+        if role and role!='scalar':
+            continue
+        code=_key(row['kind'])
+        if any(s in code for s in ('ARRAY','STRING','MATRIX','COMPLEX','VECTOR','TABLE','MATERIAL','COORDINATE')):
+            continue
+        hits=_quantity_candidates(row,dump['units'])
+        if len(hits)!=1:
+            continue
+        f=hits[0]
+        name=_canon_material(row['name']+' '+row['descriptor'])
+        if any(x in name for x in ('SWITCH','ONOFF','ENABLE','DISABLE','CONTROL','활성','스위치')):
+            continue
+        fields[f].append((_rank_row(row,f,dump['units']),row))
+    result={f:[r for score,r in items if score==max(s for s,_ in items)]
+            for f,items in fields.items()}
+    if report is not None:
+        with open(os.path.join(os.path.dirname(report.thermal_dump),'thermal-choice.tsv'),'a',encoding='utf-8-sig') as fp:
+            for f,items in fields.items():
+                for score,r in items:
+                    decision=('selected' if len(result[f])==1 else 'tie') if r in result[f] else 'skipped'
+                    
+                    fp.write('\t'.join((dump['zone'],dump['phase'],f,decision,str(score),
+                                       json.dumps(r['name'],ensure_ascii=False)))+'\n')
+    return result
+
+
+def _shell_key(t,role,report=None,face='TOP'):
+    if t is None:
+        return None
+    rows=[]
+    for key in dict.fromkeys(_fields(t)):
+        row=_inspect_field(t,key)
+        cae=_key(_probe(_nx_kind,t,key,False) or '')
+        if any(cae.endswith(v) for v in ('NAMEDPROPERTYTABLE','ARRAY','MATERIAL','REFERENCE','EXTMENU','BOOLEAN','INTEGER','STRING')):
+            continue
+        labels=(row['name'],row['descriptor'])
+        side=_surface_side(' '.join(labels)) if role!='t' else ''
+        if side and side!=face:
+            continue
+        if any(_auxiliary_material(_canon_material(label)) for label in labels):
+            continue
+        if _field_role(row) in ('Boolean','Integer') or any(x in _key(row['kind']) for x in ('ARRAY','TABLE','COMPLEX','MATERIAL','STRING','REFERENCE','VECTOR','MATRIX')):
+            continue
+        if any(role in _name_roles(label) for label in labels):
+            rows.append((_rank_row(row,role,{})+1000*bool(side),key))
+    if not rows:
+        return None
+    maximum=max(score for score,k in rows)
+    keys=[k for score,k in rows if score==maximum]
+    if len(keys)>1:
+        if report is not None:
+            report.row('셸 물성 후보 동점',str((role,keys)))
+        if role=='t':
+            raise RuntimeError('셸 두께 후보 동점 · '+str(keys))
+        return None
+    return keys[0]
+
+
+def _thermal_control(row,dump):
+    kind=_field_role(row)
+    if kind not in ('Boolean','Integer') or row.get('current') not in (0,1):
+        return None
+    text=_canon_material(row['name']+' '+row['descriptor'])
+    if any(s in text for s in ('DEPEND','TEMPERATURE','TABLE','CURVE','FUNCTION','INHERIT',
+               'ANISOTROP','ORTHOTROP','NONLINEAR','RADIATION','EXPANSION','INTERPOLAT','VARIABLE',
+               'ELECTRIC','온도','이방성','비선형','의존')):
+        return None
+    if not (_quantity_candidates(row,dump['units']) or
+            any(x in text for x in ('THERMALDATA','THERMALPROPERT','ENABLETHERMAL','THERMALENABLE',
+                                    'THERMALCONTROL','HEATTRANSFER','열물성','열전달'))):
+        return None
+    off=any(x in text for x in ('DISABLE','INACTIVE','NOTDEFINED','비활성','사용안함'))
+    binary=off or text.startswith('USE') or any(x in text for x in
+        ('ENABLE','ACTIVATE','SWITCH','DEFINED','INCLUDE','ONOFF','ACTIVE','활성','스위치','사용'))
+    if not binary and not (kind=='Boolean' and any(x in text for x in
+            ('CONTROL','PROPERTY','PROPERTIES','OVERRIDE','APPLY','적용'))):
+        return None
+    return not off if kind=='Boolean' else int(not off)
+
+
+def _match_log(dump,report):
+    path=os.path.join(os.path.dirname(report.thermal_dump),'thermal-match.tsv')
+    with open(path,'a',encoding='utf-8-sig') as fp:
+        if not fp.tell():
+            fp.write('zone\tphase\tkind\tfield\tdescriptor\tunit\tcandidate\tcontrol\n')
+        for r in dump['fields']:
+            values=[dump['zone'],dump['phase'],r['kind'],r['name'],r['descriptor'],
+                    ' '.join(r['unit'].values()),','.join(_quantity_candidates(r,dump['units'])),
+                    _thermal_control(r,dump)]
+            fp.write('\t'.join(str(v).replace('\t',' ').replace('\n',' ') for v in values)+'\n')
+
+
+def _material_values(fem,t,spec,report,zone,write):
+    phase='builder' if write else 'readback'
+    dump=_material_dump(fem,t,report,zone,phase)
+    if not hasattr(report,'field_choices'):
+        report.field_choices={}
+    cache=report.field_choices
+    candidates=_resolve_dump(dump,report)
+    if write:
+        switches={}
+        seen=set()
+        while True:
+            change=None
+            for row in dump['fields']:
+                key=row['name']
+                if key in seen:
+                    continue
+                value=_thermal_control(row,dump)
+                if value is None:
+                    continue
+                seen.add(key)
+                kind=_field_role(row)
+                switches[key]=(kind,value)
+                if row['current']!=value:
+                    change=(key,kind,value)
+                    break
+            if change is None:
+                break
+            key,kind,value=change
+            getattr(t,'Set'+kind+'PropertyValue')(key,value)
+            if getattr(t,'Get'+kind+'PropertyValue')(key)!=value:
+                raise RuntimeError(zone+' 제어 스위치 불일치 · '+key)
+            report.row(zone+' 제어 적용',str(change))
+            dump=_material_dump(fem,t,report,zone,'enabled')
+            candidates=_resolve_dump(dump,report)
+        cache[('applied',zone)]=switches
+    indexed={r['name']:r for r in dump['fields']}
+    for key,(kind,value) in cache.get(('applied',zone),{}).items():
+        if key not in indexed or indexed[key].get('current')!=value:
+            raise RuntimeError(zone+' 제어 스위치 불일치 · '+key)
+    mapping={}
+    issues=[]
+    labels={'rho':'밀도','cp':'비열','k':'열전도도'}
+    for f,rows in candidates.items():
+        if not write and ('bound',zone) in cache:
+            key=cache[('bound',zone)][f]
+            if key in indexed and _field_role(indexed[key])=='scalar':
+                hits=_quantity_candidates(indexed[key],dump['units'])
+                if hits==[f]:
+                    rows=[indexed[key]]
+        if len(rows)==1:
+            mapping[f]=rows[0]['name']
+        else:
+            issues.append(labels[f]+(' 후보 중복 '+str([r['name'] for r in rows]) if rows else ' 미식별'))
+    if issues:
+        counts=collections.Counter(r['kind'] for r in dump['fields'])
+        if not dump['fields']:
+            issues.append('ItemPropertyTable 항목 0개')
+        hints=[r['name'] for r in dump['fields'] if _field_role(r)=='scalar' and
+               re.search('DENS|HEAT|THERM|COND|밀도|비열|열전도',r['name'],re.I)]
+        raise RuntimeError(zone+' · '+', '.join(issues)+' · NX 필드 '+str(hints[:8])+' · NX 형식 '+str(dict(counts))+' · '+report.thermal_dump)
+    if len(set(mapping.values()))!=len(_SI):
+        raise RuntimeError(zone+' 열물성 중복 연결 · '+report.thermal_dump)
+    report.row(zone+' '+phase,str(mapping))
+    unavailable=[labels[f] for f in mapping if _probe(_unit_for,fem,f) is None]
+    if unavailable:
+        raise RuntimeError(zone+' 필드 식별 완료 · SI 단위 조회 실패 · '+', '.join(unavailable)+' · '+report.thermal_dump)
+    measured={}
+    for field,key in mapping.items():
+        row=indexed[key]
+        measured[field]=_thermal_scalar(fem,t,field,spec[field],write,key,row.get('access',row['kind']),builder=write)
+    if write:
+        cache[('bound',zone)]=mapping
+    return measured
+
+
+def _new_material(fem,spec,report,zone):
     factory=fem.MaterialManager.PhysicalMaterials
     b=factory.CreatePhysicalMaterialBuilder(_enum_group(NXOpen,'PhysicalMaterial','Type').Isotropic)
     try:
+        t=b.ItemPropertyTable
         b.ItemName=spec['name']
-        for field in _SI:
-            _thermal_scalar(fem,b.ItemPropertyTable,field,spec[field],True)
-        return b.Commit()
+        _material_values(fem,t,spec,report,zone,True)
+        material=b.Commit()
+        if material is None:
+            raise RuntimeError(zone+' 재질 Commit 실패')
+        return material
     finally:
         b.Destroy()
 
 
-def _shell_tables(fem,mesh,zone,write,report):
-    tables={}
-    def visit(t):
-        if t is None or t.Tag in tables:
-            return
-        tables[t.Tag]=t
-        report.row(zone+' 물성 필드',str(_fields(t)))
-        for k in _fields(t):
-            if _key(t.GetPropertyType(k)).endswith('NAMEDPROPERTYTABLE'):
-                child=t.GetNamedPropertyTablePropertyValue(k)
-                if child is not None:
-                    visit(child.PropertyTable)
-    visit(mesh.MeshCollector.ElementPropertyTable)
-    visit(mesh.ElementPropertyTable)
-    def locate(field):
-        for t in tables.values():
-            for k in _fields(t):
-                if field=='mat':
-                    if _key(t.GetPropertyType(k)).endswith('PHYSICALMATERIAL'):
-                        return t,k
-                elif _key(k) in _FIELDS[field].split():
-                    return t,k
-        return None
-    def create(optical):
-        solver=fem.GetSolverAndAnalysisType()[0]
-        keys=('OPTIC',) if optical else ('PHYSICAL','SHELLPROPERTY')
-        for t in list(tables.values()):
-            for k in _fields(t):
-                if not any(a in _key(k) for a in keys) or not _key(t.GetPropertyType(k)).endswith('NAMEDPROPERTYTABLE'):
-                    continue
-                if t.GetNamedPropertyTablePropertyValue(k) is not None:
-                    continue
-                choices=['Thermo-Optical Properties','Thermo Optical Properties','Optical Properties'] if optical else ['Shell Property','Shell']
-                factory=(fem.ModelingObjectPropertyTables.CreateModelingObjectPropertyTable if optical
-                         else fem.PhysicalPropertyTables.CreatePhysicalPropertyTable)
-                for desc in [t.GetPropertyDescriptorName(k),k]+choices:
-                    if not desc:
-                        continue
-                    try:
-                        item=factory(desc,solver,solver,'MOD_'+zone+'_'+uuid.uuid4().hex[:8],0)
-                    except Exception as exc:
-                        report.row('물성 카드 '+desc,one_line(exc))
-                        continue
-                    if item is not None:
-                        t.SetNamedPropertyTablePropertyValue(k,item)
-                        visit(item.PropertyTable)
-                        return
-    if write and (not locate('mat') or not locate('t')):
-        create(False)
-    if write and (not locate('alpha') or not locate('epsilon')):
-        create(True)
-    result={field:locate(field) for field in ('mat','t','alpha','epsilon')}
-    missing=[k for k,v in result.items() if v is None]
-    if missing:
-        raise RuntimeError(zone+' NX 물성 카드 없음 · '+str(missing))
-    return result
-
-
-def _assign_shells(fem,plan,specs,write,report):
-    manager=fem.BaseFEModel.MeshManager
-    meshes=list(plan['owners'].values())
-    if {zone for zone,m in meshes}!=set(specs):
-        raise RuntimeError('물성 대상 영역 불일치')
-    box={m.MeshCollector.Tag for zone,m in meshes if zone=='BOX'}
-    clones={}
-    for zone,m in meshes:
-        c=m.MeshCollector
-        if zone=='FOOT' and c.Tag in box:
-            if not write:
-                raise RuntimeError('본체와 Foot의 Collector가 분리되지 않았습니다.')
-            if c.Tag not in clones:
-                clones[c.Tag]=manager.MeshCollectorClone(c)
-            manager.MoveMeshToNewCollector(m,True,c,clones[c.Tag])
-    if clones:
-        fem.BaseFEModel.UpdateFemodel()
-    cards={}
-    owners={}
-    for zone,m in meshes:
-        report.stage(zone+' · 2D 열물성 '+('설정' if write else '재확인'))
-        collector=m.MeshCollector
-        if owners.setdefault(collector.Tag,zone)!=zone:
-            raise RuntimeError('본체와 Foot의 Collector 중복')
-        fields=_shell_tables(fem,m,zone,write,report)
-        for t,k in fields.values():
-            if owners.setdefault(t.Tag,zone)!=zone:
-                raise RuntimeError('본체와 Foot의 물성 카드 중복 · '+k)
-        cards[m.Tag]=fields
-    materials={}
-    for zone,m in meshes:
-        spec=specs[zone]
-        fields=cards[m.Tag]
-        t,k=fields['mat']
-        if write:
-            if zone not in materials:
-                materials[zone]=_new_material(fem,spec)
+def _link_material(fem,t,k,material):
+    if hasattr(t,'SetPhysicalMaterialPropertyValue') and hasattr(fem,'NewMaterialOptions') and _key(_probe(_nx_kind,t,k,False) or '').endswith('PHYSICALMATERIAL'):
+        try:
             opt=fem.NewMaterialOptions()
             try:
                 opt.MaterialInherited=False
-                opt.Material=materials[zone]
+                opt.Material=material
                 t.SetPhysicalMaterialPropertyValue(k,opt)
+                return
             finally:
                 opt.Dispose()
-        opt=t.GetPhysicalMaterialPropertyValue(k)
+        except (MemoryError,StopRequested):
+            raise
+        except Exception as exc:
+            if _prop_fatal(exc):
+                raise
+    t.SetMaterialPropertyValue(k,False,material)
+
+
+def _linked_material(t,k):
+    if hasattr(t,'GetPhysicalMaterialPropertyValue') and _key(_probe(_nx_kind,t,k,False) or '').endswith('PHYSICALMATERIAL'):
         try:
-            if opt.MaterialInherited or opt.Material is None or opt.Material.Name!=spec['name']:
-                raise RuntimeError(zone+' 재질 연결 확인 실패')
-            for field in _SI:
-                _thermal_scalar(fem,opt.Material.GetPropTable(),field,spec[field],False)
+            opt=t.GetPhysicalMaterialPropertyValue(k)
+            if opt is not None:
+                try:
+                    return opt.MaterialInherited,opt.Material
+                finally:
+                    opt.Dispose()
+        except (MemoryError,StopRequested):
+            raise
+        except Exception as exc:
+            if _prop_fatal(exc):
+                raise
+    return t.GetMaterialPropertyValue(k)
+
+
+def _material_key(t,k):
+    kinds=[_key(_probe(_nx_kind,t,k,base) or '') for base in (True,False)]
+    return any(kind.endswith(('PHYSICALMATERIAL','PROPERTYTYPEMATERIAL')) or kind=='MATERIAL' for kind in kinds)
+
+
+def _primary_material_key(t):
+    choices=[]
+    for k in dict.fromkeys(_fields(t)):
+        if not _material_key(t,k):
+            continue
+        desc=_probe(_prop_get(t,'GetPropertyDescriptorName'),k) or ''
+        label=_canon_material(k+' '+desc)
+        if any(x in label for x in ('COATING','ADHESIVE','PAINT','INSULATION','FIBER','MATRIX','FILLER')):
+            continue
+        rank=max(6 if n in ('MATERIAL','PHYSICALMATERIAL','재료') else 4 if 'MATERIAL' in n else 0
+                 for n in map(_canon_material,(k,desc)))
+        choices.append((rank,k))
+    if not choices:
+        return None
+    maximum=max(v for v,k in choices)
+    names=[k for v,k in choices if v==maximum]
+    if len(names)!=1:
+        raise RuntimeError('재질 연결 후보 동점 · '+str(names))
+    return names[0]
+
+
+def _card_choices(table,optical=False,face='TOP'):
+    if table is None:
+        return []
+    keys=('THERMOOPTIC','OPTIC','RADIATIVEPROPERT','RADIATIONPROPERT','RADIATIVESURFACE','SURFACECOATING') if optical else (
+        'SHELLPROPERT','THINSHELL','THERMAL2D','PHYSICALPROPERT','SECTIONPROPERT','PHYSICAL')
+    def rank(label):
+        return max([len(keys)-i for i,token in enumerate(keys) if token in label]+[0])
+    choices=[]
+    for k in _fields(table):
+        if not _key(_probe(_nx_kind,table,k,False) or '').endswith('NAMEDPROPERTYTABLE'):
+            continue
+        desc=_probe(_prop_get(table,'GetPropertyDescriptorName'),k) or ''
+        name,d=_key(k),_key(desc)
+        labels=name+' '+d
+        if optical and _surface_side(k+' '+desc) not in ('',face):
+            continue
+        if not optical and any(x in labels for x in ('SOLIDPROPERT','OPTIC','COATING','INSULATION','RADIATION','RADIATIVE')):
+            continue
+        nr,dr=rank(name),rank(d)
+        if not (nr or dr):
+            continue
+        old=_probe(_prop_get(table,'GetNamedPropertyTablePropertyValue'),k)
+        
+        child=_prop_get(old,'PropertyTable')
+        found=set()
+        if child is not None:
+            for field in _probe(_fields,child) or []:
+                desc2=str(_probe(_prop_get(child,'GetPropertyDescriptorName'),field) or '')
+                found.update(_name_roles(field)|_name_roles(desc2))
+                if not optical and _material_key(child,field):
+                    found.add('mat')
+        fit=len(found.intersection(('alpha','epsilon') if optical else ('mat','t')))
+        primary=not any(x in name for x in ('ALTERNATE','ALTERNATIVE','SECONDARY','OPTIONAL','AUXILIARY','BACKUP','DEPRECATED','INACTIVE'))
+        choices.append(((primary,bool(optical and _surface_side(k+' '+desc)),fit,old is not None,nr,dr),k,desc))
+    return sorted(choices,key=lambda c:(tuple(-int(v) for v in c[0]),_key(c[1]),c[1]))
+
+def _card_slot(table,optical=False,report=None):
+    choices=_card_choices(table,optical)
+    if not choices:
+        return None
+    if report is not None and len(choices)>1:
+        report.row('광학 카드 선택' if optical else '셸 카드 선택',
+                   str((choices[0][1],[(k,desc,r) for r,k,desc in choices])))
+    return choices[0][1]
+
+
+def _surface_side(label):
+    n=_canon_material(label).replace('OPTIC','')
+    if n.startswith('BACK') or any(v in n for v in ('BOTTOM','BACKSIDE','BACKFACE','NEGATIVENORMAL','NEGATIVEFACE','INNERFACE','INNERSIDE','뒷면','하면','안쪽')):
+        return 'BOTTOM'
+    if any(v in n for v in ('TOP','FRONTFACE','FRONTSIDE','POSITIVENORMAL','POSITIVEFACE','OUTERSIDE','OUTERFACE','상면','앞면','외면')):
+        return 'TOP'
+    return ''
+
+
+def _optical_name(n):
+    return any(x in n for x in ('OPTIC','RADIATIVE','RADIATIONPROPERT','SOLARABSOR','IREMISS','INFRAREDEMISS','광학','복사물성'))
+
+
+def _radiation_key(s):
+    return re.sub('^(?:THERMOOPTICALPROPERTIES|THERMOOPTICALPROPERTY|THERMALOPTICALPROPERTIES|THERMOOPTICAL|OPTICALPROPERTIES|2DSHELL|SHELL)','',_canon_material(s))
+
+
+def _control_menu(t,k,kind,rad,face,write,report=None,zone=None,trial=False):
+    choices=list(_probe(_prop_get(t,'GetStringArrayPropertyValueChoices'),k) or ())
+    api=next((a for a in ('StringArray','ExtMenu','Integer','String') if kind.endswith(a.upper())),None)
+    if api is None and kind.endswith('UNKNOWN'):
+        api='ExtMenu'
+    if api is None:
+        return None
+    get=_prop_get(t,'Get'+api+'PropertyValue')
+    before=_probe(get,k)
+    if before is None:
+        return False
+    def eligible(x):
+        n=_canon_material(x)
+        if not rad:
+            return ('ADVANCED' in n and 'NON' not in n and 'WAVELENGTH' not in n) or n in ('GRAY','GREY','고급','회색')
+        return n in (face,face+'ONLY',face+'SIDE',face+'SIDEONLY',face+'FACE',face+'FACEONLY',face+'SURFACE',
+                     'FRONT' if face=='TOP' else 'BACK','상면' if face=='TOP' else '하면','상면만' if face=='TOP' else '하면만')
+    if not rad and any(('ADVANCED' in _canon_material(x) or '고급' in str(x)) and eligible(x) for x in choices):
+        def eligible(x):
+            n=_canon_material(x)
+            return ('ADVANCED' in n or '고급' in n) and not any(q in n for q in ('NON','WAVELENGTH'))
+    indices=[i for i,x in enumerate(choices) if eligible(x)]
+    if api=='Integer' and rad and not choices:
+        def exposed():
+            return {_surface_side(j) for j in _fields(t) if _surface_side(j) and
+                    _probe(_prop_get(t,'GetPropertyDescriptorName'),j) and _link_kind(t,j)}
+        if face=='TOP' and 'RADIATIONTYPE' in (_radiation_key(k),_radiation_key(_probe(_prop_get(t,'GetPropertyDescriptorName'),k) or '')):
+            if write and before!=1:
+                t.SetIntegerPropertyValue(k,1)
+            return get(k)==1 and exposed()!={'BOTTOM'}
+        initial=exposed()
+        if initial=={face}:
+            return True
+        if not write:
+            return False
+        # Probe populated menus on the temporary FEM only. Reproduce a unique
+        # observation on the same region, orientation, descriptor and initial state.
+        records=vars(report).setdefault('radiation_modes',{}) if report is not None else {}
+        key=(zone,face,_prop_get(t,'DescriptorNeutralName',''),k,before,tuple(sorted(initial)))
+        if not trial and (initial or any(_shell_key(t,x,None,face) for x in ('alpha','epsilon'))):
+            found=records.get(key,set())
+            if len(found)!=1:
+                return False
+            chosen=next(iter(found))
+            t.SetIntegerPropertyValue(k,chosen)
+            if get(k)!=chosen or exposed()!={face}:
+                raise RuntimeError('복사면 재현 실패 · '+k)
+            return True
+        for i in range(5):
+            if i==before:
+                continue
+            try:
+                t.SetIntegerPropertyValue(k,i)
+                if get(k)==i and exposed()=={face}:
+                    indices.append(i)
+            except Exception as exc:
+                if _prop_fatal(exc):
+                    raise
+            if get(k)!=before:
+                t.SetIntegerPropertyValue(k,before)
+            if get(k)!=before or exposed()!=initial:
+                raise RuntimeError('복사면 설정 복구 실패 · '+k)
+        if len(indices)!=1:
+            return False
+        if trial:
+            records.setdefault(key,set()).add(indices[0])
+        t.SetIntegerPropertyValue(k,indices[0])
+        if get(k)!=indices[0] or exposed()!={face}:
+            raise RuntimeError('복사면 확인 실패 · '+k)
+        return True
+    def current(v):
+        if api=='Integer':
+            return 0<=v<len(choices) and eligible(choices[v])
+        if api=='StringArray':
+            return len(v)==1 and eligible(v[0])
+        return eligible(v)
+    if current(before):
+        return True
+    if not choices and rad and api!='Integer' and write:
+        # Some NX releases expose the current menu text but no option list.
+        parts=list(before) if api=='StringArray' else [before]
+        tokens=[]
+        if len(parts)==2 and {_canon_material(v) for v in parts} in ({'TOP','BOTTOM'},{'상면','하면'}):
+            tokens=[v for v in parts if eligible(v)]
+        elif len(parts)==1 and _canon_material(parts[0]) in (
+                'TOPANDBOTTOM','TOPBOTTOM','BOTTOMANDTOP','BOTTOMTOP','상면및하면','하면및상면','상면하면','하면상면'):
+            tokens=re.findall('Top|상면' if face=='TOP' else 'Bottom|하면',parts[0],re.I)
+        if len(tokens)==1:
+            getattr(t,'Set'+api+'PropertyValue')(k,tokens if api=='StringArray' else tokens[0])
+            if not current(get(k)):
+                raise RuntimeError('셸 복사면 선택 확인 실패 · '+k)
+            return True
+    if len(indices)!=1:
+        return False
+    i=indices[0]
+    if write:
+        value=i if api=='Integer' else ([choices[i]] if api=='StringArray' else choices[i])
+        getattr(t,'Set'+api+'PropertyValue')(k,value)
+    if not current(get(k)):
+        raise RuntimeError('셸 복사 설정 확인 실패 · '+k)
+    return True
+
+
+def _link_kind(t,k):
+    kind=_key(_probe(_nx_kind,t,k,False) or '')
+    if not kind or kind.endswith('UNKNOWN'):
+        kind=_key(_probe(_nx_kind,t,k,True) or '')
+    return next((s for s in ('NamedPropertyTableArray','ReferenceArray','NamedPropertyTable','Reference')
+                 if kind.endswith(s.upper())),None)
+
+
+def _selector(table):
+    candidates=[]
+    for key in _fields(table):
+        if _link_kind(table,key):
+            continue
+        desc=_probe(_prop_get(table,'GetPropertyDescriptorName'),key) or ''
+        if 'RADIATIONTYPE' not in (_radiation_key(key),_radiation_key(desc)):
+            continue
+        kinds=[_key(_probe(_nx_kind,table,key,b) or 'UNKNOWN') for b in (False,True)]
+        if any(k.endswith(('INTEGER','ENUM')) for k in kinds) or all(k.endswith('UNKNOWN') for k in kinds):
+            candidates.append((int(_radiation_key(key)=='RADIATIONTYPE'),key))
+    if candidates:
+        best=max(rank for rank,k in candidates)
+        matches=[k for rank,k in candidates if rank==best]
+        if len(matches)>1:
+            raise RuntimeError('Radiation Type 후보 중복 · '+str(matches))
+        return matches[0]
+
+
+def _ensure_top(table,key,write,zone):
+    before=table.GetIntegerPropertyValue(key)
+    if write and before!=1:
+        table.SetIntegerPropertyValue(key,1)
+    value=table.GetIntegerPropertyValue(key)
+    if value!=1:
+        raise RuntimeError('%s · %s · Radiation Type 불일치 · 요청 1 / NX %s'%(zone,key,value))
+
+
+def _verify_semantic_links(plan,state,report):
+    # Values, units, material names and optical scalars were just re-read from NX.
+    # Compare ownership and effective bindings independently of builder lifetime.
+    prior=plan['shell_paths']
+    current=state['proof']
+    for anchor in sorted(set(prior)|set(current)):
+        a=prior.get(anchor)
+        b=current.get(anchor)
+        zone=(b or a)['zone']
+        if a==b:
+            continue
+        why=[]
+        if not a or not b:
+            why.append('메시 기준 요소 변경')
+        else:
+            for key in ('zone','face'):
+                if a[key]!=b[key]:
+                    why.append(key+' 변경')
+            for quantity in ('material','thickness','alpha','epsilon'):
+                if a[quantity] and not b[quantity]:
+                    why.append(quantity+' 누락')
+                elif a[quantity]=='card' and b[quantity]!='card':
+                    why.append(quantity+' 광학 연결 누락')
+                elif a[quantity]=='collector' and b[quantity]=='mesh':
+                    why.append(quantity+' Collector 연결 누락')
+            if set(a.get('card_fields',()))-set(b.get('card_fields',())):
+                why.append('Collector 광학 카드 연결 누락')
+            if a['radiation'] and not b['radiation']:
+                why.append('복사면 제어 누락')
+            if a['section'] and not set(a['section']).issubset(b['section']):
+                why.append('셸 단면 경로 변경')
+        data=dict(anchor=anchor,zone=zone,before=a,after=b,issues=why,
+                  phase='reopen' if plan.get('properties_reopen') else 'updated')
+        report.row('셸 연결 비교',str(data))
+        if getattr(report,'thermal_dump',None):
+            with open(os.path.join(os.path.dirname(report.thermal_dump),'shell-comparison.jsonl'),'a',encoding='utf-8') as fp:
+                fp.write(json.dumps(data,ensure_ascii=False,default=str)+'\n')
+        if why:
+            raise RuntimeError('%s · 요소 %s · %s'%(zone,anchor,' / '.join(why)))
+    # Require all later reads to preserve any controls or links first exposed on update.
+    plan['shell_paths']=current
+
+
+def _shell_controls(t,face,write,report,zone,path,linked=False,thermal=False):
+    done=set()
+    selected=[]
+    blocked=face=='MIXED'
+    while True:
+        keys=_fields(t)
+        rows=[]
+        for k in keys:
+            desc=str(_probe(_prop_get(t,'GetPropertyDescriptorName'),k) or '')
+            kind=_key(_probe(_nx_kind,t,k,False) or '')
+            base=_key(_probe(_nx_kind,t,k) or '')
+            rows.append((k,desc,kind,base))
+        if getattr(report,'thermal_dump',None):
+            with open(os.path.join(os.path.dirname(report.thermal_dump),'shell-fields.txt'),'a',encoding='utf-8') as fp:
+                fp.write(json.dumps([zone,path,face,write,rows],ensure_ascii=False)+'\n')
+        changed=False
+        menus=[]
+        trial=path.startswith('Probe/')
+        collector=not linked and (path.split('/')[0] in ('Collector','Builder') or
+                                  (trial and path.split('/')[1] in ('Collector','Builder')))
+        selector=_selector(t) if collector and not thermal and face=='TOP' else None
+        if selector and selector not in done:
+            _ensure_top(t,selector,write,zone)
+            selected.append((selector,'TOP'))
+            done.add(selector)
+            continue
+        for k,desc,kind,base in rows:
+            if k in done or _link_kind(t,k):
+                continue
+            a,b=map(_canon_material,(k,desc))
+            n=a+b
+            rad=any(_radiation_key(v) in ('RADIATION','RADIATIONTYPE','RADIATIONFACE','RADIATIONSIDE','RADIATIONFACES','RADIATIONSIDES',
+                          'RADIATIONOPTION','RADIATIONSELECTION','RADIATIONSURFACE','RADIATIONSURFACES','RADIATIONSIDESELECTION',
+                          'RADIATIONFACESELECTION','RADIATIONSIDEOPTION','RADIATIONDIRECTION','RADIATIONMENU','RADIATINGFACES',
+                          '복사','복사면','복사방향','방사면','방사','라디에이션') for v in (a,b))
+            optical=_optical_name(n) or 'RADIATION' in n or '방사' in n or '복사' in n or bool(_name_roles(n)&{'alpha','epsilon'})
+            if rad and (selector or (not collector and 'RADIATIONTYPE' in (_radiation_key(a),_radiation_key(b)))):
+                continue
+            if optical and (blocked or thermal):
+                continue
+            is_bool=kind.endswith('BOOLEAN') or base.endswith('BOOLEAN')
+            side=_surface_side(n)
+            if is_bool and side and any(s in n for s in ('RADIATION','RADIATE','복사','방사')) and not any(x in n for x in ('MODEL','DEPEND','INHERIT')):
+                value=(side==face)
+            elif side and side!=face:
+                continue
+            elif is_bool and (rad or a in ('ENABLERADIATION','ACTIVATERADIATION','USERADIATION')):
+                value=True
+            elif rad or ((optical or _optical_name(_canon_material(path))) and any(x in a for x in ('TYPE','MODEL','유형'))):
+                menus.append((k,kind if kind and not kind.endswith('UNKNOWN') else base,rad))
+                continue
+            elif (is_bool or kind.endswith('INTEGER') or base.endswith('INTEGER')) and (optical or 'THERMAL' in n or '열물성' in n or 'THICKNESS' in n):
+                if any(x in n for x in ('TEMPERATURE','DEPEND','TABLE','FUNCTION','ANISOTROP','ORTHOTROP','INHERIT','CURVE','RADIATIONMODEL','DIRECTIONAL','OVERRIDE')):
+                    continue
+                if not (any(x in n for x in ('ENABLE','SWITCH','ONOFF','ACTIVATE')) or
+                        (is_bool and (a.startswith('USE') or any(x in n for x in ('INCLUDE','DISABLE','DEFINED','ACTIVE','활성'))))):
+                    continue
+                value=not any(x in n for x in ('DISABLE','INACTIVE','NOTDEFINED','비활성'))
+            else:
+                continue
+            api='Boolean' if is_bool else 'Integer'
+            get=_prop_get(t,'Get'+api+'PropertyValue')
+            current=_probe(get,k)
+            if current is None:
+                if optical:
+                    blocked=True
+                continue
+            if not is_bool:
+                if current not in (0,1):
+                    continue
+                value=int(value)
+            if write and current!=value:
+                getattr(t,'Set'+api+'PropertyValue')(k,value)
+            if get(k)!=value:
+                raise RuntimeError('셸 제어값 불일치 · '+k)
+            selected.append((k,value))
+            done.add(k)
+            changed=True
+            break
+        if changed:
+            continue
+        for k,kind,rad in menus:
+            done.add(k)
+            ok=_control_menu(t,k,kind,rad,face,write,report,zone,trial)
+            if ok:
+                selected.append((k,face if rad else 'OPTICAL'))
+                changed=True
+                break
+            if rad:
+                blocked=True
+                report.row(zone+' 복사면 미확인',path+'/'+k)
+        if not changed:
+            return blocked,selected
+
+
+def _card_get(t,k,kind):
+    api={'NamedPropertyTable':'NamedPropertyTablePropertyValue','Reference':'ReferencePropertyValue',
+         'NamedPropertyTableArray':'NamedPropertyTableArrayPropertyValue','ReferenceArray':'ReferencePropertyValueArray'}[kind]
+    value=getattr(t,'Get'+api)(k)
+    if kind.endswith('Array'):
+        if value is None or len(value)==0:
+            return None
+        if len(value)!=1:
+            raise ValueError('광학 연결 배열의 면 순서 미확인 · '+k)
+        value=value[0]
+    if value is not None and _prop_get(value,'PropertyTable') is None:
+        raise ValueError('광학 카드 형식 미확인 · '+k)
+    return value
+
+
+def _card_set(t,k,kind,card):
+    api={'NamedPropertyTable':'NamedPropertyTablePropertyValue','Reference':'ReferencePropertyValue',
+         'NamedPropertyTableArray':'NamedPropertyTableArrayPropertyValue','ReferenceArray':'ReferencePropertyValueArray'}[kind]
+    tag=card.Tag
+    getattr(t,'Set'+api)(k,[card] if kind.endswith('Array') else card)
+    linked=_card_get(t,k,kind)
+    if linked is None or linked.Tag!=tag:
+        raise RuntimeError('카드 연결 확인 실패 · '+k)
+    return linked
+
+
+def _optical_group(item,k,desc):
+    # Preserve a control group. Its child Top/Bottom reference is the card slot.
+    if item is None or item is False or _surface_side(k+' '+desc):
+        return False
+    if not any(v in _canon_material(k+' '+desc) for v in ('THERMOOPTICALPROPERT','THERMALOPTICALPROPERT','광학물성')):
+        return False
+    child=item.PropertyTable
+    for field in _fields(child):
+        d=_probe(_prop_get(child,'GetPropertyDescriptorName'),field) or ''
+        if _link_kind(child,field):
+            if _surface_side(field+' '+d):
+                return True
+            continue
+        for name in (field,d):
+            key=_radiation_key(name)
+            if key in ('ENABLERADIATION','ACTIVATERADIATION','USERADIATION','RADIATION','RADIATIONTYPE','RADIATIONFACE','RADIATIONSIDE','RADIATIONSIDES','RADIATIONFACES',
+                       'RADIATIONOPTION','RADIATIONSELECTION','복사','복사면','복사방향','방사면','방사','라디에이션') or (
+                    _surface_side(name) and any(v in key for v in ('RADIAT','복사','방사'))):
+                return True
+    return False
+
+
+def _surface_slots(t,face,report,in_group=False):
+    candidates=collections.defaultdict(list)
+    rad=in_group or any(any(v in _canon_material(k+' '+(_probe(_prop_get(t,'GetPropertyDescriptorName'),k) or ''))
+                             for v in ('RADIATION','복사','방사면')) for k in _fields(t))
+    for k in _fields(t):
+        kind=_link_kind(t,k)
+        if not kind:
+            continue
+        desc=_probe(_prop_get(t,'GetPropertyDescriptorName'),k) or ''
+        n=_canon_material(k+' '+desc)
+        side=_surface_side(k+' '+desc)
+        if side and side!=face:
+            continue
+        if any(x in n for x in ('SENSOR','LENS','COORDINATESYSTEM','REFLECTIVITYTABLE','TRANSMISSIONMODEL')):
+            continue
+        if not (_optical_name(n) or (side and (rad or 'RADIATION' in n))):
+            continue
+        key=_canon_material(k)
+        band='solar' if any(v in key for v in ('SOLAR','SHORTWAVE','태양')) else (
+            'ir' if any(v in key for v in ('IROPTIC','INFRARED','LONGWAVE','적외선')) else 'both')
+        try:
+            item=_card_get(t,k,kind)
+        except Exception as exc:
+            if _prop_fatal(exc):
+                raise
+            report.row('광학 연결 미확인',one_line(exc))
+            item=False
+        if _optical_group(item,k,desc):
+            yield k,kind,item,desc
+            continue
+        rank=(item is not False,bool(desc),bool(side),item is not None,'ADVANCED' in n)
+        candidates[band].append((rank,k,kind,item,desc))
+    for band,items in candidates.items():
+        items.sort(key=lambda v:(tuple(-int(i) for i in v[0]),_canon_material(v[1]),v[1]))
+        yield items[0][1:]
+
+
+def _opt_log(report,event,*parts):
+    row=[event]+[str(p) for p in parts]
+    report.row('광학 '+event,' · '.join(row[1:]))
+    folder=vars(report).get('optical_folder')
+    if folder:
+        with open(os.path.join(folder,'optical-diagnostics.tsv'),'a',encoding='utf-8-sig') as log:
+            log.write('\t'.join(json.dumps(p,ensure_ascii=False) for p in row)+'\n')
+
+
+def _opt_files():
+    """Read bounded local NX installation directories only. Never probe project XML."""
+    import xml.etree.ElementTree as ET
+    catalogs,hints=[],[]
+    def local(path):
+        try:
+            return not (os.path.islink(path) or getattr(os.lstat(path),'st_file_attributes',0)&0x400)
+        except OSError:
+            return False
+    roots=[]
+    for var in ('UGII_BASE_DIR','UGII_ROOT_DIR'):
+        p=os.environ.get(var,'').strip().strip('"')
+        if not os.path.isabs(p) or p.startswith(('\\\\','//')):
+            continue
+        p=os.path.normpath(p)
+        if os.path.basename(p).upper() in ('UGII','NXBIN'):
+            p=os.path.dirname(p)
+        if p!=os.path.dirname(p) and os.path.isdir(p) and local(p) and p not in roots:
+            roots.append(p)
+    todo=collections.deque((d,0) for d in roots)
+    budget=48*1024**2
+    dirs=512
+    while todo and dirs>0:
+        folder,depth=todo.popleft()
+        dirs-=1
+        try:
+            names=sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            path=os.path.join(folder,name)
+            if not local(path):
+                continue
+            if os.path.isdir(path):
+                if depth<7 and len(todo)<512 and (depth or name.upper() in (
+                        'NXCAE','NXCAE_EXTRAS','NXCAEEXTRAS','TMG','SIMULATION','UGII')):
+                    todo.append((path,depth+1))
+                continue
+            if not depth or not name.lower().endswith('.xml') or not os.path.isfile(path):
+                continue
+            if _key(name) in ('OPTICALPROPXML','OPTICALPROPERTIESXML','THERMOOPTICALPROPERTIESXML'):
+                catalogs.append(path)
+            if budget<=0 or len(hints)>=32 or not any(a in name.upper() for a in ('OPTIC','THERM','PROPERTY','DESCR','MODEL','SPACE','TMG')):
+                continue
+            try:
+                size=os.path.getsize(path)
+                if size>min(budget,4194304):
+                    continue
+                budget-=size
+                with open(path,'rb') as src:
+                    raw=src.read(4194305)
+                if b'<!DOCTYPE' in raw.replace(b'\0',b'').upper() or len(raw)>4194304:
+                    continue
+                for node in ET.fromstring(raw).iter():
+                    typ=cap=''
+                    for a,v in node.attrib.items():
+                        if len(v)>120 or not v.isprintable() or any(c in v for c in '%/\\<>'):
+                            continue
+                        if _key(a) in ('DESCRIPTOR','DESCRIPTORTYPE','TYPENAME'):
+                            typ=v
+                        if _optical_name(_canon_material(v)):
+                            cap=v
+                    if cap:
+                        for v in (typ,cap):
+                            if v and v not in hints:
+                                hints.append(v)
+                    if len(hints)>=32:
+                        break
+            except (OSError,ValueError,LookupError,ET.ParseError):
+                continue
+    return catalogs[:8],hints[:32]
+
+
+def _opt_meta(item,default):
+    t=_prop_get(item,'PropertyTable')
+    return (_prop_get(item,'DescriptorType') or _prop_get(t,'DescriptorNeutralName') or '',
+            _prop_get(item,'LanguageName') or default,_prop_get(item,'SolverName') or default)
+
+
+def _opt_bands(item,face='TOP'):
+    t=_prop_get(item,'PropertyTable')
+    return {f for f in ('alpha','epsilon') if _shell_key(t,f,None,face)}
+
+
+def _band(k):
+    name=_canon_material(k)
+    if any(w in name for w in ('SOLAR','SHORTWAVE','태양')):
+        return 'solar'
+    if any(w in name for w in ('IROPTIC','INFRARED','LONGWAVE','적외선')):
+        return 'ir'
+    return 'both'
+
+
+_ADVANCED=('Thermo-Optical Properties-Advanced','Thermo-Optical Properties - Advanced')
+
+
+def _trial_info(fem,report,plan):
+    solver,analysis=fem.GetSolverAndAnalysisType()
+    types=list(_ADVANCED)
+    pairs=[]
+    old=set()
+    used=set()
+    def collect(o):
+        d,lang,sol=_opt_meta(o,solver)
+        if d and _optical_name(_canon_material(d)):
+            types.append(d)
+        if lang and sol:
+            pairs.append((lang,sol))
+        old.add(o.Tag)
+        used.add(_prop_get(o,'Label'))
+    for name in ('ModelingObjectPropertyTables','PhysicalPropertyTables'):
+        for obj in _probe(_items,_prop_get(fem,name)) or []:
+            if obj is not None:
+                collect(obj)
+    # A descriptor may be visible only after enabling the shell's radiation menu.
+    seen=set()
+    for anchor,(zone,face) in plan.get('property_labels',{}).items():
+        if (zone,face) in seen or face=='MIXED':
+            continue
+        seen.add((zone,face))
+        try:
+            mesh=_current_mesh(fem,plan,anchor)
+            c=mesh.MeshCollector
+            with _collector_editor(fem.BaseFEModel.MeshManager,c,report) as editor:
+                visited=set()
+                def inspect_table(t,path,depth=0):
+                    if t is None or t.Tag in visited or depth>4:
+                        return
+                    visited.add(t.Tag)
+                    _shell_controls(t,face,True,report,zone,path)
+                    for k,kind,item,desc in _surface_slots(t,face,report,depth>0):
+                        if _optical_group(item,k,desc):
+                            inspect_table(item.PropertyTable,path+'/'+k,depth+1)
+                            continue
+                        if desc and _band(k)=='both':
+                            types.append(desc)
+                        if item is not False and item is not None:
+                            collect(item)
+                inspect_table(_prop_get(editor,'PropertyTable'),'Probe/Builder')
+                inspect_table(_prop_get(c,'ElementPropertyTable'),'Probe/Collector')
+                inspect_table(_prop_get(mesh,'ElementPropertyTable'),'Probe/Mesh')
+        except Exception as exc:
+            if _prop_fatal(exc):
+                raise
+            _opt_log(report,'SLOT_PROBE',one_line(exc))
+    pairs.extend([(solver,solver),(solver+' - '+analysis,solver),(analysis,solver),('THERMAL',solver)])
+    return solver,types,list(dict.fromkeys(pairs))[:8],old,used
+
+
+def _test_band_pair(fem,item,report):
+    """On the disposable copy, require two distinct writable, dimensionless quantities."""
+    t=item.PropertyTable
+    blocked,_=_shell_controls(t,'TOP',True,report,'PROBE','ThermoOptical')
+    if blocked:
+        return False
+    fields={f:_shell_key(t,f,report) for f in ('alpha','epsilon')}
+    if not all(fields.values()) or len(set(fields.values()))!=2:
+        return False
+    for write in (True,False):
+        for f,v in (('alpha',.217),('epsilon',.683)):
+            k=fields[f]
+            row=_inspect_field(t,k)
+            _thermal_scalar(fem,t,f,v,write,k,row.get('access',row['kind']))
+    return True
+
+
+def _export_optical(fem,item,report):
+    """Export only a newly made, verified card from the temporary file."""
+    create=_prop_get(fem,'NewThermoOpticalPropMgr')
+    folder=vars(report).get('optical_folder')
+    if not callable(create) or not folder:
+        return
+    path=os.path.join(folder,'optical-seed-'+uuid.uuid4().hex[:12]+'.xml')
+    try:
+        manager=create()
+        try:
+            manager.Export(path,[item])
         finally:
-            opt.Dispose()
-        for field in ('t','alpha','epsilon'):
-            _thermal_scalar(fem,fields[field][0],field,spec[field],write)
-    report.row('물성 확인',str(specs))
+            manager.Destroy()
+        if os.path.isfile(path) and not os.path.islink(path) and os.path.getsize(path)>0:
+            report.optical_seed=(path,sha(path))
+    except Exception as exc:
+        if _prop_fatal(exc):
+            raise
+        _opt_log(report,'SEED_EXPORT',one_line(exc))
+
+
+def _import_optical(fem,report):
+    saved=vars(report).pop('optical_seed',None)
+    create=_prop_get(fem,'NewThermoOpticalPropMgr')
+    if not saved or not callable(create):
+        return None
+    path,digest=saved
+    if not os.path.isfile(path) or os.path.islink(path) or sha(path)!=digest:
+        _opt_log(report,'SEED_CHANGED')
+        return None
+    group=fem.ModelingObjectPropertyTables
+    before={o.Tag for o in _items(group)}
+    manager=create()
+    try:
+        manager.ImportFromXml(path)
+    finally:
+        manager.Destroy()
+    new=[o for o in _items(group) if o.Tag not in before]
+    if len(new)!=1 or _opt_meta(new[0],fem.GetSolverAndAnalysisType()[0]) not in report.optical_recipes:
+        raise RuntimeError('검증한 단일 광학 카드의 복구 결과 불일치')
+    _opt_log(report,'SEED_RESTORED')
+    return new[0]
+
+
+def _trial_optics(fem,report,plan):
+    group=fem.ModelingObjectPropertyTables
+    solver,types,pairs,old,used=_trial_info(fem,report,plan)
+    catalogs,hints=_opt_files()
+    recipes=[]
+    for path in catalogs:
+        if not callable(_prop_get(fem,'NewThermoOpticalPropMgr')):
+            break
+        prior={c.Tag for c in _items(group)}
+        try:
+            mgr=fem.NewThermoOpticalPropMgr()
+            try:
+                mgr.ImportFromXml(path)
+            finally:
+                mgr.Destroy()
+            for item in _items(group):
+                if item.Tag in prior:
+                    continue
+                old.add(item.Tag)
+                used.add(_prop_get(item,'Label'))
+                meta=_opt_meta(item,solver)
+                if not meta[0] or meta in recipes:
+                    continue
+                if _probe(_test_band_pair,fem,item,report):
+                    recipes.append(meta)
+                    _opt_log(report,'CATALOG_PAIR',*meta)
+                if len(recipes)>=8:
+                    break
+            if recipes:
+                break
+        except Exception as exc:
+            if _prop_fatal(exc):
+                raise
+            _opt_log(report,'CATALOG_ERROR',one_line(exc))
+    types.extend(hints)
+    types.extend(('Thermo-Optical Properties','Thermo Optical Properties','Optical Properties'))
+    candidates=recipes+[(d,l,s) for d in list(dict.fromkeys(types))[:32] for l,s in pairs]
+    free=1
+    for desc,lang,sol in dict.fromkeys(candidates):
+        if stopped(report):
+            raise StopRequested()
+        while free in used:
+            free+=1
+        for label in (0,free):
+            try:
+                name='MOP_'+uuid.uuid4().hex[:8]
+                item=group.CreateModelingObjectPropertyTable(desc,lang,sol,name,label)
+                if item is None or item.Tag in old:
+                    continue
+                old.add(item.Tag)
+                used.add(_prop_get(item,'Label'))
+                free+=1
+                if not _test_band_pair(fem,item,report):
+                    _opt_log(report,'SKIP_INCOMPLETE',desc,lang,sol)
+                    break
+                actual=_opt_meta(item,solver)
+                result=list(dict.fromkeys([(desc,lang,sol),actual]+recipes))
+                _opt_log(report,'VERIFIED_PAIR',desc,lang,sol,actual)
+                _export_optical(fem,item,report)
+                return [r for r in result if all(r)]
+            except Exception as exc:
+                if _prop_fatal(exc):
+                    raise
+                _opt_log(report,'PROBE_REJECT',desc,lang,sol,label,one_line(exc))
+    return recipes
+
+
+def _probe_copy(session,slot,ip,master,plan,report,backup):
+    # The disposable file is opened as its own NX document. Do not transfer NX object handles.
+    import shutil
+    opener=_prop_get(session.Parts,'OpenBaseDisplay')
+    if not callable(opener) or not _prop_get(slot.doc,'FullPath') or not _prop_get(slot.doc,'Tag'):
+        return []
+    trial=os.path.join(os.path.dirname(slot.path),'mop_'+uuid.uuid4().hex[:12]+'.fem')
+    probe=None
+    created=False
+    report.stage('임시 FEM · 광학 α·ε 카드 검사')
+    try:
+        with open(backup,'rb') as src,open(trial,'xb') as dst:
+            created=True
+            shutil.copyfileobj(src,dst)
+        if sha(trial)!=sha(backup):
+            raise RuntimeError('광학 검사 사본 불일치')
+        previous={d.Tag for d in _open_documents(session)}
+        previous.add(slot.doc.Tag)
+        doc,status,_=_open_call(session,trial,report,opener)
+        rows=load_rows(status,report)
+        if doc is None or doc.Tag in previous or _native_path(doc.FullPath)!=_native_path(trial):
+            raise RuntimeError('광학 검사 FEM 분리 실패')
+        probe=doc
+        verify_rows(rows,'광학 사본',report)
+        if session.Parts.BaseWork.Tag!=probe.Tag:
+            probe.SetFemAsWork()
+        if session.Parts.BaseWork.Tag!=probe.Tag:
+            raise RuntimeError('임시 FEM 활성화 실패')
+        _check_space(probe)
+        return _trial_optics(probe,report,plan)
+    except Exception as exc:
+        if _prop_fatal(exc):
+            raise
+        _opt_log(report,'PROBE_UNAVAILABLE',one_line(exc))
+        return []
+    finally:
+        if probe is not None:
+            close_copy(probe)
+        if created and _by_path(session,trial) is None:
+            try:
+                os.remove(trial)
+            except OSError as exc:
+                _opt_log(report,'TEMP_FILE',one_line(exc))
+        if _result_version(slot.path)!=slot.written:
+            raise RuntimeError('광학 카드 검사 중 원본 FEM 변경')
+        if probe is not None or _prop_get(session.Parts.BaseWork,'Tag')!=slot.doc.Tag:
+            activate_fem(session,plan['sf'],slot.doc,ip,master,report)
+            check_solids(slot.doc,plan['bodies'])
+            verify_mesh(slot.doc,plan['sf'],plan,report,True)
+
+
+def _make_optical(fem,zone,key,desc,old,report,face,spec):
+    group=_prop_get(fem,'ModelingObjectPropertyTables')
+    if group is None:
+        return None
+    solver,analysis=fem.GetSolverAndAnalysisType()
+    existing=_probe(_items,group) or []
+    used={_prop_get(c,'Label') for c in existing}
+    prior={c.Tag for c in existing}
+    free=1
+    while free in used:
+        free+=1
+    if old is not None:
+        prior.add(old.Tag)
+    band=_band(key)
+    split=band!='both'
+    need={'solar':{'alpha'},'ir':{'epsilon'},'both':{'alpha','epsilon'}}[band]
+    partial=None
+    def clone(source):
+        if source is None:
+            return None
+        item=_probe(_prop_get(group,'CopyModelingObjectPropertyTable'),source)
+        if item is not None and (item.Tag in prior or item.PropertyTable.Tag==source.PropertyTable.Tag):
+            raise RuntimeError('기존 광학 카드 분리 실패 · '+key)
+        return item
+    def suitable(item):
+        nonlocal partial
+        if item is None:
+            return False
+        if item.Tag in prior:
+            raise RuntimeError('NX가 기존 광학 카드를 반환했습니다.')
+        prior.add(item.Tag)
+        table=item.PropertyTable
+        blocked,_=_shell_controls(table,face,True,report,zone,'ThermoOptical/'+key)
+        if blocked:
+            return False
+        found=_opt_bands(item,face)
+        if need<=found:
+            return True
+        if found and not split and partial is None:
+            partial=item
+        _opt_log(report,'INCOMPLETE',zone,key,sorted(found))
+        return False
+    complete=old is not None and need<=_opt_bands(old,face)
+    if complete:
+        item=clone(old)
+        if suitable(item):
+            return item
+    recipes=[] if split else list(vars(report).get('optical_recipes',[]))
+    templates=[]
+    for card in existing:
+        if card is None or (old is not None and card.Tag==old.Tag):
+            continue
+        d,l,s=_opt_meta(card,solver)
+        t=_prop_get(card,'PropertyTable')
+        names=_canon_material(str(d)+str(_prop_get(t,'DescriptorNeutralName',''))+str(_prop_get(t,'DescriptorSpecificName','')))
+        if not ((_optical_name(names) or (d,l,s) in recipes) and need<=_opt_bands(card,face)):
+            continue
+        if d:
+            recipes.append((d,l,s))
+        if not any(any(w in _canon_material(k) for w in ('TRANSMISS','TRANSMIT','SPECULAR','WAVELENGTH','BRDF','투과','정반사')) for k in _fields(t)):
+            templates.append(card)
+    if not split:
+        for typ in _ADVANCED:
+            for lang in (solver,solver+' - '+analysis,analysis,'THERMAL'):
+                recipes.append((typ,lang,solver))
+    if old is not None:
+        recipes.append(_opt_meta(old,solver))
+    for d in (desc,key,'Thermo-Optical Properties','Optical Properties'):
+        if d:
+            for lang in (solver,analysis,'THERMAL'):
+                recipes.append((d,lang,solver))
+    factory=_prop_get(group,'CreateModelingObjectPropertyTable')
+    if callable(factory):
+        tried=set()
+        for typ,lang,sol in dict.fromkeys(recipes):
+            if typ in tried or (partial is not None and len(tried)>=2):
+                continue
+            if not all((typ,lang,sol)):
+                continue
+            for label in (0,free):
+                try:
+                    label_name='MOD_'+zone+'_OPT'
+                    taken={_prop_get(o,'Name','') for o in existing}
+                    name=label_name if label_name not in taken and not tried else label_name+'_'+uuid.uuid4().hex[:6]
+                    item=factory(typ,lang,sol,name,label)
+                except Exception as exc:
+                    if _prop_fatal(exc):
+                        raise
+                    _opt_log(report,'CREATE_REJECT',zone,typ,lang,sol,label,one_line(exc))
+                    continue
+                if item is None:
+                    continue
+                if item.Tag in prior:
+                    if partial is not None and item.Tag==partial.Tag:
+                        break
+                    raise RuntimeError('기존 광학 카드 재사용 감지 · '+key)
+                if suitable(item):
+                    _opt_log(report,'SELECTED',zone,key,typ,lang,sol,label)
+                    return item
+                tried.add(typ)
+                free+=1
+                break
+    for template in templates:
+        item=clone(template)
+        if suitable(item):
+            return item
+    if not split:
+        restored=_import_optical(fem,report)
+        if restored is not None:
+            if not suitable(restored):
+                raise RuntimeError('광학 카드 복구 후 두 수치 필드 누락')
+            # Never leave disposable probe values on a restored card in the live FEM.
+            for f in ('alpha','epsilon'):
+                table=restored.PropertyTable
+                k=_shell_key(table,f,report,face)
+                row=_inspect_field(table,k)
+                _thermal_scalar(fem,table,f,spec[f],True,k,row.get('access',row['kind']))
+            return restored
+    if partial is not None:
+        return partial
+    if not complete and old is not None:
+        item=clone(old)
+        if suitable(item):
+            return item
+    return partial
+
+
+def _make_section(fem,zone,k,desc,old,report):
+    group=fem.PhysicalPropertyTables
+    if old is not None:
+        item=_probe(_prop_get(group,'CopyPhysicalPropertyTable'),old)
+        if item is not None:
+            if item.Tag==old.Tag:
+                raise RuntimeError(zone+' 복제 후 원본과 동일한 카드')
+            return item
+    solver,analysis=fem.GetSolverAndAnalysisType()
+    used={_prop_get(c,'Label') for c in _probe(_items,group) or []}
+    free=7001 if zone=='BOX' else 7002
+    while free in used:
+        free+=1
+    title='MOD_'+zone+'_SHELL_'+uuid.uuid4().hex[:8]
+    for d in dict.fromkeys((desc,_prop_get(old,'DescriptorType'),k,'Thin Shell','Shell Property')):
+        for lang in dict.fromkeys((_prop_get(old,'LanguageName'),solver,analysis,'THERMAL')):
+            if not d or not lang:
+                continue
+            for label in (0,free):
+                item=_probe(group.CreatePhysicalPropertyTable,d,lang,solver,title,label)
+                if item is not None:
+                    report.row(zone+' 셸 카드 생성',str((k,d,lang,label)))
+                    return item
+    raise RuntimeError(zone+' 셸 카드 생성 실패 · '+k)
+
+
+@contextlib.contextmanager
+def _collector_editor(manager,c,report):
+    make=_prop_get(manager,'CreateCollectorBuilder')
+    builder=None
+    if callable(make):
+        for name in dict.fromkeys([_prop_get(c,'CollectorNeutralType'),'ThinShell','']):
+            if name is None:
+                continue
+            try:
+                builder=make(c,name)
+            except (MemoryError,StopRequested):
+                raise
+            except Exception as exc:
+                if _prop_fatal(exc):
+                    raise
+                report.row('Collector 편집 '+str(name),one_line(exc))
+            if builder is not None:
+                break
+    try:
+        yield builder
+    finally:
+        if builder is not None:
+            builder.Destroy()
+
+
+def _current_mesh(fem,plan,label):
+    # Live production plans always have an anchor element per mesh.
+    if 'property_labels' not in plan:
+        return plan['owners'][label][1]
+    m=fem.BaseFEModel.FeelementLabelMap
+    try:
+        e=m.GetElement(label)
+        if e is None or getattr(e,'Label',label)!=label or e.Mesh is None:
+            raise RuntimeError('물성 대상 요소 재조회 실패 · '+str(label))
+        mesh=e.Mesh
+        if mesh.MeshCollector is None:
+            raise RuntimeError('Collector 재조회 실패 · '+str(label))
+        return mesh
+    finally:
+        m.Dispose()
+
+
+def _groups(fem,plan,specs,write,report):
+    labels=plan.get('property_labels')
+    if labels is None:
+        labels={idx:(z,'TOP') for idx,(z,_) in plan['owners'].items()}
+    else:
+        # Never carry a live NX mesh through a commit boundary.
+        plan['owners']={}
+    if not labels or {z for z,_ in labels.values()}!=set(specs):
+        raise RuntimeError('물성 대상 영역 불일치')
+    def groups():
+        result=collections.defaultdict(list)
+        for label,(zone,_) in labels.items():
+            result[zone,_current_mesh(fem,plan,label).MeshCollector.Tag].append(label)
+        return result
+    grouped=groups()
+    retained=set()
+    for (zone,tag),anchors in sorted(grouped.items(),key=lambda p:p[0][0]):
+        if tag in retained and not write:
+            raise RuntimeError('본체와 Foot의 Collector가 분리되지 않았습니다.')
+        partitions=collections.defaultdict(list)
+        for label in anchors:
+            # Split by orientation on the optics pass only. The saved thermal FEM
+            # remains independent of the availability of NX radiation controls.
+            key=labels[label][1] if plan.get('scope')=='Optics' else 'all'
+            partitions[key].append(label)
+        for batch in partitions.values():
+            if tag not in retained:
+                retained.add(tag)
+                continue
+            if not write:
+                raise RuntimeError(zone+' · 저장 후 Collector 외면 방향 혼합')
+            manager=fem.BaseFEModel.MeshManager
+            clone=manager.MeshCollectorClone(_current_mesh(fem,plan,batch[0]).MeshCollector)
+            for i,label in enumerate(batch):
+                if i:
+                    clone=_current_mesh(fem,plan,batch[0]).MeshCollector
+                m=_current_mesh(fem,plan,label)
+                manager.MoveMeshToNewCollector(m,True,m.MeshCollector,clone)
+            fem.BaseFEModel.UpdateFemodel()
+    result=groups()
+    if len({tag for _,tag in result})!=len(result):
+        raise RuntimeError('본체와 Foot의 Collector 중복')
+    for (zone,tag),anchors in result.items():
+        faces={labels[a][1] for a in anchors}
+        yield zone,tag,anchors,next(iter(faces)) if len(faces)==1 else 'MIXED'
+
+
+def _live_material(fem,tag,name):
+    group=fem.MaterialManager.PhysicalMaterials
+    for item in _probe(_items,group) or []:
+        if item.Tag==tag and item.Name==name:
+            return item
+    for owner,method in ((_prop_get(NXOpen,'TaggedObjectManager'),'GetTaggedObject'),
+        (_prop_get(_prop_get(NXOpen,'Utilities'),'NXObjectManager'),'Get')):
+        item=_probe(_prop_get(owner,method),tag)
+        if item is not None and _prop_get(item,'Tag')==tag and _prop_get(item,'Name')==name:
+            return item
+    raise RuntimeError('현재 FEM의 재료 재조회 실패 · '+name)
+
+
+def _process_collector(fem,plan,zone,tag,anchors,face,spec,mat,write,report,state):
+    scope=plan.get('scope','Full')
+    thermal=scope=='Thermal'
+    physical=write and scope!='Optics'
+    meshes=[_current_mesh(fem,plan,label) for label in anchors]
+    if any(m.MeshCollector.Tag!=tag for m in meshes):
+        raise RuntimeError(zone+' 작업 중 Collector 변경')
+    c=meshes[0].MeshCollector
+    with _collector_editor(fem.BaseFEModel.MeshManager,c,report) as editor:
+        root=editor.PropertyTable if editor is not None else None
+        active=False
+        tables={}
+        cache={}
+        group=[]
+        def visit(t,path,rows,linked=False,skip=(),in_group=False):
+            nonlocal active
+            if t is None or any(row['id']==t.Tag for row in rows):
+                return
+            if t.Tag in tables:
+                rows.extend(r for r in tables[t.Tag] if r not in rows)
+                return
+            start=len(rows)
+            blocked,controls=_shell_controls(t,face,write,report,zone,path,linked,thermal)
+            fields={'mat':_primary_material_key(t) if not (linked or in_group) else None,
+                    't':_shell_key(t,'t',report) if not (linked or in_group) else None}
+            for f in ('alpha','epsilon'):
+                fields[f]=None if thermal or blocked else _shell_key(t,f,report,face)
+            if blocked:
+                report.row(zone+' 외면 광학 미확인',path+' · '+face)
+            row=dict(id=t.Tag,t=t,path=path,linked=linked,blocked=blocked,controls=controls,fields=fields,reason='CONTROL' if blocked else '')
+            rows.append(row)
+            tables[t.Tag]=[row]
+            if controls or any(fields.values()):
+                if state['owners'].setdefault(t.Tag,zone)!=zone:
+                    raise RuntimeError('본체와 Foot의 물성 카드 중복 · '+path)
+                if path.startswith('Builder'):
+                    active=True
+            if not linked and not in_group and 'shell' not in skip:
+                key=_card_slot(t,False,report)
+                if key:
+                    item=t.GetNamedPropertyTablePropertyValue(key)
+                    if item is not None or not (fields['mat'] and fields['t']):
+                        if path.startswith('Builder'):
+                            active=True
+                        if physical:
+                            desc=_probe(_prop_get(t,'GetPropertyDescriptorName'),key) or ''
+                            ident=('shell',key,desc,_prop_get(item,'Tag'))
+                            if ident not in cache:
+                                cache[ident]=_make_section(fem,zone,key,desc,item,report)
+                            item=_card_set(t,key,'NamedPropertyTable',cache[ident])
+                        if item is None:
+                            raise RuntimeError(zone+' 셸 카드 누락 · '+key)
+                        row['section']=(key,_prop_get(item,'Label'),_prop_get(item,'DescriptorType'))
+                        visit(item.PropertyTable,path+'/'+key,rows)
+            if not thermal and not blocked and not linked:
+                for k,kind,item,desc in _surface_slots(t,face,report,in_group):
+                    if _optical_group(item,k,desc):
+                        visit(item.PropertyTable,path+'/'+k,rows,in_group=True)
+                        continue
+                    slot_id=(zone,tuple(sorted(anchors)),path,k)
+                    if not write and slot_id in plan['unassigned_surface']:
+                        row['reason']='CREATE'
+                        row['blocked']=True
+                        continue
+                    if path.startswith('Builder'):
+                        active=True
+                    if item is False:
+                        row['reason']='LINK'
+                        row['blocked']=True
+                        continue
+                    if write:
+                        ident=('optical',k,desc,_prop_get(item,'Tag'))
+                        if ident not in cache:
+                            cached=next((v for j,v in cache.items() if j[0]=='optical' and v is not None and
+                                         item is not None and item.Tag==v.Tag),None)
+                            cache[ident]=cached if cached is not None else _make_optical(fem,zone,k,desc,item,report,face,spec)
+                        new=cache[ident]
+                        item=_card_set(t,k,kind,new) if new is not None else None
+                    if item is None:
+                        if write:
+                            plan['unassigned_surface'].add(slot_id)
+                        row['reason']='CREATE' if write else 'LINK'
+                        row['blocked']=True
+                        report.row(zone+' 광학 연결 미확인',path+'/'+k)
+                    else:
+                        if not write and plan.get('properties_reopen'):
+                            _opt_log(report,'LINK_READBACK',zone,anchors[0],face,path+'/'+k,
+                                     _prop_get(item,'Name',''),str(item.Tag))
+                        visit(item.PropertyTable,path+'/'+k,rows,True)
+            tables[t.Tag]=rows[start:]
+        visit(root,'Builder',group)
+        skip=set()
+        if root is not None:
+            if _card_slot(root):
+                skip.add('shell')
+            # Optical assignments can be split between the two live tables.
+        visit(_prop_get(c,'ElementPropertyTable'),'Collector',group,skip=skip)
+        done={}
+        checked={}
+        def scalar(r,f):
+            t=r['t']
+            k=r['fields'][f]
+            if (r['id'],k) not in done:
+                info=_inspect_field(t,k)
+                done[r['id'],k]=_thermal_scalar(fem,t,f,spec[f],physical if f=='t' else write,k,info.get('access',info['kind']))
+            return done[r['id'],k]
+        for anchor,m in zip(anchors,meshes):
+            rows=list(group)
+            visit(_prop_get(m,'ElementPropertyTable'),'Mesh',rows)
+            links=[]
+            actual=None
+            thickness=None
+            for r in rows:
+                t=r['t']
+                k=r['fields']['mat']
+                if k:
+                    key=(r['id'],k)
+                    if key not in checked:
+                        if r['path'].startswith('Mesh') and actual is not None:
+                            old=_probe(_linked_material,t,k)
+                            if old is not None and old[0]:
+                                continue
+                        if physical:
+                            _link_material(fem,t,k,mat)
+                        inherited,item=_linked_material(t,k)
+                        if inherited or item is None or item.Name!=spec['name']:
+                            raise RuntimeError(zone+' 재료 연결 불일치 · '+r['path']+'/'+k)
+                        if physical and _prop_get(mat,'Tag') is not None and item.Tag!=mat.Tag:
+                            raise RuntimeError(zone+' 재료 태그 불일치 · '+k)
+                        checked[key]=_material_values(fem,item.GetPropTable(),spec,report,zone,False)
+                    actual=checked[key]
+                    links.append(r['path']+'/'+k)
+            if actual is None:
+                raise RuntimeError(zone+' Collector 및 메시의 재질 연결 누락')
+            for r in rows:
+                if r['fields']['t']:
+                    thickness=scalar(r,'t')
+                    links.append(r['path']+'/'+r['fields']['t'])
+            if thickness is None:
+                raise RuntimeError(zone+' 셸 두께 필드 없음')
+            optical={}
+            blocked=any(r['blocked'] for r in rows)
+            bands={}
+            for f,other in (() if thermal else (('alpha','epsilon'),('epsilon','alpha'))):
+                targets=[] if blocked else [r for r in rows if r['fields'][f]]
+                if any(r['linked'] for r in rows):
+                    explicit=[r for r in targets if r['linked']]
+                    targets=explicit or [r for r in targets if not r['fields'][other] and
+                                         any(x['linked'] and x['fields'][other] for x in rows)]
+                if not targets:
+                    state['pending'].add((zone,f))
+                    why=('MIXED_NORMALS' if face=='MIXED' else next(r['reason'] for r in rows if r['blocked']) if blocked
+                         else 'BAND_MISSING' if any(r['linked'] for r in rows) else 'NO_SURFACE_FIELD')
+                    plan['optical_reasons'].setdefault((zone,f),set()).add(why)
+                    _opt_log(report,why,zone,anchor,face,f,[r['path'] for r in rows])
+                for r in targets:
+                    optical[f]=scalar(r,f)
+                    bands[f]='card' if r['linked'] else 'mesh' if r['path'].startswith('Mesh') else 'collector'
+                    links.append(f+'='+r['path']+'/'+r['fields'][f])
+            if write and not thermal and face=='TOP':
+                for r in rows:
+                    if r['linked'] or r['path'].split('/')[0] not in ('Builder','Collector'):
+                        continue
+                    selector=_selector(r['t'])
+                    if selector:
+                        _ensure_top(r['t'],selector,True,zone)
+                        if (selector,face) not in r['controls']:
+                            r['controls'].append((selector,face))
+                        if r['path'].startswith('Builder'):
+                            active=True
+            controls=sorted((r['path'],key,str(v)) for r in rows for key,v in r['controls'])
+            sections=sorted(set(str(r['section'][1]) for r in rows if 'section' in r and r['section'][1] not in (None,0,-1)))
+            def origin(field):
+                return 'collector' if any(r['fields'][field] and not r['path'].startswith('Mesh') for r in rows) else 'mesh'
+            via_collector=[f for f in ('alpha','epsilon') if any(
+                r['linked'] and r['fields'][f] and r['path'].split('/')[0] in ('Collector','Builder') for r in rows)]
+            proof=dict(zone=zone,face=face,section=sections,material=origin('mat'),thickness=origin('t'),card_fields=via_collector,
+                       alpha=bands.get('alpha'),epsilon=bands.get('epsilon'),links=sorted(links),controls=controls,
+                       radiation=any(v in ('TOP','BOTTOM') and not path.startswith('Mesh') for path,k,v in controls))
+            state['proof'][anchor]=proof
+            state['records'].append([zone,anchor,str(tag),str(m.Tag),spec['name'],thickness,
+                                     actual['rho'],actual['cp'],actual['k'],face,optical.get('alpha'),
+                                     optical.get('epsilon'),sorted(links),controls])
+        if write and active and editor is not None:
+            if editor.Validate() is False:
+                raise RuntimeError(zone+' Collector 검증 실패')
+            editor.Commit()
+    if write and not thermal and face=='TOP':
+        live=_prop_get(_current_mesh(fem,plan,anchors[0]).MeshCollector,'ElementPropertyTable')
+        if live is not None:
+            seen=set()
+            def reassert(table):
+                if table.Tag in seen:
+                    return
+                seen.add(table.Tag)
+                selector=_selector(table)
+                if selector:
+                    _ensure_top(table,selector,True,zone)
+                for k,kind,item,desc in _surface_slots(table,face,report):
+                    if _optical_group(item,k,desc):
+                        reassert(item.PropertyTable)
+            reassert(live)
+
+
+def _assign_shells(fem,plan,specs,write,report):
+    groups=list(_groups(fem,plan,specs,write,report))
+    if write:
+        folder=vars(report).get('optical_folder')
+        report.thermal_dump=os.path.join(folder,'thermal-fields.txt') if folder else None
+        report.field_choices={}
+        plan['optical_reasons']={}
+        plan['unassigned_surface']=set()
+        plan['properties_reopen']=False
+    materials={}
+    state=dict(owners={},pending=set(),proof={},records=[])
+    for zone,tag,anchors,face in groups:
+        spec=specs[zone]
+        name=spec['name']
+        mat=None
+        if write and plan.get('scope')!='Optics':
+            if name in materials:
+                mat=_live_material(fem,materials[name],name)
+            else:
+                report.stage(zone+' · 재료 빌더 및 열물성 필드 덤프')
+                mat=_new_material(fem,spec,report,zone)
+                materials[name]=_prop_get(mat,'Tag')
+        report.stage('%s · Collector %s · 요소 %s · %s'%(zone,tag,anchors[0],'물성 적용' if write else '재확인'))
+        _process_collector(fem,plan,zone,tag,anchors,face,spec,mat,write,report,state)
+        mat=None
+    if write:
+        plan['shell_paths']=state['proof']
+    else:
+        _verify_semantic_links(plan,state,report)
+    plan['pending_optics']=state['pending']
+    if not write and plan.get('scope')!='Thermal':
+        plan['unlinked_optics']={(p['zone'],f) for p in state['proof'].values() for f in ('alpha','epsilon')
+                                if p[f] and f not in p['card_fields']}
+        if plan.get('properties_reopen') and getattr(report,'thermal_dump',None):
+            with open(os.path.join(os.path.dirname(report.thermal_dump),'shell-optics-links.tsv'),'w',encoding='utf-8-sig') as fp:
+                for label,p in sorted(state['proof'].items()):
+                    def source(f):
+                        return '6' if f in p['card_fields'] else {'card':'5','collector':'2','mesh':'1'}.get(p[f],'0')
+                    mask=int(not p['alpha'])+2*int(not p['epsilon'])
+                    fp.write('%s\t%s\t%s\t%s\t%s\t%s\n'%(p['zone'],label,p['face'],mask,source('alpha'),source('epsilon')))
+                    for f in ('alpha','epsilon'):
+                        if p[f] and f not in p['card_fields']:
+                            _opt_log(report,'NO_COLLECTOR_CARD',p['zone'],label,p['face'],f,p['links'])
+    if not write and getattr(report,'thermal_dump',None):
+        stage='readback' if plan.get('properties_reopen') else 'updated'
+        path=os.path.join(os.path.dirname(report.thermal_dump),'material-'+stage+'.tsv')
+        with open(path,'w',encoding='utf-8-sig') as fp:
+            fp.write('zone\telement\tcollector\tmesh\tmaterial\tthickness_mm\trho\tcp\tk\tface\talpha\tepsilon\tlinks\tcontrols\n')
+            for values in state['records']:
+                fp.write('\t'.join(json.dumps(v,ensure_ascii=False) for v in values)+'\n')
+    report.row('셸 열물성 확인',str(len(state['proof'])))
+
+
+# PanelLab 0.54's property journal, shaped for the verified module's exterior elements.
+# The EXE carries this C# source and needs no separate PanelLab installation.
+_PANEL_COAT = 'using System;\nusing System.IO;\nusing System.Text;\nusing System.Globalization;\nusing System.Collections.Generic;\nusing NXOpen;\nusing NXOpen.CAE;\nusing NXOpen.Utilities;\nusing PanelCore;\nusing Enumerable = PanelCore.JournalSeq;\nusing File = System.IO.File;\nusing Path = System.IO.Path;\nusing Session = NXOpen.Session;\npublic class ModuleCoat\n{\n    static string dir;\n    static Dictionary<string,string> cfg=new Dictionary<string,string>();\n    static string Val(string k){return cfg.ContainsKey(k)?cfg[k]:"";}\n    static string FileAt(string k){return Path.Combine(dir,k);}\n    static void Need(bool b,string why){if(!b)throw new Exception(why);}\n    static void Log(string text){File.AppendAllText(FileAt("nx.log"),text+Environment.NewLine,Encoding.UTF8);}\n    static void Stage(string text){Log(text);}\n    static string R(double v){return v.ToString("R",CultureInfo.InvariantCulture);}\n    static string Norm(string s){return new string(s.ToUpperInvariant().Where(k=>Char.IsLetterOrDigit(k)).ToArray()).Replace("³","3").Replace("²","2");}\n    static bool SamePath(string a,string b){return String.Equals(Path.GetFullPath(a),Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase);}\n    public static void Main(string[] args)\n    {\n        System.Threading.Thread.CurrentThread.CurrentCulture=CultureInfo.InvariantCulture;\n        dir=@"__MODULE_JOB__";\n        cfg.Clear();\n        string phase="start";\n        try\n        {\n            foreach(var line in File.ReadAllLines(FileAt("job.ini"),Encoding.UTF8))\n            {\n                int i=line.IndexOf(\'=\');\n                if(i>0)cfg.Add(line.Substring(0,i),line.Substring(i+1));\n            }\n            phase=Val("Phase");\n            string path=Val("Target");\n            Need(Path.GetExtension(path).ToLowerInvariant()==".fem","대상 FEM 확장자");\n            var s=Session.GetSession();\n            PartLoadStatus load;\n            var f=s.Parts.OpenBaseDisplay(path,out load) as FemPart;\n            if(load!=null)load.Dispose();\n            Need(f!=null && SamePath(f.FullPath,path),"대상 FEM 열기 실패");\n            if(!f.IsFullyLoaded){var q=f.LoadFully();if(q!=null)q.Dispose();}\n            Need(f.IsFullyLoaded,"FEM 일부 로드");\n            Need(SamePath(f.AssociatedCadPart==null?f.FullPathForAssociatedCadPart:f.AssociatedCadPart.FullPath,Val("WorkPart")),"I_PRT 연결 오류");\n            var r=new LaminateRun{fem=f};\n            if(phase=="Catalog")r.ProbeCatalog();\n            else if(phase=="Native")r.ProbeNative();\n            else\n            {\n                bool read=phase=="Check";\n                Need(read||phase=="Apply","지원하지 않는 단계");\n                r.BeginFields(read);\n                string applied="";\n                if(!read)\n                {\n                    r.SeparateGroups();\n                    r.Properties(r.Read(false),true);\n                    applied=r.OpticalStatus();\n                    f.BaseFEModel.UpdateFemodel();\n                }\n                r.Properties(r.Read(false),false);\n                if(!read)Need(applied==r.OpticalStatus(),"갱신 후 광학 필드 구성 변경");\n                string proof=FileAt("optics-set.txt");\n                if(read)Need(File.ReadAllText(proof,Encoding.UTF8)==r.OpticalStatus(),"NX 재열기 후 광학 카드 상태 변경");\n                File.WriteAllText(read?FileAt("optics-read.txt"):proof,r.OpticalStatus(),Encoding.UTF8);\n                if(!read)\n                {\n                    using(PartSaveStatus save=f.Save(BasePart.SaveComponents.False,BasePart.CloseAfterSave.False))\n                        Need(save==null||save.NumberUnsavedParts==0&&save.NumberUnsavedObjects==0,"FEM 저장 오류");\n                }\n            }\n            File.WriteAllText(FileAt(phase+".ok"),Val("Nonce"),Encoding.UTF8);\n        }\n        catch(Exception e){File.WriteAllText(FileAt(phase+".error"),e.ToString(),Encoding.UTF8);}\n    }\n    sealed class LaminateRun\n    {\n        internal FemPart fem;\n        readonly bool isolated=Val("CoatProfile")=="Isolated";\n        void Load(){}\n        internal Dictionary<Tag,Mesh>[] Read(bool allowShared)\n        {\n            var groups=new[]{new Dictionary<Tag,Mesh>(),new Dictionary<Tag,Mesh>(),new Dictionary<Tag,Mesh>()};\n            meshLabels.Clear();\n            var regions=new Dictionary<Tag,string>();\n            foreach(string row in File.ReadAllLines(FileAt("module-labels.tsv"),Encoding.UTF8))\n            {\n                var a=row.Split(\'\\t\');\n                int label=int.Parse(a[0]);\n                var mesh=CurrentMesh(label);\n                int side=Array.IndexOf(layerNames,a[1]);\n                Need(side>0,"BOX / FOOT");\n                meshLabels.Add(mesh.Tag,label);groups[side].Add(mesh.Tag,mesh);\n                var id=mesh.MeshCollector.Tag;\n                if(!allowShared && regions.ContainsKey(id))Need(regions[id]==a[1],"Collector 영역 혼합");\n                regions[id]=a[1];\n            }\n            Need(groups[1].Count>0,"BOX 메시 누락");\n            return groups;\n        }\n        internal void SeparateGroups()\n        {\n            var groups=Read(true);\n            var destinations=new Dictionary<Tag,Dictionary<string,List<int>>>();\n            for(int side=1;side<=2;side++)foreach(var entry in groups[side])\n            {\n                var id=entry.Value.MeshCollector.Tag;\n                int anchor=meshLabels[entry.Key];\n                string key=layerNames[side];\n                if(!destinations.ContainsKey(id))destinations.Add(id,new Dictionary<string,List<int>>());\n                if(!destinations[id].ContainsKey(key))destinations[id].Add(key,new List<int>());\n                destinations[id][key].Add(anchor);\n            }\n            bool changed=false;\n            var mgr=fem.BaseFEModel.MeshManager;\n            foreach(var section in destinations.Values)\n            {\n                bool first=true;\n                foreach(var labels in section.Values)\n                {\n                    if(first){first=false;continue;}\n                    for(int i=0;i<labels.Count;i++)\n                    {\n                        var m=CurrentMesh(labels[i]);\n                        object dest=i==0?OptCall(mgr,"MeshCollectorClone",m.MeshCollector):CurrentMesh(labels[0]).MeshCollector;\n                        Need(dest!=null,"Collector 복제 실패");\n                        m=CurrentMesh(labels[i]);\n                        OptCall(mgr,"MoveMeshToNewCollector",m,true,m.MeshCollector,dest);\n                    }\n                    changed=true;\n                }\n            }\n            if(changed)fem.BaseFEModel.UpdateFemodel();\n        }\n        readonly Dictionary<Tag,int> meshLabels=new Dictionary<Tag,int>();\n        Mesh CurrentMesh(int label)\n        {\n            using(var map=fem.BaseFEModel.FeelementLabelMap)\n            {\n                var element=map.GetElement(label);\n                Need(element!=null && element.Label==label,"현재 요소 조회 실패 · "+label);\n                var mesh=element.Mesh;\n                Need(mesh!=null && mesh.MeshCollector!=null,"현재 메시 또는 Collector 누락 · "+label);\n                return mesh;\n            }\n        }\n        // Resolve only rows enumerated by the current NX table. No external mapping file.\n        readonly Dictionary<string,string> bindings=new Dictionary<string,string>();\n        readonly Dictionary<Tag,Dictionary<string,string>> snapshots=new Dictionary<Tag,Dictionary<string,string>>();\n        readonly Dictionary<string,bool> dumped=new Dictionary<string,bool>();\n        readonly Dictionary<Tag,string> roots=new Dictionary<Tag,string>();\n        string inventoryFile,matchFile;\n        internal void BeginFields(bool check)\n        {\n            inventoryFile=FileAt(check?"thermal-fields-read.txt":"thermal-fields.txt");\n            matchFile=FileAt(check?"thermal-match-read.tsv":"thermal-match.tsv");\n            decisionFile=FileAt("thermal-choice.tsv");\n            if(!check)File.WriteAllText(FileAt("shell-optics-choices.tsv"),"layer\\tkey\\tchoice"+Environment.NewLine,Encoding.UTF8);\n            if(!check)File.WriteAllText(decisionFile,"quantity\\tdecision\\tscore\\tlayer\\tpath\\ttable\\tkey\\tbaseType\\ttype\\tlinkedDescriptor\\tunit\\n",Encoding.UTF8);\n            File.WriteAllText(inventoryFile,"",Encoding.UTF8);\n            File.WriteAllText(matchFile,"role\\tlayer\\tpath\\ttable\\tkey\\tbaseType\\ttype\\tlinkedDescriptor\\tunit\\n",Encoding.UTF8);\n        }\n        static string Canon(string s)\n        {\n            return new string(s.ToUpperInvariant().Replace("³","3").Replace("²","2").Where(c=>Char.IsLetterOrDigit(c)).ToArray());\n        }\n        static bool HasWord(string s,params string[] stems)\n        {\n            foreach(string v in stems)if(s.Contains(v))return true;\n            return false;\n        }\n        static int AxisRole(string n)\n        {\n            n=n.Replace("CONDUCTIVITY","").Replace("THERMAL","").Replace("열전도율","").Replace("열전도",""); \n            if(n.EndsWith("12")||n.EndsWith("21")||n.EndsWith("13")||n.EndsWith("31")||n.EndsWith("23")||n.EndsWith("32")||n.EndsWith("XY")||n.EndsWith("YZ")||n.EndsWith("ZX")||n.EndsWith("XZ")||n.EndsWith("YX")||n.EndsWith("ZY"))return -1;\n            for(int i=0;i<3;i++)\n            {\n                string a="XYZ"[i].ToString(),d=(i+1).ToString();\n                if(n.EndsWith(a)||n.StartsWith(a)||n.EndsWith(a+"DIRECTION")||n==d+d||n=="K"+d+d||n.EndsWith(d)&&\n                    (n.Length==1||!Char.IsDigit(n[n.Length-2])))return 3+i;\n            }\n            return 8;\n        }\n        static int SemanticRole(string n,string u,bool material)\n        {\n            if(HasWord(n,"LATENT","ENTHALPY","PHASECHANGE","잠열","TEMPERATUREDEPEND","REFERENCE","DERIVATIVE","FACTOR","SCALE","OFFSET","EXPANSION","ELECTRIC","RESISTIVITY","LIMIT","STIFFNESS","DAMPING","GRADIENT","COEFFICIENTOFTHERMAL","TOLERANCE","VOLUMETRIC"))return -1;\n            if(HasWord(n,"EMISSIV","EMITTANCE","방사율")&&!HasWord(n,"SOLAR","VISIBLE","SHORTWAVE"))return 7;\n            if(HasWord(n,"ABSORPT","SOLARABSORB","흡수율")&&!HasWord(n,"INFRARED","LONGWAVE","VISIBLE","IRABSORPT"))return 6;\n            if(!material)return HasWord(n,"THICKNESS","두께")?0:-1;\n            if(HasWord(u,"MASSDENSITY","KILOGRAMPERCUBICMETER","KGM3","GCM3")||\n                (HasWord(n,"DENSITY","밀도")&&!HasWord(n,"AREA","SURFACE","NUMBER","ENERGY","HEAT","RELATIVE"))||n=="RHO")return 1;\n            if(HasWord(u,"SPECIFICHEAT","JKGK","JKGC")||u.Contains("JOULEPERKILOGRAM")&&HasWord(u,"CELSIUS","KELVIN")||\n                HasWord(n,"SPECIFICHEAT","HEATCAPACITY","비열")||n=="CP")return 2;\n            if(HasWord(u,"THERMALCONDUCT","WMK","WMC")||u.Contains("WATTPERMETER")&&HasWord(u,"CELSIUS","KELVIN")||HasWord(n,"CONDUCTIVITY","열전도")||\n               n=="K"||n.Length>=2&&n.Length<=3&&n[0]==\'K\'&&"XYZ123".Contains(n[1].ToString()))return AxisRole(n);\n            return -1;\n        }\n        static int BandQuantity(string n)\n        {\n            if(n=="SOLARABS"||n=="SOLARALPHA"||n=="ALPHASOLAR"||n=="SOLARΑ"||n=="ΑSOLAR")return 6;\n            if(n=="IREMISS"||n=="IREPSILON"||n=="EPSILONIR"||n=="IRΕ"||n=="ΕIR")return 7;\n            return -1;\n        }\n        static string Resolve(string row)\n        {\n            var a=Columns(row);\n            bool material=a[1]=="Material";\n            string n=Canon(a[3]),kind=a[5],unit=Canon(a[7]);\n            string descriptor=Canon(a[6]);\n            if(a[0]=="CORE")\n            {\n                if(!LinkKind(kind) && (CoreControlName(n) || CoreControlName(descriptor)))return "RAD_OFF";\n                if(OpticalSlot(a) || HasWord(n+descriptor,"OPTIC","RADIATION","EMISSIV","ABSORPT","RADIATIVE","광학","방사율","흡수율","복사물성"))return "";\n            }\n            // The Space Systems Thermal shell enum is not a binary enable flag.\n            // Bind to the neutral key from the dump, even when only its descriptor\n            // contains the label. Never promote a mesh override or material field.\n            if(RadiationType(n,descriptor) && !LinkKind(kind))\n            {\n                if((a[0]!="BOX" && a[0]!="FOOT") || !CollectorTable(a[1]))return "";\n                if(a[4]=="Integer" || kind=="Integer" || kind=="Enum" ||\n                    ((a[4]=="" || a[4]=="Unknown") && (kind=="" || kind=="Unknown")))return "SHELL_RAD_TYPE";\n                return "";\n            }\n            if(!material)\n            {\n                if(a[0]!="CORE" && (a[4]=="Boolean" || kind=="Boolean"))\n                {\n                    string toggle=SideToggle(n);\n                    if(toggle=="")toggle=SideToggle(descriptor);\n                    if(toggle!="")return toggle;\n                }\n                if(a[0]!="CORE" && Inward(n+descriptor) && (OpticalSlot(a)||OpticalName(n+descriptor)||HasWord(n+descriptor,"RADIATION","EMISSIV","ABSORPT","방사율","흡수율")))return "";\n                if(OpticalSlot(a))return "12";\n                if(Radiation(n) && a[4]=="Integer")return "";\n                if(a[4]=="Boolean" && (Radiation(n)||Radiation(descriptor)||HasWord(n,"ENABLERADIATION","ACTIVATERADIATION","USERADIATION")||\n                    (a[0]!="CORE" && HasWord(n,"TOPRADIATION","RADIATIONTOP"))))return "S=1";\n            }\n            if(Auxiliary(n)||HasWord(n,"INSULATIONTHICKNESS","COATINGTHICKNESS","PAINTTHICKNESS","ADHESIVETHICKNESS","FILMTHICKNESS","SURFACEDENSITY","AREALDENSITY","AREADENSITY","RELATIVEDENSITY","NUMBERDENSITY"))return "";\n            if(kind=="PhysicalMaterial"||a[4]=="PhysicalMaterial"||kind=="Material")return "10";\n            if(kind=="CoordinateSystem"&&HasWord(n+descriptor,"MATERIAL","THERMAL","재료"))return "9";\n            if(kind=="NamedPropertyTable")\n            {\n                if(String.IsNullOrEmpty(a[6]))return "";\n                string desc=Canon(a[6])+n;\n                if(a[0]=="CORE"?desc.Contains("SHELL")&&!desc.Contains("SOLID"):desc.Contains("SOLID")&&!desc.Contains("SHELL"))return "";\n                if(HasWord(desc,"PHYSICAL","SHELL","SOLID","SECTION"))return "11";\n                return "";\n            }\n            if(a[4]=="Boolean"||a[4]=="Integer")\n            {\n                n+=descriptor;\n                // Integer enumerations are not binary flags unless their own metadata says so.\n                if(HasWord(n,"TEMPERATURE","DEPENDENT","TABLE","NONLINEAR","INTERPOLAT","INHERIT","VARIABLE","CURVE","FUNCTION","ANISOTROP","RADIATIONMODEL"))return "";\n                bool binary=HasWord(n,"DISABLE","ENABLE","ACTIVATE","SWITCH","ONOFF","ACTIVE","활성","DEFINED","INCLUDE")||n.StartsWith("USE");\n                bool group=HasWord(n,"THERMAL","OPTIC","HEATTRANSFER","열물성");\n                if(!group&&SemanticRole(n,"",material)<0)return "";\n                if(!binary && !HasWord(n,"CONTROL","PROPERTY","PROPERTIES","OVERRIDE","APPLY"))return "";\n                if(a[4]=="Integer" && !HasWord(n,"ENABLE","SWITCH","ONOFF","ACTIVATE"))return "";\n                if(HasWord(n,"ORTHOTROP","DIRECTIONAL")&&a[0]!="CORE")return "";\n                return HasWord(n,"DISABLE","INACTIVE","NOTDEFINED")?"S=0":"S=1";\n            }\n            if(!material && (a[1].StartsWith("Catalog/")||OpticalName(Canon(a[1]+a[2]))) &&\n               (a[4]=="Double"||a[4]=="Real"||a[4]=="ScalarFieldWrapper"||a[4]=="FieldWrapper"||a[4]=="FieldExpression"))\n            {\n                int shortRole=BandQuantity(n);\n                if(shortRole<0 && SemanticRole(n,"",false)<0)shortRole=BandQuantity(descriptor);\n                if(shortRole>0)return shortRole.ToString(CultureInfo.InvariantCulture);\n            }\n            if(a[4]=="FieldWrapper"||a[4]=="FieldExpression")\n            {\n                int optical=SemanticRole(n,"",false);\n                if(optical<0)optical=SemanticRole(descriptor,"",false);\n                return optical==6?"6":optical==7?"7":"";\n            }\n            if(HasWord(a[4],"Array","Vector","Matrix","Complex","Table")||\n                !(a[4]=="Double"||a[4].StartsWith("Scalar")||a[4]=="Real"))return "";\n            if(HasWord(n,"LATENT","ENTHALPY","PHASECHANGE","잠열"))return "";\n            int role=SemanticRole(n,unit,material);\n            int alt=SemanticRole(descriptor,"",material);\n            if(role<0 && alt>=0 && !HasWord(n,"OFFSET","LIMIT","TEMPERATURE","REFERENCE","FACTOR","MULTIPLIER","SCALE"))role=alt;\n            if(role==8 && alt>=3 && alt<=5)role=alt;\n            int byName=SemanticRole(n,"",material),byUnit=SemanticRole("",unit,material);\n            if(byName>=0 && byUnit>=0 && byName!=byUnit && !(byName>=3 && byName<=5 && byUnit==8))return "";\n            return role<0?"":role.ToString(CultureInfo.InvariantCulture);\n        }\n        string UnitHint(BasePropertyTable t,string k,ref string b)\n        {\n            try\n            {\n                Unit u=null;\n                if(b=="ScalarFieldWrapper" || b=="FieldWrapper")\n                {\n                    var expression=t.GetScalarFieldWrapperPropertyValue(k).GetExpression();\n                    if(expression!=null){u=expression.Units;b="ScalarFieldWrapper";}\n                }\n                else if(b.StartsWith("Scalar")||b=="Double")\n                {\n                    double v;t.GetBaseScalarWithDataPropertyValue(k,out v,out u);\n                }\n                if(u!=null)return u.Measure+" "+u.TypeName+" "+u.Abbreviation;\n            }\n            catch(NXException e){if(StopNX(e))throw;}\n            catch(Exception ex){if(StopNX(ex))throw; /* NX may expose the unit only after activation. */}\n            return "";\n        }\n        void Inventory(BasePropertyTable t)\n        {\n            var live=new Dictionary<string,string>();\n            var pt=t as NXOpen.CAE.PropertyTable;\n            string origin;\n            if(!roots.TryGetValue(t.Tag,out origin))origin="Material";\n            var lines=new List<string>();\n            for(int i=0;i<t.GetPropertyCount();i++)\n            {\n                string k=t.GetPropertyNameByIndex(i);\n                if(String.IsNullOrWhiteSpace(k)||live.ContainsKey(k))continue;\n                string b="",kind="",desc="";\n                try{b=t.GetBasePropertyType(k).ToString();}\n                catch(NXException e){if(StopNX(e) || pt==null)throw;}\n                if(pt!=null)\n                {\n                    try{kind=pt.GetPropertyType(k).ToString();}\n                    catch(NXException e){if(StopNX(e))throw;}\n                    try{desc=pt.GetPropertyDescriptorName(k)??"";}\n                    catch(NXException e){if(StopNX(e))throw;}\n                }\n                if(kind=="")kind=b;\n                if(b==""||b=="Unknown")b=kind;\n                // Do not fetch inactive optical scalar values merely to guess units.\n                // Solar/IR are dimensionless. Their active setters/readback run after switches.\n                var hint=origin=="Material" && !HasWord(Canon(k+desc),"RADIATION","OPTIC","ABSORPT","EMISSIV","광학","흡수율","방사율")\n                    ?UnitHint(t,k,ref b):"";\n                string row=String.Join("\\t",new[]{activeLayer,origin,t.DescriptorNeutralName,k,b,kind,desc,hint}.Select(v=>Cell(v)).ToArray());\n                live.Add(k,row);\n                if(!dumped.ContainsKey(row)){dumped.Add(row,true);lines.Add(row);}\n            }\n            if(lines.Count!=0)\n            {\n                long start=new FileInfo(inventoryFile).Length;\n                File.AppendAllLines(inventoryFile,lines.ToArray(),Encoding.UTF8);\n                var matched=new List<string>();\n                using(var stream=File.OpenRead(inventoryFile))\n                {\n                    stream.Position=start;\n                    using(var reader=new StreamReader(stream,Encoding.UTF8))\n                    foreach(string expected in lines)\n                    {\n                        string row=reader.ReadLine();\n                        Need(row==expected,"P46-IO · NX 덤프 기록 불일치");\n                        string role=Resolve(row);\n                        bindings[row]=role;\n                        if(role!="")matched.Add(role+"\\t"+row);\n                    }\n                }\n                if(matched.Count!=0)File.AppendAllLines(matchFile,matched.ToArray(),Encoding.UTF8);\n            }\n            snapshots[t.Tag]=live;\n            choices[t.Tag]=new Dictionary<int,string>();\n        }\n        string Role(BasePropertyTable t,string k)\n        {\n            string id,role;\n            if(!snapshots[t.Tag].TryGetValue(k,out id)||!bindings.TryGetValue(id,out role))return "";\n            return role;\n        }\n        // A key can contain embedded line separators. Keep its original spelling for\n        // all NX calls. Percent-encode delimiters and \'%\' for on-disk TSV only.\n        static string Cell(string text)\n        {\n            if(String.IsNullOrEmpty(text))return "";\n            var b=new StringBuilder();\n            foreach(char c in text)\n            {\n                if(c==\'%\'||Char.IsControl(c)||c==\'\\u2028\'||c==\'\\u2029\'||c==\'\\ufeff\'||Char.IsSurrogate(c))\n                    b.Append(c<256?"%":"%u").Append(((int)c).ToString(c<256?"X2":"X4",CultureInfo.InvariantCulture));\n                else b.Append(c);\n            }\n            return b.ToString();\n        }\n        static string Raw(string cell)\n        {\n            if(cell.IndexOf(\'%\')<0)return cell;\n            var b=new StringBuilder();\n            for(int i=0;i<cell.Length;i++)\n            {\n                if(cell[i]!=\'%\'){b.Append(cell[i]);continue;}\n                int size=cell[i+1]==\'u\'?4:2;\n                if(size==4)i++;\n                b.Append((char)int.Parse(cell.Substring(i+1,size),NumberStyles.HexNumber,CultureInfo.InvariantCulture));\n                i+=size;\n            }\n            return b.ToString();\n        }\n        static string[] Columns(string row)\n        {\n            var v=row.Split(\'\\t\');\n            if(v.Length!=8)throw new InvalidDataException("NX 덤프 저장 결과가 손상되었습니다.");\n            for(int i=0;i<v.Length;i++)v[i]=Raw(v[i]);\n            return v;\n        }\n        static readonly string[] labels={"두께","밀도","비열","열전도 X","열전도 Y","열전도 Z","흡수율","방사율","열전도","재료 좌표계","재료","단면","광학"};\n        static bool Auxiliary(string n)\n        {\n            return HasWord(n,"MINIMUM","MAXIMUM","LOWERBOUND","UPPERBOUND","LIMIT","REFERENCE","FACTOR","SCALING","SCALE","OFFSET","MULTIPLIER","RATIO","TOLERANCE","DERIVATIVE","GRADIENT","TEMPERATUREDEPEND","ELECTRIC","LATENT","ENTHALPY","PHASECHANGE","RESISTIVITY","EXPANSION","잠열","보정계수");\n        }\n        static int Specificity(string s,int role)\n        {\n            if(s=="")return 0;\n            // These are semantic qualifiers, never keys passed to the NX API.\n            if(HasWord(s,"ALTERNATE","ALTERNATIVE","SECONDARY","AUXILIARY","OPTIONAL","DEFAULT","ESTIMATE","AVERAGE","EFFECTIVE","INITIAL","BACKUP","OTHER","DEPRECATED","DUMMY","TESTONLY"))return 1;\n            if(role==10)\n            {\n                if(s=="MATERIAL"||s=="PHYSICALMATERIAL"||s=="재료")return 6;\n                if(HasWord(s,"MATERIAL")&&!HasWord(s,"COATING","ADHESIVE","PAINT","INSULATION","FIBER","MATRIX","FILLER"))return 4;\n                return 0;\n            }\n            if(role==9)\n            {\n                if(HasWord(s,"MATERIAL","재료")&&HasWord(s,"COORD","CSYS","ORIENTATION","좌표"))return 6;\n                if(HasWord(s,"THERMAL","재료","MATERIAL"))return 4;\n                return 0;\n            }\n            if(role==11||role==12)\n            {\n                if(role==12&&HasWord(s,"THERMOOPTIC","RADIATIVE"))return 6;\n                if(role==11&&HasWord(s,"PHYSICAL","SECTION"))return 6;\n                return 3;\n            }\n            if(SemanticRole(s,"",role>=1 && role<=5||role==8)!=role)return 0;\n            if(role==0)\n            {\n                if(HasWord(s,"SHELL","ELEMENT","MEMBRANE","표피"))return 6;\n                if(s=="THICKNESS"||s=="두께")return 5;\n                return 3;\n            }\n            if(role==1)\n            {\n                if(s=="MASSDENSITY"||s=="질량밀도")return 6;\n                if(s=="DENSITY"||s=="RHO"||s=="밀도")return 5;\n            }\n            if(role==2)\n            {\n                if(s=="SPECIFICHEAT"||s=="SPECIFICHEATCAPACITY"||s=="비열")return 6;\n                if(s=="CP"||s=="HEATCAPACITY")return 5;\n            }\n            if(role==3||role==4||role==5||role==8)\n            {\n                var tail=s.Replace("THERMAL","").Replace("CONDUCTIVITY","").Replace("열전도율","").Replace("열전도","").Replace("DIRECTION","").Replace("AXIS","");\n                if((tail==""||tail.Length<=2)&&s.Contains("THERMAL"))return 6;\n                if(tail.Length<=3)return 5;\n            }\n            if(role==6&&HasWord(s,"SOLAR","SHORTWAVE","태양"))return 6;\n            if(role==7&&HasWord(s,"INFRARED","IREMISS","LONGWAVE","적외선"))return 6;\n            return 3;\n        }\n        static int Score(string[] a,int role)\n        {\n            string n=Canon(a[3]),d=Canon(a[6]),u=Canon(a[7]);\n            int primary=Specificity(n,role);\n            if(BandQuantity(n)==role)primary=5;\n            int desc=d==n?0:Specificity(d,role);\n            int physical=SemanticRole("",u,true);\n            bool compatible=physical==role||physical==8 && role>=3&&role<=5;\n            int rank=Math.Max(primary,desc);\n            // A physical quantity alone is weaker evidence than a named field.\n            return ((role==6||role==7)&&a[0]!="CORE"&&Outward(n+d)?1000:0)+rank*100+(primary==rank&&rank>0?15:0)+(desc>=3&&primary>=3?10:0)\n                +(compatible?8:0)+(a[4]=="ScalarFieldWrapper"?2:0);\n        }\n        readonly Dictionary<string,int> scores=new Dictionary<string,int>();\n        readonly Dictionary<string,bool> logged=new Dictionary<string,bool>();\n        readonly Dictionary<Tag,Dictionary<int,string>> choices=new Dictionary<Tag,Dictionary<int,string>>();\n        string decisionFile;\n        bool HasRole(BasePropertyTable t,string id)\n        {\n            return t!=null && snapshots[t.Tag].Keys.Any(k=>Role(t,k)==id);\n        }\n        string Match(BasePropertyTable t,int role)\n        {\n            if(t==null)return null;\n            var cached=choices[t.Tag];\n            string hit;\n            if(cached.TryGetValue(role,out hit))return hit;\n            string code=role.ToString(CultureInfo.InvariantCulture);\n            int best=-1;\n            var winners=new List<string>();\n            var candidates=new List<string>();\n            foreach(var field in snapshots[t.Tag])\n            {\n                if(Role(t,field.Key)!=code)continue;\n                string id=field.Value;\n                int rank;\n                if(!scores.TryGetValue(id,out rank))scores[id]=rank=Score(Columns(id),role);\n                candidates.Add(field.Key);\n                if(rank<best)continue;\n                if(rank>best){winners.Clear();best=rank;}\n                winners.Add(field.Key);\n            }\n            string winner=winners.Count==1?winners[0]:null;\n            if(candidates.Count>1)\n            {\n                var notes=new List<string>();\n                foreach(string k in candidates)\n                {\n                    var id=snapshots[t.Tag][k];\n                    string state=k==winner?"selected":winners.Contains(k)?"tie":"skipped";\n                    string line=labels[role]+"\\t"+state+"\\t"+scores[id]+"\\t"+id;\n                    if(logged.ContainsKey(line))continue;\n                    logged.Add(line,true);notes.Add(line);\n                }\n                if(notes.Count!=0)File.AppendAllLines(decisionFile,notes.ToArray(),Encoding.UTF8);\n            }\n            if(winners.Count>1 && role!=6 && role!=7)\n                throw new Exception("P46-"+code+" "+activeLayer+" "+labels[role]+" 후보 동점 "+winners.Count+"개 · thermal-choice.tsv");\n            cached[role]=winner;\n            return winner;\n        }\n        void Switches(BasePropertyTable t,bool set)\n        {\n            Inventory(t);\n            var done=new Dictionary<string,bool>();\n            for(;;)\n            {\n                bool changed=false;\n                foreach(string k in snapshots[t.Tag].Keys)\n                {\n                    var role=Role(t,k);\n                    if(done.ContainsKey(k))continue;\n                    if(role=="RAD_OFF")\n                    {\n                        DisableCoreRadiation(t,k,Columns(snapshots[t.Tag][k]),set);\n                        done.Add(k,true);changed=true;break;\n                    }\n                    if(role=="TOP_ON" || role=="BOTTOM_OFF")\n                    {\n                        bool enabled=role=="TOP_ON";\n                        if(set && t.GetBooleanPropertyValue(k)!=enabled)t.SetBooleanPropertyValue(k,enabled);\n                        Need(t.GetBooleanPropertyValue(k)==enabled,"셸 단면 Radiation 설정 불일치 · "+k);\n                        menuTables[t.Tag]=true;\n                        if(enabled)NoteTop(t,k);\n                        done.Add(k,true);changed=true;break;\n                    }\n                    if(!role.StartsWith("S="))continue;\n                    int v=int.Parse(role.Substring(2),CultureInfo.InvariantCulture);\n                    var kind=snapshots[t.Tag][k].Split(\'\\t\')[4];\n                    if(kind=="Boolean")\n                    {\n                        Need(v==0||v==1,"Boolean 제어값 오류 · "+k);\n                        if(set && t.GetBooleanPropertyValue(k)!=(v==1))t.SetBooleanPropertyValue(k,v==1);\n                        Need(t.GetBooleanPropertyValue(k)==(v==1),"제어값 불일치 · "+k);\n                        if(activeLayer!="CORE" && roots.ContainsKey(t.Tag) && CoreControlName(Canon(k)))menuTables[t.Tag]=true;\n                    }\n                    else\n                    {\n                        Need(kind=="Integer","지원하지 않는 제어 형식 · "+kind);\n                        int before=t.GetIntegerPropertyValue(k);\n                        Need(before==0||before==1,"비이진 정수 제어값 보존 · "+k);\n                        if(set && before!=v)t.SetIntegerPropertyValue(k,v);\n                        Need(t.GetIntegerPropertyValue(k)==v,"제어값 불일치 · "+k);\n                    }\n                    done.Add(k,true);\n                    Log("CONTROL "+k+"="+v);\n                    changed=true;break;\n                }\n                // Activate the collector before resolving its side. The numeric\n                // Radiation Type selector has priority over a legacy Radiation menu.\n                if(!changed && activeLayer!="CORE" && t is NXOpen.CAE.PropertyTable)\n                {\n                    string selector=TypeSelector(t);\n                    if(selector!=null && !done.ContainsKey(selector))\n                    {\n                        SetShellTop(t,selector,set);\n                        done.Add(selector,true);\n                        Inventory(t);\n                        continue;\n                    }\n                    foreach(var pair in snapshots[t.Tag])\n                    {\n                        string k=pair.Key;\n                        if(done.ContainsKey(k)||Role(t,k)!="")continue;\n                        if(!OpticalMenu(t,k,Columns(pair.Value),set))continue;\n                        done.Add(k,true);changed=true;break;\n                    }\n                }\n                if(!changed)break;\n                Inventory(t);\n            }\n        }\n        readonly Dictionary<int,Unit> siCache=new Dictionary<int,Unit>();\n        Unit SI(int i)\n        {\n            if(i==6||i==7)return null;\n            if(i>=3)i=3;\n            if(!siCache.ContainsKey(i))siCache[i]=UnitFor(i);\n            return siCache[i];\n        }\n        Unit UnitFor(int i)\n        {\n            if(i==6||i==7)return null;\n            if(i==0)return fem.UnitCollection.GetBase("Length");\n            string[] names=i==1?new[]{"KilogramPerCubicMeter","KilogramPerMeterCubed","kg/m3","kg/m³"}:\n                i==2?new[]{"JoulePerKilogramCelsius","JoulePerKilogramKelvin","JoulePerKilogramDegreeCelsius","J/(kg·K)","J/(kg*K)","J/kg/K","J/(kg*C)"}:\n                new[]{"WattPerMeterCelsius","WattPerMeterKelvin","WattPerMeterDegreeCelsius","W/(m·K)","W/(m*K)","W/m/K","W/(m*C)"};\n            foreach(string name in names)\n            {\n                try{Unit u=fem.UnitCollection.FindObject(name);if(u!=null)return u;}catch(NXException e){if(StopNX(e))throw;}\n                catch(ArgumentException){}\n            }\n            foreach(Unit u in fem.UnitCollection.ToArray())\n                if(names.Any(a=>Norm(a)==Norm(u.TypeName??"")||Norm(a)==Norm(u.Abbreviation??"")))return u;\n            throw new Exception("SI 단위를 찾지 못함 · "+names[0]);\n        }\n        double OpticalExpression(BasePropertyTable t,string key,string kind,double value,bool set)\n        {\n            bool wrap=kind=="FieldWrapper";\n            string access=wrap?"FieldWrapper":t.GetType().GetMethod("GetScalarFieldPropertyValue")!=null?"ScalarField":"BaseScalarField";\n            if(set)\n            {\n                // Create a dimensionless constant rather than editing a field\n                // shared with a different side. Preserve all other properties.\n                object expression=OptCall(fem.FieldManager,"CreateFieldExpression",R(value),null);\n                object data=wrap?OptCall(fem.FieldManager,"CreateFieldWrapper",expression):expression;\n                Need(data!=null,"광학 상수 필드 생성 실패 · "+key);\n                OptCall(t,"Set"+access+"PropertyValue",key,data);\n            }\n            object saved=OptCall(t,"Get"+access+"PropertyValue",key);\n            Need(saved!=null,"광학 상수 필드 누락 · "+key);\n            if(wrap)saved=OptCall(saved,"GetField");\n            Need(saved!=null,"광학 상수 누락 · "+key);\n            string raw=OptCall(saved,"GetFieldExpressionString") as string;\n            double result;\n            Need(double.TryParse(raw,NumberStyles.Float,CultureInfo.InvariantCulture,out result)&&\n                result>=0 && result<=1,"광학 필드 수치 확인 실패 · "+key);\n            return result;\n        }\n        double Scalar(BasePropertyTable t,int i,double value,bool set,bool builder=false)\n        {\n            string key=Match(t,i);\n            if(key==null)throw new Exception("자동 매칭 실패 · "+new[]{"두께","밀도","비열","열전도 X","열전도 Y","열전도 Z","태양흡수율","IR 방사율","등방성 열전도"}[i]);\n            Unit want=SI(i),actual=null;\n            string kind=snapshots[t.Tag][key].Split(\'\\t\')[4];\n            double result;\n            // Some NX descriptors expose ScalarFieldWrapper as the generic FieldWrapper.\n            // Resolve its expression only once the selected field is active.\n            if(kind=="FieldWrapper")UnitHint(t,key,ref kind);\n            if((i==6||i==7) && (kind=="FieldWrapper"||kind=="FieldExpression"))\n                result=OpticalExpression(t,key,kind,value,set);\n            else if(kind=="ScalarFieldWrapper")\n            {\n                if(set)\n                {\n                    // Keep NX\'s expression and its dependencies on a new material builder.\n                    // Do not edit a shared expression on a pre-existing section.\n                    Expression current=null;\n                    if(builder)\n                    {\n                        try\n                        {\n                            var wrapper=t.GetScalarFieldWrapperPropertyValue(key);\n                            if(wrapper!=null)current=wrapper.GetExpression();\n                        }\n                        catch(KeyNotFoundException){}\n                        catch(NXException ex){if(StopNX(ex))throw;}\n                    }\n                    if(current!=null)\n                    {\n                        try{fem.Expressions.EditWithUnits(current,want,R(value));}\n                        catch(NXException ex){if(StopNX(ex))throw;current=null;}\n                    }\n                    if(current==null)t.SetScalarFieldWrapperPropertyValue(key,fem.FieldManager.CreateScalarFieldWrapperWithExpression(\n                        fem.Expressions.CreateSystemExpressionWithUnits(R(value),want)));\n                }\n                var expr=t.GetScalarFieldWrapperPropertyValue(key).GetExpression();\n                actual=expr.Units;\n                result=expr.GetValueUsingUnits(Expression.UnitsOption.Expression);\n            }\n            else if(want==null && kind=="Double")\n            {\n                if(set)t.SetDoublePropertyValue(key,value);\n                result=t.GetDoublePropertyValue(key);\n            }\n            else\n            {\n                if(set)t.SetBaseScalarWithDataPropertyValue(key,value,want);\n                t.GetBaseScalarWithDataPropertyValue(key,out result,out actual);\n            }\n            if(want!=null)\n            {\n                Need(actual!=null,"단위 확인 실패 · "+key);\n                result=fem.UnitCollection.Convert(actual,want,result);\n            }\n            Need(Math.Abs(result-value)<=1e-7*Math.Max(1e-8,Math.Abs(value)),"물성 불일치 · "+key);\n            Log(key+"="+R(result));\n            return result;\n        }\n        double[] Thermal(BasePropertyTable t,double[] a,int side,bool set)\n        {\n            Switches(t,set);\n            if(side==0 && Match(t,3)==null && Match(t,4)!=null && Match(t,5)!=null)\n            {\n                var common=Match(t,8);\n                if(common!=null)\n                {\n                    string id=snapshots[t.Tag][common];\n                    choices[t.Tag][3]=common;\n                    File.AppendAllText(matchFile,"3 (X with Y,Z)\\t"+id+Environment.NewLine,Encoding.UTF8);\n                }\n            }\n            bool iso=side!=0 || (Match(t,3)==null && Match(t,8)!=null);\n            if(side==0 && iso)Need(a[3]==a[4] && a[4]==a[5],"코어 Y/Z 필드가 필요합니다.");\n            int[] ids=iso?new[]{1,2,8}:new[]{1,2,3,4,5};\n            foreach(int i in ids)Need(Match(t,i)!=null,"필수 물성 자동 매칭 실패 · "+new[]{"두께","밀도","비열","열전도 X","열전도 Y","열전도 Z","","","등방성 열전도"}[i]+" · thermal-fields.txt");\n            var measured=new double[6];\n            foreach(int i in ids)\n            {\n                double actual=Scalar(t,i,a[i==8?3:i],set,set);\n                if(i==8)measured[3]=measured[4]=measured[5]=actual;\n                else measured[i]=actual;\n            }\n            return measured;\n        }\n        PhysicalMaterial CurrentMaterial(Tag id)\n        {\n            if(!isolated)return NXOpen.Utilities.NXObjectManager.Get(id) as PhysicalMaterial;\n            // On a repeated name, pick only our already-committed material from this FEM.\n            // No global OM lookup or stale builder item from another collector.\n            var items=OptCall(fem.MaterialManager.PhysicalMaterials,"ToArray") as Array;\n            if(items!=null)foreach(var obj in items)\n            {\n                var mat=obj as PhysicalMaterial;\n                if(mat!=null && mat.Tag==id)return mat;\n            }\n            return null;\n        }\n        PhysicalMaterial CreateMaterial(int side,double[] a,string name)\n        {\n            var b=fem.MaterialManager.PhysicalMaterials.CreatePhysicalMaterialBuilder(\n                side==0?PhysicalMaterial.Type.Orthotropic:PhysicalMaterial.Type.Isotropic);\n            try\n            {\n                b.ItemName=name;\n                Thermal(b.ItemPropertyTable,a,side,true);\n                var mat=b.Commit() as PhysicalMaterial;\n                Need(mat!=null,"NX 재료 생성 실패 · "+name);\n                return mat;\n            }\n            finally{b.Destroy();}\n        }\n        // Read(false) has already checked every QUAD\'s outward normal. On both\n        // layers the irradiated side is the positive normal (Top), never Bottom.\n        static bool Inward(string n)\n        {\n            return n.StartsWith("BACK")||HasWord(n,"BOTTOM","BACKSIDE","BACKFACE","NEGATIVEFACE","NEGATIVENORMAL","INNERSIDE","INNERFACE","REARSIDE","INSIDEFACE","뒷면","안쪽","하면");\n        }\n        static bool Outward(string n)\n        {\n            return HasWord(n.Replace("OPTIC",""),"TOP","FRONTSIDE","FRONTFACE","POSITIVEFACE","POSITIVENORMAL","OUTERSIDE","OUTERFACE","앞면","상면","외면")&&!Inward(n);\n        }\n        // Only classify keys obtained from this table\'s live NX inventory.\n        // Radiation at a 3D volume is off. A shell\'s outward side remains active.\n        static bool CoreControlName(string name)\n        {\n            switch(SideKey(name))\n            {\n                case "RADIATION": case "ENABLERADIATION": case "RADIATIONENABLED":\n                case "RADIATIONENABLE": case "ACTIVATERADIATION": case "USERADIATION":\n                case "INCLUDERADIATION": case "RADIATIONONOFF": case "RADIATIONACTIVE":\n                case "RADIATIONSWITCH": case "RADIATIONOPTION": case "RADIATIONSELECTION":\n                case "RADIATIONCHECKBOX": case "RADIATIONFLAG": case "RADIATIONON":\n                case "복사": case "복사활성화": case "복사사용": case "복사포함":\n                case "라디에이션": case "방사": case "방사사용":\n                    return true;\n                default:return false;\n            }\n        }\n        static bool OffValue(string value)\n        {\n            switch(Canon(value??""))\n            {\n                case "OFF":case "NONE":case "NO":case "DISABLED":case "FALSE":\n                case "NORADIATION":case "꺼짐":case "없음":case "아니오":\n                case "미사용":case "사용안함":case "비활성":case "비활성화":return true;\n                default:return false;\n            }\n        }\n        readonly Dictionary<Tag,List<string>> coreControls=new Dictionary<Tag,List<string>>();\n        readonly List<string> corePaths=new List<string>();\n        string appliedCore;\n        int controlledCore;\n        void DisableCoreRadiation(BasePropertyTable t,string key,string[] row,bool set)\n        {\n            string type=row[5];\n            string error="코어 Radiation 해제 확인 실패 · "+key;\n            if(row[4]=="Boolean" || type=="Boolean")\n            {\n                if(set && t.GetBooleanPropertyValue(key))t.SetBooleanPropertyValue(key,false);\n                Need(!t.GetBooleanPropertyValue(key),error);\n            }\n            else if(type=="Integer" || row[4]=="Integer")\n            {\n                var choices=OptionsFor(t,key);\n                int index=-1;\n                for(int i=0;i<choices.Length;i++)if(OffValue(choices[i]))\n                {\n                    Need(index<0,error+" · OFF 후보 중복");index=i;\n                }\n                int actual=t.GetIntegerPropertyValue(key);\n                // Explicit binary enable switch only. Do not guess an enum index.\n                if(choices.Length==0 && (actual==0||actual==1) &&\n                    HasWord(Canon(key),"ENABLERADIATION","USERADIATION","RADIATIONENABLE","RADIATIONONOFF","복사사용"))index=0;\n                Need(index>=0,error+" · OFF 선택 항목 없음");\n                if(set && actual!=index)t.SetIntegerPropertyValue(key,index);\n                Need(t.GetIntegerPropertyValue(key)==index,error);\n            }\n            else\n            {\n                string api=type=="StringArray" || row[4]=="StringArray"?"StringArray":\n                    type=="String"?"String":type=="ExtMenu"?"ExtMenu":null;\n                Need(api!=null,error+" · "+type);\n                var current=MenuRead(t,key,api);\n                if(set && !(current.Length==1 && OffValue(current[0])))\n                {\n                    var off=OptionsFor(t,key).Where(v=>OffValue(v)).ToArray();\n                    Need(off.Length==1,error+" · OFF 선택 항목 확인 필요");\n                    object value=api=="StringArray"?(object)off:off[0];\n                    OptCall(t,"Set"+api+"PropertyValue",key,value);\n                }\n                var saved=MenuRead(t,key,api);\n                Need(saved.Length==1 && OffValue(saved[0]),error);\n            }\n            menuTables[t.Tag]=true;\n            List<string> paths;\n            if(!coreControls.TryGetValue(t.Tag,out paths))coreControls.Add(t.Tag,paths=new List<string>());\n            string path=Cell(row[1])+"/"+Cell(key);\n            if(!paths.Contains(path))paths.Add(path);\n        }\n        void CoreStatus(List<NXOpen.CAE.PropertyTable> tables,BasePropertyTable material,Mesh mesh,bool set)\n        {\n            var keys=new List<string>();\n            foreach(var t in tables)if(coreControls.ContainsKey(t.Tag))keys.AddRange(coreControls[t.Tag]);\n            if(material!=null&&coreControls.ContainsKey(material.Tag))keys.AddRange(coreControls[material.Tag]);\n            keys.Sort(StringComparer.Ordinal);\n            string state=keys.Count==0?"NOT_EXPOSED":"OFF",detail=String.Join(" | ",keys.ToArray());\n            if(keys.Count>0)controlledCore++;\n            corePaths.Add(state+"\\t"+detail);\n            if(!set)File.AppendAllText(diagFile,"CORE\\t"+mesh.MeshCollector.Tag+"\\t"+mesh.Tag+"\\t0\\t"+state+\n                "\\t"+detail+Environment.NewLine,Encoding.UTF8);\n        }\n        void CheckCoreRadiation(bool set,bool reopen)\n        {\n            corePaths.Sort(StringComparer.Ordinal);\n            string proof=String.Join("\\n",corePaths.ToArray());\n            if(set){appliedCore=proof;return;}\n            string path=FileAt("core-radiation.tsv");\n            if(reopen)appliedCore=File.ReadAllText(path,Encoding.UTF8);\n            Need(appliedCore==proof,"코어 Radiation 항목 또는 해제 상태가 변경되었습니다.");\n            if(!reopen)File.WriteAllText(path,proof,Encoding.UTF8);\n        }\n        static bool OpticalName(string n)\n        {\n            return HasWord(n,"OPTIC","RADIATIVE","광학","SOLARABSOR","IREMISS","INFRAREDEMISS","RADIATIONPROPERTY","RADIATIONPROPERTIES","복사물성");\n        }\n        static bool OpticalSlot(string[] a)\n        {\n            if(!LinkKind(a[5]))return false;\n            string name=Canon(a[3]+a[6]);\n            if(HasWord(name,"SENSOR","LENS","COORDINATESYSTEM","TRANSMISSIONMODEL","REFLECTIVITYTABLE"))return false;\n            return OpticalName(name) || HasWord(name,"RADIATIONTOP","RADIATIONBOTTOM","TOPRADIATION","BOTTOMRADIATION") || (HasWord(name,"TOP","BOTTOM","상면","하면") && OpticalName(Canon(a[2])));\n        }\n        // Match the live menu, not a reference such as "Top Optical Property".\n        // The solver may include its group in the neutral name or in the descriptor.\n        static string SideKey(string n)\n        {\n            foreach(string prefix in new[]{"THERMOOPTICALPROPERTIES","THERMOOPTICALPROPERTY",\n                "THERMALOPTICALPROPERTIES","THERMOOPTICAL","OPTICALPROPERTIES","2DSHELL","SHELL","복사광학물성"})\n                if(n.StartsWith(prefix,StringComparison.Ordinal))n=n.Substring(prefix.Length);\n            return n;\n        }\n        static bool CollectorTable(string origin)\n        {\n            return origin=="Collector" || origin=="Builder" ||\n                origin.StartsWith("Collector/",StringComparison.Ordinal) ||\n                origin.StartsWith("Builder/",StringComparison.Ordinal);\n        }\n        static bool RadiationType(string name,string descriptor)\n        {\n            return SideKey(name)=="RADIATIONTYPE" || SideKey(descriptor)=="RADIATIONTYPE";\n        }\n        string TypeSelector(BasePropertyTable t)\n        {\n            string origin;\n            if((activeLayer!="BOX" && activeLayer!="FOOT") ||\n                !roots.TryGetValue(t.Tag,out origin) || !CollectorTable(origin) ||\n                linkedOptics.ContainsKey(t.Tag))return null;\n            string candidate=null;\n            foreach(string key in snapshots[t.Tag].Keys)\n            {\n                if(Role(t,key)!="SHELL_RAD_TYPE")continue;\n                if(SideKey(Canon(key))=="RADIATIONTYPE")return key;\n                Need(candidate==null,"Radiation Type 후보 중복 · "+origin);\n                candidate=key;\n            }\n            return candidate;\n        }\n        const int ShellTopType=1;\n        void SetShellTop(BasePropertyTable t,string key,bool set)\n        {\n            activity=activeLayer+" · "+roots[t.Tag]+" · "+key;\n            int before=t.GetIntegerPropertyValue(key),actual=before;\n            if(set && before!=ShellTopType)\n            {\n                t.SetIntegerPropertyValue(key,ShellTopType);\n                actual=t.GetIntegerPropertyValue(key);\n                RecordOption(t,key,"Radiation Type "+before+" -> "+actual);\n            }\n            Need(actual==ShellTopType,activity+" · Radiation Type 확인 실패 · 기대 1 / 실제 "+actual);\n            NoteTop(t,key+"="+actual.ToString(CultureInfo.InvariantCulture));\n        }\n        static bool Radiation(string n)\n        {\n            switch(SideKey(n))\n            {\n                case "RADIATIONTYPE":\n                case "RADIATION":case "RADIATIONSIDE":case "RADIATIONFACES":case "RADIATIONSIDES":\n                case "RADIATIONOPTION":case "RADIATIONSELECTION":case "RADIATIONFACE":case "RADIATIONSURFACE":\n                case "RADIATIONSURFACES":case "RADIATIONSIDESELECTION":case "RADIATIONFACESELECTION":\n                case "RADIATIONSIDEOPTION":case "RADIATIONDIRECTION":case "RADIATIONMENU":case "RADIATINGFACES":\n                case "복사":case "복사면":case "복사방향":case "방사면":case "방사":case "라디에이션":return true;\n                default:return false;\n            }\n        }\n        // Optional APIs differ between NX table types. Only the key read by Inventory\n        // and a choice actually returned by NX may be sent to a menu setter.\n        static object OptCall(object target,string method,params object[] args)\n        {\n            try\n            {\n                return target.GetType().InvokeMember(method,System.Reflection.BindingFlags.InvokeMethod|\n                    System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public,null,target,args);\n            }\n            catch(System.Reflection.TargetInvocationException e){throw e.InnerException??e;}\n        }\n        static string[] OptionsFor(BasePropertyTable t,string key)\n        {\n            try{return OptCall(t,"GetStringArrayPropertyValueChoices",key) as string[]??new string[0];}\n            catch(MissingMethodException){}\n            catch(ArgumentException){}\n            catch(NXException e){if(StopNX(e))throw;}\n            return new string[0];\n        }\n        readonly Dictionary<Tag,bool> menuTables=new Dictionary<Tag,bool>();\n        readonly Dictionary<Tag,bool> unresolved=new Dictionary<Tag,bool>();\n        readonly Dictionary<Tag,bool> linkedOptics=new Dictionary<Tag,bool>();\n        readonly Dictionary<Tag,int> opticalOwners=new Dictionary<Tag,int>();\n        readonly Dictionary<string,Tag> shellCards=new Dictionary<string,Tag>();\n        // These references live for one collector editor only.\n        readonly Dictionary<string,NamedPropertyTable> localCards=new Dictionary<string,NamedPropertyTable>();\n        int independentCards;\n        readonly Dictionary<Tag,Dictionary<string,double>> writtenOptics=new Dictionary<Tag,Dictionary<string,double>>();\n        // Tags are valid only within this FEM session. Do not retain a builder-owned proxy.\n        NamedPropertyTable LiveCard(Tag id)\n        {\n            if(isolated)\n            {\n                var items=OptCall(fem.ModelingObjectPropertyTables,"ToArray") as Array;\n                if(items!=null)foreach(var value in items)\n                {\n                    var found=value as NamedPropertyTable;\n                    if(found!=null && found.Tag==id)return found;\n                }\n                throw new Exception("현재 FEM의 광학 원본 카드 누락 · "+id);\n            }\n            var card=NXOpen.Utilities.NXObjectManager.Get(id) as NamedPropertyTable;\n            Need(card!=null && card.Tag==id,"광학 카드 재조회 실패 · "+id);\n            return card;\n        }\n        readonly List<string> opticalPaths=new List<string>();\n        static bool LinkKind(string kind)\n        {\n            return kind=="NamedPropertyTable"||kind=="NamedPropertyTableArray"||kind=="Reference"||kind=="ReferenceArray";\n        }\n        bool LinkedSide(BasePropertyTable t,string[] row)\n        {\n            if(OpticalSlot(row))return true;\n            if(!LinkKind(row[5]) || activeLayer=="CORE")return false;\n            string name=Canon(row[3]);\n            if(!(name=="TOP"||name=="BOTTOM"||name=="TOPFACE"||name=="BOTTOMFACE"||name=="상면"||name=="하면"))return false;\n            return snapshots[t.Tag].Values.Any(x=>{\n                var a=Columns(x);\n                return Radiation(Canon(a[3]))||Radiation(Canon(a[6]))||HasWord(Canon(a[3]),"ENABLERADIATION","USERADIATION");\n            });\n        }\n        int ActiveSides(BasePropertyTable t)\n        {\n            int sides=0;\n            foreach(string line in snapshots[t.Tag].Values)\n            {\n                var a=Columns(line);\n                if(!LinkedSide(t,a)||String.IsNullOrWhiteSpace(a[6]))continue;\n                string key=Canon(a[3]);\n                if(!Inward(key)&&!Outward(key))key=Canon(a[6]);\n                if(Inward(key))sides|=2;\n                else if(Outward(key))sides|=1;\n            }\n            return sides;\n        }\n        readonly Dictionary<Tag,string> optReason=new Dictionary<Tag,string>();\n        readonly Dictionary<Tag,string> optKey=new Dictionary<Tag,string>();\n        void MarkOptics(BasePropertyTable t,string code,string key)\n        {\n            unresolved[t.Tag]=true;\n            optReason[t.Tag]=code;optKey[t.Tag]=key;\n        }\n        void RecordOption(BasePropertyTable t,string k,string value)\n        {\n            File.AppendAllText(FileAt("shell-optics-choices.tsv"),activeLayer+"\\t"+Cell(k)+"\\t"+Cell(value)+Environment.NewLine,Encoding.UTF8);\n        }\n        bool RadiationIndex(BasePropertyTable t,string k,bool set)\n        {\n            // Do not assume a numerical value for Top. A dormant selector may\n            // expose no list at all. Only probe the staged document, and require\n            // a unique mode with a live outward slot and no live inward slot.\n            int before=t.GetIntegerPropertyValue(k);\n            int initial=ActiveSides(t);\n            var choices=OptionsFor(t,k);\n            var tests=new List<int>();\n            for(int j=0;j<choices.Length;j++)\n            {\n                RecordOption(t,k,choices[j]);\n                if(IsTopChoice(Canon(choices[j]??"")))tests.Add(j);\n            }\n            if(choices.Length>0)\n            {\n                // A descriptor can stay visible after its face was disabled.\n                // Use the named selector and re-read the exact selected value.\n                if(tests.Count!=1){MarkOptics(t,tests.Count>1?"AMBIGUOUS":"CONTROL",k);return false;}\n                if(set && before!=tests[0])t.SetIntegerPropertyValue(k,tests[0]);\n                Need(t.GetIntegerPropertyValue(k)==tests[0],"Radiation TOP 선택 불일치 · "+k);\n                NoteTop(t,k);return true;\n            }\n            if(initial==1)\n            {\n                NoteTop(t,k);\n                RecordOption(t,k,before+" TOP active");\n                return true;\n            }\n            // Only try alternate modes on a populated table in the disposable native\n            // probe. Match its observations to this exact layer and starting state.\n            string probeKey=activeLayer+"\\t"+Cell(t.DescriptorNeutralName)+"\\t"+Cell(k)+"\\t"+before+"\\t"+initial+"\\t";\n            bool trial=roots[t.Tag]=="NativeProbe";\n            if(set && initial!=0 && !trial)\n            {\n                string evidence=FileAt(Path.Combine("optnative","radiation-top.tsv"));\n                int observed=-1;\n                if(File.Exists(evidence) && File.Exists(FileAt(Path.Combine("optnative","Native.ok"))))\n                foreach(string line in File.ReadAllLines(evidence,Encoding.UTF8))\n                {\n                    if(!line.StartsWith(probeKey,StringComparison.Ordinal))continue;\n                    int v;\n                    Need(int.TryParse(line.Substring(probeKey.Length),out v) && v>=0 && v<=4 &&\n                        (observed<0 || observed==v),"Radiation 탐색 결과 불일치 · "+k);\n                    observed=v;\n                }\n                if(observed>=0)\n                {\n                    t.SetIntegerPropertyValue(k,observed);\n                    Inventory(t);\n                    Need(t.GetIntegerPropertyValue(k)==observed && ActiveSides(t)==1,"Radiation TOP 재현 실패 · "+k);\n                    NoteTop(t,k);return true;\n                }\n            }\n            if(!set || !trial && (initial!=0 || HasRole(t,"6") || HasRole(t,"7")))\n            {MarkOptics(t,"CONTROL",k);return false;}\n            for(int candidate=0;candidate<=4;candidate++)tests.Add(candidate);\n            int selected=-1;bool tied=false;\n            foreach(int candidate in tests)\n            {\n                if(candidate==before)continue;\n                bool fatal=false;\n                try\n                {\n                    t.SetIntegerPropertyValue(k,candidate);\n                    if(t.GetIntegerPropertyValue(k)!=candidate)continue;\n                    Inventory(t);\n                    int sides=ActiveSides(t);\n                    RecordOption(t,k,candidate+" activeSides="+sides);\n                    if(sides==1)\n                    {\n                        if(selected>=0)tied=true;\n                        selected=candidate;\n                    }\n                }\n                catch(NXException e){if(StopNX(e)){fatal=true;throw;}}\n                catch(ArgumentException){}\n                finally\n                {\n                    if(!fatal)\n                    {\n                        if(t.GetIntegerPropertyValue(k)!=before)t.SetIntegerPropertyValue(k,before);\n                        Inventory(t);\n                        Need(t.GetIntegerPropertyValue(k)==before && ActiveSides(t)==initial,"복사 설정 복원 실패 · "+k);\n                    }\n                }\n            }\n            if(tied || selected<0){MarkOptics(t,tied?"AMBIGUOUS":"CONTROL",k);return false;}\n            t.SetIntegerPropertyValue(k,selected);\n            Inventory(t);\n            Need(t.GetIntegerPropertyValue(k)==selected && ActiveSides(t)==1,"외면 선택 확인 실패 · "+k);\n            if(trial)File.AppendAllText(FileAt("radiation-top.tsv"),probeKey+selected+Environment.NewLine,Encoding.UTF8);\n            NoteTop(t,k);\n            return true;\n        }\n        // A shell\'s TOP is defined by its own checked normal, including the lower shell.\n        static string SideToggle(string key)\n        {\n            string n=SideKey(key).Replace("ENABLED","").Replace("ENABLE","").Replace("ACTIVATE","")\n                .Replace("INCLUDE","").Replace("ONLY","").Replace("FACE","").Replace("SIDE","");\n            switch(n)\n            {\n                case "RADIATIONTOP":case "TOPRADIATION":case "RADIATIONONTOP":case "RADIATETOP":\n                case "상면복사":case "복사상면":case "상면방사":return "TOP_ON";\n                case "RADIATIONBOTTOM":case "BOTTOMRADIATION":case "RADIATIONONBOTTOM":case "RADIATEBOTTOM":\n                case "하면복사":case "복사하면":case "하면방사":return "BOTTOM_OFF";\n                default:return "";\n            }\n        }\n        readonly Dictionary<Tag,List<string>> topControls=new Dictionary<Tag,List<string>>();\n        readonly List<string> shellRadiation=new List<string>();\n        string appliedTops;\n        void NoteTop(BasePropertyTable t,string key)\n        {\n            menuTables[t.Tag]=true;\n            List<string> paths;\n            if(!topControls.TryGetValue(t.Tag,out paths))topControls.Add(t.Tag,paths=new List<string>());\n            string path=Cell(roots[t.Tag])+"/"+Cell(key);\n            if(!paths.Contains(path))paths.Add(path);\n        }\n        void ShellStatus(List<NXOpen.CAE.PropertyTable> tables)\n        {\n            var paths=new List<string>();\n            // A mesh override does not prove the collector\'s own selection.\n            foreach(var t in tables)if(topControls.ContainsKey(t.Tag) &&\n                (roots[t.Tag].StartsWith("Builder") || roots[t.Tag].StartsWith("Collector")))\n                paths.AddRange(topControls[t.Tag]);\n            paths.Sort(StringComparer.Ordinal);\n            string status=tables.Any(t=>unresolved.ContainsKey(t.Tag))?"UNCONFIRMED":\n                paths.Count==0?"NOT_EXPOSED":"TOP";\n            shellRadiation.Add(activeLayer+"\\t"+status+"\\t"+String.Join(" | ",paths.ToArray()));\n        }\n        void CheckShellRadiation(bool set,bool reopen)\n        {\n            shellRadiation.Sort(StringComparer.Ordinal);\n            string proof=String.Join("\\n",shellRadiation.ToArray());\n            if(set){appliedTops=proof;return;}\n            string path=FileAt("shell-radiation.tsv");\n            if(reopen)appliedTops=File.ReadAllText(path,Encoding.UTF8);\n            Need(proof==appliedTops,"셸 Radiation TOP 선택 항목이 갱신 또는 재열기 후 변경되었습니다.");\n            if(!reopen)File.WriteAllText(path,proof,Encoding.UTF8);\n        }\n        static bool IsTopChoice(string n)\n        {\n            return n=="TOP"||n=="TOPONLY"||n=="TOPSIDE"||n=="TOPSIDEONLY"||n=="TOPFACEONLY"||\n                n=="TOPSURFACE"||n=="FRONT"||n=="상면"||n=="윗면"||n=="상면만"||n=="TOPFACE";\n        }\n        static string[] MenuRead(BasePropertyTable t,string k,string api)\n        {\n            object value=OptCall(t,"Get"+api+"PropertyValue",k);\n            return api=="StringArray"?(value as string[]??new string[0]):new[]{value as string??""};\n        }\n        // Read the actual selection even on NX releases that do not publish choices.\n        // Derive the exterior token only from an explicit Top/Bottom selection.\n        static string TopToken(string[] current)\n        {\n            if(current==null || current.Length==0 || current.Length>2)return null;\n            if(current.Length==2)\n            {\n                for(int i=0;i<2;i++)\n                    if(IsTopChoice(Canon(current[i]??"")) && Canon(current[1-i]??"")=="BOTTOM")return current[i];\n                return null;\n            }\n            string raw=(current[0]??"").Trim(),key=Canon(raw);\n            if(IsTopChoice(key))return raw;\n            if((key=="TOPANDBOTTOM"||key=="TOPBOTTOM") && raw.StartsWith("Top",StringComparison.OrdinalIgnoreCase))\n                return raw.Substring(0,3);\n            if((key=="BOTTOMANDTOP"||key=="BOTTOMTOP") && raw.EndsWith("Top",StringComparison.OrdinalIgnoreCase))\n                return raw.Substring(raw.Length-3);\n            if(key=="상면및하면"||key=="상면하면")return raw.Substring(0,2);\n            return null;\n        }\n        static string[] TryMenu(BasePropertyTable t,string k,string api)\n        {\n            try{return MenuRead(t,k,api);}\n            catch(MissingMethodException){}\n            catch(ArgumentException){}\n            catch(NotSupportedException){}\n            catch(NXException ex){if(StopNX(ex))throw;}\n            return null;\n        }\n        bool DirectTop(BasePropertyTable t,string k,string api,string[] current,bool set)\n        {\n            string token=TopToken(current);\n            if(token==null)return false;\n            if(current.Length!=1 || !IsTopChoice(Canon(current[0])))\n            {\n                Need(set,"저장한 Collector의 Radiation이 Top이 아닙니다 · "+k+" · "+String.Join(" / ",current));\n                // A display string and the exact option token can differ in case\n                // or wording. Prefer the unique token supplied by the live menu.\n                string[] options=OptionsFor(t,k);\n                if(options.Length!=0)\n                {\n                    var matches=options.Where(x=>!String.IsNullOrWhiteSpace(x)&&IsTopChoice(Canon(x))).ToArray();\n                    if(matches.Length!=1)return false;\n                    token=matches[0];\n                }\n                object value=api=="StringArray"?(object)new[]{token}:token;\n                OptCall(t,"Set"+api+"PropertyValue",k,value);\n                string[] check=MenuRead(t,k,api);\n                Need(check.Length==1 && IsTopChoice(Canon(check[0]??"")),"Collector Radiation TOP 재확인 실패 · "+k);\n                RecordOption(t,k,api+" · "+String.Join(" / ",current)+" -> "+check[0]);\n            }\n            NoteTop(t,k);return true;\n        }\n        bool OpticalMenu(BasePropertyTable t,string k,string[] row,bool set)\n        {\n            if(row[1]=="Material"||!(t is NXOpen.CAE.PropertyTable))return false;\n            string key=Canon(k),desc=Canon(row[6]);\n            bool rad=Radiation(key)||Radiation(desc);\n            if(rad)\n            {\n                // Skip integer type fields handled above and identically named\n                // controls on cards, native discovery copies or individual meshes.\n                if(RadiationType(key,desc) && (!CollectorTable(row[1]) || linkedOptics.ContainsKey(t.Tag) ||\n                    Role(t,k)=="SHELL_RAD_TYPE" || row[4]=="Integer" || row[5]=="Integer"))return false;\n                if(TypeSelector(t)!=null)return false;\n            }\n            bool type=HasWord(key,"TYPE","MODEL","유형")&&OpticalName(key+desc+Canon(row[2]));\n            if((!rad&&!type)||Inward(key+desc)||LinkKind(row[5]))return false;\n            string api=row[5]=="ExtMenu"||row[4]=="ExtMenu"?"ExtMenu":\n                row[5]=="StringArray"||row[4]=="StringArray"?"StringArray":\n                row[5]=="String"||row[4]=="String"?"String":null;\n            bool number=api==null && (row[5]=="Integer"||row[4]=="Integer");\n            if(api==null&&!number&&(row[5]=="Unknown"||row[5]=="Menu"))api="ExtMenu";\n            if(api==null && !number)return false;\n            string[] current=api==null?null:TryMenu(t,k,api);\n            if(rad)\n            {\n                activity="Thermo-Optical Properties · Radiation · "+k;\n                if(current!=null && DirectTop(t,k,api,current,set))return true;\n                // Some CAE tables advertise Integer/String but expose the selected\n                // display text only via GetExtMenuPropertyValue.\n                if(api!="ExtMenu" && api!="StringArray")\n                {\n                    string[] text=TryMenu(t,k,"ExtMenu");\n                    if(text!=null && DirectTop(t,k,"ExtMenu",text,set))return true;\n                    if(current==null && text!=null && !number){current=text;api="ExtMenu";}\n                }\n                if(api=="ExtMenu" && current==null)\n                {\n                    api="String";current=TryMenu(t,k,api);\n                    if(current!=null && DirectTop(t,k,api,current,set))return true;\n                }\n                if(number)return RadiationIndex(t,k,set);\n            }\n            if(current==null){if(rad)MarkOptics(t,"CONTROL",k);return false;}\n            var choices=OptionsFor(t,k);\n            var eligible=new List<string>();\n            foreach(string v in choices)\n            {\n                if(String.IsNullOrEmpty(v))continue;\n                string n=Canon(v);\n                RecordOption(t,k,v);\n                if(rad?IsTopChoice(n):\n                    (HasWord(n,"ADVANCED","고급")&&!HasWord(n,"NON","WAVELENGTH")||n=="GRAY"||n=="GREY"||n=="회색"))eligible.Add(v);\n            }\n            if(eligible.Count!=1)\n            {\n                if(rad)MarkOptics(t,eligible.Count>1?"AMBIGUOUS":"CONTROL",k);\n                return false;\n            }\n            string selected=eligible[0];\n            if(set && (rad || Array.IndexOf(current,selected)<0))\n            {\n                object value=api=="StringArray"?(object)new[]{selected}:selected;\n                OptCall(t,"Set"+api+"PropertyValue",k,value);\n            }\n            var final=MenuRead(t,k,api);\n            if(rad)\n            {\n                Need(final.Length==1 && final[0]==selected,"셸 Radiation TOP 단독 선택 실패 · "+k);\n                NoteTop(t,k);\n            }\n            else\n            {\n                Need(Array.IndexOf(final,selected)>=0,"광학 제어값 불일치 · "+k);\n                menuTables[t.Tag]=true;\n            }\n            return true;\n        }\n        // This runs in an independent journal on a disposable FEM. No commits or saves.\n        void NativeSlots(NXOpen.CAE.PropertyTable t,List<string> types,int depth=0)\n        {\n            if(t==null || depth>3)return;\n            roots[t.Tag]="NativeProbe";\n            try{Switches(t,true);}\n            catch(NXException ex){if(StopNX(ex))throw;Inventory(t);}\n            foreach(var field in snapshots[t.Tag].Values)\n            {\n                var row=Columns(field);\n                string type=row[6];\n                if(row[5]=="NamedPropertyTable" && HasWord(Canon(row[3]+type),"THERMOOPTICALPROPERT","THERMALOPTICALPROPERT","광학물성"))\n                {\n                    var nested=t.GetNamedPropertyTablePropertyValue(row[3]);\n                    if(nested!=null && OpticalControlTable(nested,row[3],type))\n                    {\n                        NativeSlots(nested.PropertyTable,types,depth+1);\n                        continue;\n                    }\n                }\n                if(LinkedSide(t,row)&&!Inward(Canon(row[3]))&&!String.IsNullOrWhiteSpace(type)&&!types.Contains(type))types.Add(type);\n            }\n        }\n        internal void ProbeNative()\n        {\n            BeginFields(false);activeLayer="BOX";\n            string solver,analysis;fem.GetSolverAndAnalysisType(out solver,out analysis);\n            var pairs=new List<string>();\n            var types=new List<string>();\n            var used=new Dictionary<int,bool>();\n            var prior=new Dictionary<Tag,bool>();\n            foreach(object collection in new object[]{fem.ModelingObjectPropertyTables,fem.PhysicalPropertyTables})\n            {\n                Array items=null;\n                try{items=OptCall(collection,"ToArray") as Array;}\n                catch(MissingMethodException){}\n                catch(NXException ex){if(StopNX(ex))throw;Log("Optical inventory "+ex.Message);}\n                if(items==null)continue;\n                foreach(object obj in items)\n                {\n                    var card=obj as NamedPropertyTable;\n                    if(card==null)continue;\n                    prior[card.Tag]=true;\n                    string d=CatalogMetadata(card,"DescriptorType"),lang=CatalogMetadata(card,"LanguageName"),s=CatalogMetadata(card,"SolverName");\n                    string pair=Cell(lang)+"\\t"+Cell(s);\n                    if(!String.IsNullOrWhiteSpace(lang)&&!String.IsNullOrWhiteSpace(s)&&!pairs.Contains(pair))pairs.Add(pair);\n                    if(OpticalName(Canon(d??""))&&!types.Contains(d))types.Add(d);\n                    var p=card.GetType().GetProperty("Label");\n                    if(p!=null)used[Convert.ToInt32(p.GetValue(card,null),CultureInfo.InvariantCulture)]=true;\n                }\n            }\n            string fallback=Cell(solver)+"\\t"+Cell(solver);\n            if(!pairs.Contains(fallback))pairs.Add(fallback);\n            if(!String.IsNullOrWhiteSpace(analysis))\n            {\n                string combined=Cell(solver+" - "+analysis)+"\\t"+Cell(solver);\n                if(!pairs.Contains(combined))pairs.Add(combined);\n            }\n            if(File.Exists(FileAt("module-labels.tsv")))try\n            {\n                Load();var groups=Read(true);\n                for(int i=1;i<=2;i++)foreach(var tag in groups[i].Keys)\n                {\n                    activeLayer=layerNames[i];\n                    var mesh=CurrentMesh(meshLabels[tag]);\n                    var editor=Editor(mesh);\n                    try\n                    {\n                        if(editor!=null)NativeSlots(editor.PropertyTable,types);\n                        NativeSlots(mesh.MeshCollector.ElementPropertyTable,types);\n                        NativeSlots(mesh.ElementPropertyTable,types);\n                    }\n                    finally{if(editor!=null)editor.Destroy();}\n                    break;\n                }\n            }\n            catch(OperationCanceledException){throw;}\n            catch(Exception ex){if(StopNX(ex))throw;Log("Optical slots "+ex.Message);}\n            activeLayer="BOX";\n            // Public UI object types are candidates only. Field keys always come from Inventory.\n            foreach(string name in new[]{"Thermo-Optical Properties - Advanced","Thermo-Optical Properties-Advanced"})\n                if(!types.Contains(name))types.Insert(0,name);\n            if(File.Exists(FileAt("optical-descriptors.txt")))foreach(string line in File.ReadAllLines(FileAt("optical-descriptors.txt"),Encoding.UTF8))\n            {\n                string name=Raw(line);\n                if(!String.IsNullOrWhiteSpace(name)&&!types.Contains(name))types.Add(name);\n            }\n            int label=1;var rows=new List<string>();\n            foreach(string d in types.Take(32))\n            foreach(string pair in pairs.Take(8))\n            {\n                if(rows.Count!=0)break;\n                string[] a=pair.Split(\'\\t\');\n                while(used.ContainsKey(label))label++;\n                foreach(int id in new[]{0,label})try\n                {\n                    var item=fem.ModelingObjectPropertyTables.CreateModelingObjectPropertyTable(d,Raw(a[0]),Raw(a[1]),\n                        "PLP_"+Guid.NewGuid().ToString("N").Substring(0,8),id);\n                    if(item==null||prior.ContainsKey(item.Tag))continue;\n                    prior[item.Tag]=true;used[label++]=true;\n                    if(!ValidPrototype(item,true))break;\n                    string type=CatalogMetadata(item,"DescriptorType"),lang=CatalogMetadata(item,"LanguageName"),s=CatalogMetadata(item,"SolverName");\n                    if(String.IsNullOrWhiteSpace(type)||String.IsNullOrWhiteSpace(lang)||String.IsNullOrWhiteSpace(s))break;\n                    string row=Cell(type)+"\\t"+Cell(lang)+"\\t"+Cell(s)+"\\t3";\n                    if(rows.Contains(row))break;\n                    rows.Add(row);\n                    if(rows.Count==1)\n                    {\n                        // Some factories accept the original display type but not the returned neutral identifier.\n                        File.WriteAllText(FileAt("optical-factory.tsv"),Cell(d)+"\\t"+pair+"\\t3"+Environment.NewLine,Encoding.UTF8);\n                        ExportPrototype(item);\n                    }\n                    break;\n                }\n                catch(NXException ex){if(StopNX(ex))throw;Log("Optical probe "+d+" / "+id+" NX "+ex.ErrorCode+" "+ex.Message);}\n                catch(ArgumentException ex){Log("Optical probe "+d+" "+ex.Message);}\n            }\n            File.WriteAllLines(FileAt("optical-types.tsv"),rows.ToArray(),Encoding.UTF8);\n        }\n        // Only executed by the isolated optprobe journal. Imported models are\n        // never saved, and the assignment run receives descriptor metadata only.\n        static string CatalogMetadata(NamedPropertyTable item,string name)\n        {\n            var prop=item.GetType().GetProperty(name);\n            return prop==null?"":(prop.GetValue(item,null) as string??"");\n        }\n        internal void ProbeCatalog()\n        {\n            string catalog=Val("OpticalCatalog");\n            Need(File.Exists(catalog),"NX 광학 카탈로그 없음");\n            BeginFields(false);\n            activeLayer="BOX";\n            var ids=new Dictionary<Tag,bool>();\n            foreach(var obj in (Array)OptCall(fem.ModelingObjectPropertyTables,"ToArray"))\n            {\n                var prior=obj as NamedPropertyTable;\n                if(prior!=null)ids[prior.Tag]=true;\n            }\n            var manager=OptCall(fem,"NewThermoOpticalPropMgr");\n            Need(manager!=null,"NX 광학 관리자 없음");\n            try{OptCall(manager,"ImportFromXml",catalog);}\n            finally{OptCall(manager,"Destroy");}\n            var types=new List<string>();\n            foreach(var obj in (Array)OptCall(fem.ModelingObjectPropertyTables,"ToArray"))\n            {\n                var item=obj as NamedPropertyTable;\n                if(item==null||ids.ContainsKey(item.Tag))continue;\n                try\n                {\n                    string d=CatalogMetadata(item,"DescriptorType"),lang=CatalogMetadata(item,"LanguageName"),\n                        solver=CatalogMetadata(item,"SolverName");\n                    if(String.IsNullOrWhiteSpace(d)||String.IsNullOrWhiteSpace(lang)||String.IsNullOrWhiteSpace(solver))continue;\n                    string row=Cell(d)+"\\t"+Cell(lang)+"\\t"+Cell(solver)+"\\t3";\n                    if(types.Contains(row))continue;\n                    if(ValidPrototype(item,true))types.Add(row);\n                }\n                catch(NXException ex){if(StopNX(ex))throw;Log("광학 카탈로그 항목 조회 실패 · "+ex.Message);}\n            }\n            File.WriteAllLines(FileAt("optical-types.tsv"),types.ToArray(),Encoding.UTF8);\n        }\n        static string OpticalDescriptor(NamedPropertyTable card)\n        {\n            var prop=card.GetType().GetProperty("DescriptorType");\n            return (prop==null?null:prop.GetValue(card,null) as string)??card.PropertyTable.DescriptorNeutralName??"";\n        }\n        NamedPropertyTable CloneOptical(NamedPropertyTable source)\n        {\n            if(source==null)return null;\n            NamedPropertyTable copy;\n            try{cardAttempts++;copy=OptCall(fem.ModelingObjectPropertyTables,"CopyModelingObjectPropertyTable",source) as NamedPropertyTable;}\n            catch(MissingMethodException){return null;}\n            catch(NXException e){if(StopNX(e))throw;RecordCard("COPY_FAIL",OpticalDescriptor(source),"","",0,e);return null;}\n            if(copy==null)return null;\n            Need(copy!=null && copy.Tag!=source.Tag && copy.PropertyTable.Tag!=source.PropertyTable.Tag,"광학 카드 분리 실패");\n            return copy;\n        }\n        // Model-type descriptors and the keys on a property table are different\n        // namespaces. Keep the native language and solver for every candidate.\n        sealed class CardType\n        {\n            internal string type,language,solver;\n            internal CardType(string d,string l,string s){type=d;language=l;solver=s;}\n        }\n        readonly List<CardType> opticalTypes=new List<CardType>();\n        readonly List<Tag> prototypes=new List<Tag>();\n        readonly Dictionary<int,bool> labelsUsed=new Dictionary<int,bool>();\n        bool examinedCards,seedTried;\n        int cardAttempts,cardError;\n        string cardFailure;\n        static void Candidate(List<CardType> list,string d,string lang,string solver)\n        {\n            if(String.IsNullOrWhiteSpace(d)||String.IsNullOrWhiteSpace(lang)||String.IsNullOrWhiteSpace(solver))return;\n            if(!list.Any(v=>v.type==d && v.language==lang && v.solver==solver))list.Add(new CardType(d,lang,solver));\n        }\n        static bool SafeTemplate(BasePropertyTable t)\n        {\n            // A different coating may carry independent wavelength, transmission\n            // or specular data. Only borrow its descriptor, not those values.\n            for(int i=0;i<t.GetPropertyCount();i++)\n            {\n                string k=Canon(t.GetPropertyNameByIndex(i)??"");\n                if(HasWord(k,"TRANSMISS","TRANSMIT","SPECULAR","WAVELENGTH","BRDF","투과","정반사"))return false;\n            }\n            return true;\n        }\n        bool ValidPrototype(NamedPropertyTable item,bool activate)\n        {\n            if(item==null||item.PropertyTable==null)return false;\n            var table=item.PropertyTable;\n            if(!roots.ContainsKey(table.Tag))roots[table.Tag]="Catalog/"+OpticalDescriptor(item);\n            try\n            {\n                if(activate)Switches(table,true);\n                else if(!snapshots.ContainsKey(table.Tag))Inventory(table);\n                return !unresolved.ContainsKey(table.Tag)&&Match(table,6)!=null&&Match(table,7)!=null;\n            }\n            catch(NXException e){if(StopNX(e))throw;return false;}\n        }\n        void ExportPrototype(NamedPropertyTable item)\n        {\n            // Export just one new, uniquely named optical object. Never transfer\n            // the full factory catalog or user-defined objects between FEMs.\n            string path=FileAt("optical-seed.xml");\n            if(File.Exists(path)||item==null)return;\n            object manager=null;\n            try\n            {\n                string name=CatalogMetadata(item,"Name");\n                if(!name.StartsWith("PLP_",StringComparison.Ordinal))return;\n                manager=OptCall(fem,"NewThermoOpticalPropMgr");\n                if(manager==null)return;\n                OptCall(manager,"Export",path,new NamedPropertyTable[]{item});\n            }\n            catch(Exception e)\n            {\n                if(e is OperationCanceledException||StopNX(e))throw;\n                if(File.Exists(path))File.Delete(path);\n                Log("광학 XML 내보내기 생략 · "+e.Message);\n            }\n            finally{if(manager!=null)OptCall(manager,"Destroy");}\n        }\n        NamedPropertyTable ImportPrototype()\n        {\n            string path=FileAt("optical-seed.xml");\n            if(seedTried||!File.Exists(path))return null;\n            seedTried=true;\n            var keys=new Dictionary<Tag,bool>();\n            foreach(var obj in (Array)OptCall(fem.ModelingObjectPropertyTables,"ToArray"))\n            {\n                var card=obj as NamedPropertyTable;\n                if(card!=null)keys[card.Tag]=true;\n            }\n            var manager=OptCall(fem,"NewThermoOpticalPropMgr");\n            try{OptCall(manager,"ImportFromXml",path);}\n            finally{OptCall(manager,"Destroy");}\n            var fresh=new List<NamedPropertyTable>();\n            foreach(var obj in (Array)OptCall(fem.ModelingObjectPropertyTables,"ToArray"))\n            {\n                var card=obj as NamedPropertyTable;\n                if(card!=null && !keys.ContainsKey(card.Tag))fresh.Add(card);\n            }\n            Need(fresh.Count==1 && ValidPrototype(fresh[0],true),"검증된 광학 카드 한 개를 복원하지 못했습니다.");\n            var restored=fresh[0];\n            Need(opticalTypes.Any(x=>x.type==OpticalDescriptor(restored)&&x.language==CatalogMetadata(restored,"LanguageName")\n                && x.solver==CatalogMetadata(restored,"SolverName")),"복원한 광학 카드 형식 불일치");\n            prototypes.Insert(0,restored.Tag);\n            return restored;\n        }\n        void RecordCard(string action,string d,string language,string solver,int id,NXException e)\n        {\n            if(e!=null)cardError=e.ErrorCode;\n            File.AppendAllText(FileAt("optical-card-attempts.tsv"),\n                activeLayer+"\\t"+action+"\\t"+Cell(d)+"\\t"+Cell(language)+"\\t"+Cell(solver)+"\\t"+id+\n                "\\t"+(e==null?"-":e.ErrorCode.ToString(CultureInfo.InvariantCulture))+"\\t"+Cell(e==null?"":e.Message)+Environment.NewLine,Encoding.UTF8);\n        }\n        int FreeLabel()\n        {\n            int i=1;\n            while(labelsUsed.ContainsKey(i))i++;\n            return i;\n        }\n        void RememberLabel(NamedPropertyTable card)\n        {\n            var info=card.GetType().GetProperty("Label");\n            if(info!=null)labelsUsed[Convert.ToInt32(info.GetValue(card,null),CultureInfo.InvariantCulture)]=true;\n        }\n        void DiscoverCards()\n        {\n            if(examinedCards)return;\n            examinedCards=true;\n            foreach(string file in new[]{FileAt("optical-types.tsv"),FileAt("optical-factory.tsv")})\n            if(File.Exists(file))foreach(string line in File.ReadAllLines(file,Encoding.UTF8))\n            {\n                string[] p=line.Split(\'\\t\');\n                if(p.Length==4&&p[3]=="3")Candidate(opticalTypes,Raw(p[0]),Raw(p[1]),Raw(p[2]));\n            }\n            Array objects=null;\n            try{objects=OptCall(fem.ModelingObjectPropertyTables,"ToArray") as Array;}\n            catch(MissingMethodException){}\n            catch(NXException ex){if(StopNX(ex))throw;}\n            if(objects==null)return;\n            foreach(object obj in objects)\n            {\n                var item=obj as NamedPropertyTable;\n                if(item==null)continue;\n                try\n                {\n                    RememberLabel(item);\n                    string type=OpticalDescriptor(item);\n                    if(!OpticalName(Canon(type+item.PropertyTable.DescriptorNeutralName+item.PropertyTable.DescriptorSpecificName)))continue;\n                    if(!ValidPrototype(item,false))continue;\n                    string lang=CatalogMetadata(item,"LanguageName"),solver=CatalogMetadata(item,"SolverName");\n                    if(lang==""||solver==""){string a;fem.GetSolverAndAnalysisType(out solver,out a);lang=solver;}\n                    Candidate(opticalTypes,type,lang,solver);\n                    if(SafeTemplate(item.PropertyTable))prototypes.Add(item.Tag);\n                }\n                catch(NXException e){if(StopNX(e))throw;Log("광학 형식 조회 실패 · "+e.Message);}\n            }\n        }\n        const string OpticalLabel="Aluminium";\n        bool sameOptics;\n        readonly List<string> opticalNames=new List<string>();\n        NamedPropertyTable CreateOptical(CardType candidate)\n        {\n            string d=candidate.type,l=candidate.language,s=candidate.solver;\n            foreach(int id in new[]{0,FreeLabel()})\n            {\n                cardAttempts++;\n                try\n                {\n                    // Subsequent independent cards may need a temporary unique creation name.\n                    string name=shellCards.Count==0?OpticalLabel:"TMP_"+Guid.NewGuid().ToString("N").Substring(0,10);\n                    if(isolated)\n                        name=independentCards==0?OpticalLabel:OpticalLabel+"_"+activeLayer+"_"+independentCards;\n                    var card=fem.ModelingObjectPropertyTables.CreateModelingObjectPropertyTable(d,l,s,name,id);\n                    RecordCard(card==null?"EMPTY":"CREATE",d,l,s,id,null);\n                    if(card==null)continue;\n                    RememberLabel(card);\n                    if(isolated)independentCards++;\n                    return card;\n                }\n                catch(NXException ex)\n                {\n                    if(StopNX(ex))throw;\n                    RecordCard("REJECT",d,l,s,id,ex);\n                }\n            }\n            return null;\n        }\n        static Array ReferenceArray(NXOpen.CAE.PropertyTable t,string k)\n        {\n            object[] args={k,null};\n            OptCall(t,"GetReferencePropertyValueArray",args);\n            return args[1] as Array;\n        }\n        static void AssignReferenceArray(NXOpen.CAE.PropertyTable t,string k,NamedPropertyTable item)\n        {\n            var method=t.GetType().GetMethod("SetReferencePropertyValueArray");\n            Need(method!=null,"광학 참조 배열 API 없음");\n            var type=method.GetParameters()[1].ParameterType.GetElementType();\n            Need(type!=null && type.IsInstanceOfType(item),"광학 참조 배열 형식 불일치");\n            Array values=Array.CreateInstance(type,1);values.SetValue(item,0);\n            OptCall(t,"SetReferencePropertyValueArray",k,values);\n        }\n        NamedPropertyTable NewOptical(string desc,string slot,NamedPropertyTable before)\n        {\n            string cache=(sameOptics?"SHELL":activeLayer)+"\\t"+Cell(slot)+"\\t"+Cell(desc)+"\\t"+(before==null?"-":before.Tag.ToString());\n            NamedPropertyTable result;\n            Tag cached;\n            if(isolated && localCards.TryGetValue(cache,out result))return result;\n            if(!isolated && shellCards.TryGetValue(cache,out cached))\n            {\n                result=LiveCard(cached);\n                Need(result.Name==OpticalLabel,"공유 광학 카드 재조회 불일치");\n                return result;\n            }\n            DiscoverCards();\n            string actual=before==null?"":OpticalDescriptor(before);\n            string solver,analysis;fem.GetSolverAndAnalysisType(out solver,out analysis);\n            bool split=HasWord(Canon(slot),"SOLAR","INFRARED","IROPTIC","SHORTWAVE","LONGWAVE","태양","적외선");\n            bool complete=before!=null && ValidPrototype(before,false);\n            bool preferAdvanced=!split && !complete && (opticalTypes.Count>0||HasWord(Canon(desc),"ADVANCED","고급"));\n            result=preferAdvanced?null:CloneOptical(before);\n            var candidates=new List<CardType>();\n            if(!split)foreach(CardType type in opticalTypes)\n                Candidate(candidates,type.type,type.language,type.solver);\n            if(!split && HasWord(Canon(desc),"ADVANCED","고급"))Candidate(candidates,desc,solver,solver);\n            if(before!=null)\n            {\n                Candidate(candidates,actual,CatalogMetadata(before,"LanguageName"),CatalogMetadata(before,"SolverName"));\n                if(OpticalName(Canon(actual)))Candidate(candidates,actual,solver,solver);\n            }\n            // Legacy slot descriptors are considered only after native types.\n            if(before==null || HasWord(Canon(desc),"ADVANCED","고급"))\n                Candidate(candidates,desc,solver,solver);\n            foreach(CardType candidate in candidates)\n            {\n                if(result!=null)break;\n                result=CreateOptical(candidate);\n            }\n            if(!split && result==null)\n            {\n                foreach(var template in prototypes)\n                {\n                    if(before!=null&&before.Tag==template)continue;\n                    result=CloneOptical(LiveCard(template));\n                    if(result!=null)break;\n                }\n                if(result==null)result=ImportPrototype();\n            }\n            if(result==null&&preferAdvanced)result=CloneOptical(before);\n            if(result==null)\n                cardFailure=before!=null||prototypes.Count>0?"COPY":candidates.Count==0?"DISCOVERY":"CREATE";\n            else if(isolated)localCards.Add(cache,result);\n            else\n            {\n                Tag created=result.Tag;\n                if(result.Name!=OpticalLabel)\n                {\n                    activity="광학 카드 이름 · "+OpticalLabel;\n                    result.SetName(OpticalLabel);\n                    result=LiveCard(created);\n                }\n                Need(result.Name==OpticalLabel,"광학 물성명 설정 실패 · "+OpticalLabel);\n                shellCards[cache]=created;\n            }\n            return result;\n        }\n        NamedPropertyTable ShellLink(NXOpen.CAE.PropertyTable t,string k,string[] row,NamedPropertyTable old,int side)\n        {\n\n            activity="광학 카드 · "+k;\n            string kind=row[5];\n            if(writing)\n            {\n                int owner;\n                if(old==null || !opticalOwners.TryGetValue(old.Tag,out owner) || owner!=side)\n                {\n                    var item=NewOptical(row[6],k,old);\n                    if(item==null && old!=null && (OpticalName(Canon(OpticalDescriptor(old))) ||\n                        Outward(Canon(k)) || old.GetType().GetProperty("DescriptorType")!=null))\n                    {\n                        // Do not modify an existing NX card in place. Its inward\n                        // or third-party consumers may not be visible in this graph.\n                        MarkOptics(t,"CARD",k);\n                        return null;\n                    }\n                    if(item!=null)\n                    {\n                        activity="광학 카드 연결 · "+k;\n                        Tag linkedId=item.Tag;\n                        if(kind=="NamedPropertyTable")t.SetNamedPropertyTablePropertyValue(k,item);\n                        else if(kind=="Reference")OptCall(t,"SetReferencePropertyValue",k,item);\n                        else if(kind=="ReferenceArray")AssignReferenceArray(t,k,item);\n                        else OptCall(t,"SetNamedPropertyTableArrayPropertyValue",k,new NamedPropertyTable[]{item});\n                        old=kind=="NamedPropertyTable"?t.GetNamedPropertyTablePropertyValue(k):\n                            kind=="Reference"?t.GetReferencePropertyValue(k) as NamedPropertyTable:\n                            kind=="ReferenceArray"?ReferenceArray(t,k).GetValue(0) as NamedPropertyTable:\n                            t.GetNamedPropertyTableArrayPropertyValue(k).FirstOrDefault(v=>v!=null);\n                        Need(old!=null && old.Tag==linkedId,"셸 광학 카드 연결 실패 · "+k);\n                    }\n                }\n            }\n            if(old==null)\n            {\n                if(row[6]!="")MarkOptics(t,"CARD",k);\n                return null;\n            }\n            int prior;\n            Need(!opticalOwners.TryGetValue(old.Tag,out prior)||prior==side||sameOptics,"광학값이 다른 셸의 카드 공유 · "+k);\n            // Anonymous split-band fields can be built into a section. Only a linked\n            // NX optical model has a separate object name.\n            if(isolated)\n                opticalNames.Add(activeLayer+"\\tNOT_CHECKED\\t"+Cell(k));\n            else if(old.GetType().Name=="ModelingObjectPropertyTable" || Outward(Canon(k)) || OpticalName(Canon(OpticalDescriptor(old))))\n            {\n                activity="광학 카드 이름 확인 · "+k;\n                string actual=old.Name;\n                Need(actual==OpticalLabel,"광학 물성명 재확인 실패 · "+k+" · "+actual);\n                opticalNames.Add(activeLayer+"\\t"+Cell(actual)+"\\t"+Cell(k));\n            }\n            opticalOwners[old.Tag]=side;\n            linkedOptics[old.PropertyTable.Tag]=true;\n            return old;\n        }\n        bool OpticalControlTable(NamedPropertyTable item,string key,string descriptor)\n        {\n            string label=Canon(key+descriptor);\n            if(Outward(label)||Inward(label)||!HasWord(label,"THERMOOPTICALPROPERT","THERMALOPTICALPROPERT","광학물성"))return false;\n            var child=item.PropertyTable;\n            if(child==null)return false;\n            for(int i=0;i<child.GetPropertyCount();i++)\n            {\n                string k=child.GetPropertyNameByIndex(i);\n                if(String.IsNullOrWhiteSpace(k))continue;\n                if(Radiation(Canon(k))||SideToggle(Canon(k))!="")return true;\n            }\n            return false;\n        }\n        void Graph(List<NXOpen.CAE.PropertyTable> tables,NXOpen.CAE.PropertyTable t,string origin)\n        {\n            if(t==null||tables.Any(v=>v.Tag==t.Tag))return;\n            tables.Add(t);roots[t.Tag]=origin;Switches(t,writing);\n            int side=Array.IndexOf(layerNames,activeLayer);\n            if(writing)Separate(t,side);\n            foreach(var pair in snapshots[t.Tag])\n            {\n                string k=pair.Key;\n                string[] row=Columns(pair.Value);\n                string kind=row[5];\n                if(!LinkKind(kind))continue;\n                bool optical=LinkedSide(t,row);\n                if(side==0 && (optical || HasWord(Canon(k+row[6]),"RADIATION","OPTIC","광학","복사물성")))continue;\n                if(optical && (unresolved.ContainsKey(t.Tag)||Inward(Canon(k+row[6]))))continue;\n                // Some collectors enumerate inactive alternative slots. Only\n                // the active descriptor may receive a new optical reference.\n                if(optical && row[6]=="" && snapshots[t.Tag].Values.Any(line=>{\n                    var other=Columns(line);\n                    return other[6]!="" && LinkedSide(t,other) && !Inward(Canon(other[3]+other[6]));\n                }))continue;\n                NamedPropertyTable entry=null;\n                if(kind=="NamedPropertyTable")entry=t.GetNamedPropertyTablePropertyValue(k);\n                else if(kind=="NamedPropertyTableArray")\n                {\n                    var entries=t.GetNamedPropertyTableArrayPropertyValue(k);\n                    if(entries!=null&&entries.Length>1)\n                    {\n                        // No implied order of sides in an unlabelled array.\n                        if(optical){MarkOptics(t,"AMBIGUOUS",k);continue;}\n                        foreach(var item in entries)if(item!=null)Graph(tables,item.PropertyTable,origin+"/"+k);\n                        continue;\n                    }\n                    if(entries!=null&&entries.Length==1)entry=entries[0];\n                }\n                else if(kind=="ReferenceArray")\n                {\n                    if(!optical)continue;\n                    var entries=ReferenceArray(t,k);\n                    if(entries!=null && entries.Length>1){MarkOptics(t,"AMBIGUOUS",k);continue;}\n                    if(entries!=null && entries.Length==1)\n                    {\n                        entry=entries.GetValue(0) as NamedPropertyTable;\n                        if(entry==null && entries.GetValue(0)!=null){MarkOptics(t,"UNSUPPORTED",k);continue;}\n                    }\n                }\n                else\n                {\n                    var reference=t.GetReferencePropertyValue(k);\n                    entry=reference as NamedPropertyTable;\n                    if(reference!=null&&entry==null){if(optical)MarkOptics(t,"UNSUPPORTED",k);continue;}\n                }\n                // The active exterior link supersedes an empty generic\n                // alternative. Never skip a populated or a split-band override.\n                if(optical && entry==null && side!=0 && !Outward(Canon(k)) &&\n                   !HasWord(Canon(k),"SOLAR","INFRARED","IROPTIC","SHORTWAVE","LONGWAVE","적외선","태양") &&\n                   snapshots[t.Tag].Values.Any(line=>{\n                       var other=Columns(line);\n                       return other[6]!=""&&LinkedSide(t,other)&&Outward(Canon(other[3]));\n                   }))continue;\n                if(optical && (entry==null || !OpticalControlTable(entry,k,row[6])))\n                    entry=ShellLink(t,k,row,entry,side);\n                if(entry!=null)\n                {\n                    if(linkedOptics.ContainsKey(t.Tag))linkedOptics[entry.PropertyTable.Tag]=true;\n                    Graph(tables,entry.PropertyTable,origin+"/"+k);\n                }\n            }\n        }\n        bool writing;\n        void AddPhysical(List<NXOpen.CAE.PropertyTable> tables,int side)\n        {\n            string solver,analysis;fem.GetSolverAndAnalysisType(out solver,out analysis);\n            foreach(var t in tables.ToArray())\n            foreach(string k in snapshots[t.Tag].Keys)\n            {\n                if(Role(t,k)!="11" || k!=Match(t,11))continue;\n                Need(t.GetPropertyType(k).ToString()=="NamedPropertyTable","카드 연결 형식 오류 · "+k);\n                if(t.GetNamedPropertyTablePropertyValue(k)!=null)continue;\n                string desc=t.GetPropertyDescriptorName(k);\n                Need(!String.IsNullOrEmpty(desc),"NX 카드 디스크립터 누락 · "+k);\n                string name="PL_"+side+"_"+Guid.NewGuid().ToString("N").Substring(0,8);\n                NamedPropertyTable item=fem.PhysicalPropertyTables.CreatePhysicalPropertyTable(desc,solver,solver,name,0);\n                Need(item!=null,"NX 카드 생성 실패 · "+desc);\n                t.SetNamedPropertyTablePropertyValue(k,item);\n                Graph(tables,item.PropertyTable,roots[t.Tag]+"/"+k);\n            }\n        }\n        string MaterialKey(NXOpen.CAE.PropertyTable t)\n        {\n            string k=Match(t,10);\n\n            return k;\n        }\n        readonly string[] layerNames={"CORE","BOX","FOOT"};\n        readonly int[] missing=new int[3];\n        readonly List<string> failures=new List<string>();\n        string activeLayer="";\n        void Issue(string message)\n        {\n            string line=activeLayer+" | "+message;\n            if(failures.Contains(line))return;\n            failures.Add(line);\n            File.AppendAllText(FileAt("panel-issues.txt"),line+Environment.NewLine,Encoding.UTF8);\n        }\n        string activity="";\n        static bool InvalidOM(Exception ex)\n        {\n            for(var e=ex;e!=null;e=e.InnerException)\n            {\n                string msg=Canon(e.Message??"");\n                if(msg.Contains("INVALIDOMDATASTRUCTURE") ||\n                   msg.Contains("OM데이터구조") && HasWord(msg,"잘못","유효하지","올바르지"))return true;\n            }\n            return false;\n        }\n        static bool StopNX(Exception ex)\n        {\n            var nx=ex as NXException;\n            return nx!=null&&nx.ErrorCode==906 || InvalidOM(ex);\n        }\n        sealed class CoatAbort:Exception\n        {\n            internal CoatAbort(string message,Exception inner):base(message,inner){}\n        }\n        internal Exception Abort(Exception error,string context)\n        {\n            if(error is CoatAbort || !InvalidOM(error))return error;\n            Exception source=error;\n            while(source.InnerException!=null && !(source is NXException))source=source.InnerException;\n            var nx=source as NXException;\n            string message=context+(activity==""?"":" · "+activity)+" · NX "+\n                (nx==null?"OM":nx.ErrorCode.ToString(CultureInfo.InvariantCulture))+" · "+source.Message;\n            string location=(activeLayer==""?"FEM":activeLayer)+" | "+message;\n            try{Issue(message);}catch(IOException){}catch(UnauthorizedAccessException){}\n            try{File.AppendAllText(FileAt("coat-om.txt"),location+Environment.NewLine+\n                error.ToString()+Environment.NewLine,Encoding.UTF8);}catch(IOException){}catch(UnauthorizedAccessException){}\n            return new CoatAbort(location+" · coat-om.txt",error);\n        }\n        void Probe(string step,System.Action operation)\n        {\n            string prior=activity;\n            activity="";\n            try{operation();}\n            catch(OperationCanceledException){throw;}\n            catch(CoatAbort){throw;}\n            catch(Exception ex)\n            {\n                if(InvalidOM(ex))throw Abort(ex,step);\n                var nx=ex as NXException;\n                if(nx!=null&&nx.ErrorCode==906)throw;\n                Issue(step+" · "+(nx==null?"":"NX "+nx.ErrorCode+" · ")+ex.Message);\n            }\n            finally{activity=prior;}\n        }\n        string diagFile;\n        void DiagnoseOptics(List<NXOpen.CAE.PropertyTable> tables,int mask,Mesh mesh)\n        {\n            string code=mask==0?"OK":mask==3?"NO_SLOT":"PARTIAL",detail="";\n            if(mask!=0)\n            {\n                foreach(var t in tables)\n                {\n                    if(optReason.ContainsKey(t.Tag)){code=optReason[t.Tag];detail=optKey[t.Tag];break;}\n                    if(linkedOptics.ContainsKey(t.Tag)&&mask==3)code="FIELDS";\n                    if((mask&1)!=0 && HasRole(t,"6") && Match(t,6)==null ||\n                       (mask&2)!=0 && HasRole(t,"7") && Match(t,7)==null)\n                    {code="AMBIGUOUS";detail=roots[t.Tag];break;}\n                    foreach(string line in snapshots[t.Tag].Values)\n                    {\n                        string[] row=Columns(line);\n                        string n=Canon(row[3]+row[6]);\n                        if(Inward(n)||Auxiliary(n))continue;\n                        int role=SemanticRole(n,"",false);\n                        if((role==6&&(mask&1)!=0||role==7&&(mask&2)!=0)&&!LinkKind(row[5])&&Role(t,row[3])=="")\n                        {code="UNSUPPORTED";detail=row[3]+" / "+row[4];}\n                        else if(code=="NO_SLOT" && LinkedSide(t,row)){code="CARD";detail=row[3];}\n                    }\n                }\n            }\n            File.AppendAllText(diagFile,activeLayer+"\\t"+mesh.MeshCollector.Tag+"\\t"+mesh.Tag+"\\t"+mask+\n                "\\t"+code+"\\t"+Cell(detail)+Environment.NewLine,Encoding.UTF8);\n        }\n        string opticalFile;\n        void Optics(List<NXOpen.CAE.PropertyTable> tables,int side,double[] a,bool set,Mesh mesh)\n        {\n            // Bulk material optics alone do not establish a radiating shell surface.\n            string[] values={"-","-"};\n            var paths=new List<string>();\n            bool blocked=tables.Any(t=>unresolved.ContainsKey(t.Tag));\n            int mask=0;\n            bool linked=tables.Any(t=>linkedOptics.ContainsKey(t.Tag));\n            bool hasLinkedQuantity=linked && tables.Any(t=>linkedOptics.ContainsKey(t.Tag) &&\n                (Match(t,6)!=null||Match(t,7)!=null));\n            for(int i=6;i<=7;i++)\n            {\n                int field=i;\n                var found=new List<BasePropertyTable>();\n                if(!blocked)foreach(var t in tables)\n                {\n                    if(Match(t,field)==null)continue;\n                    // A linked card takes precedence. A separate, single-quantity\n                    // scalar on the parent can complement a split IR/solar card.\n                    if(linked && !linkedOptics.ContainsKey(t.Tag) &&\n                       (!hasLinkedQuantity || Match(t,field==6?7:6)!=null || tables.Any(v=>linkedOptics.ContainsKey(v.Tag)&&Match(v,field)!=null)))continue;\n                    found.Add(t);\n                }\n                if(found.Count==0){mask|=1<<(field-6);continue;}\n                foreach(var candidate in found)\n                {\n                    var target=candidate;\n                    Probe(field==6?"흡수율":"방사율",delegate{\n                        var id=target.Tag;\n                        string key=Match(target,field);\n                        Dictionary<string,double> done;\n                        if(!writtenOptics.TryGetValue(id,out done))writtenOptics.Add(id,done=new Dictionary<string,double>());\n                        double earlier;\n                        bool shared=done.TryGetValue(key,out earlier);\n                        Need(!shared||earlier==a[field],"공유 광학 필드 값 충돌 · "+key);\n                        values[field-6]=R(Scalar(target,field,a[field],set&&!shared));\n                        if(set)done[key]=a[field];\n                        paths.Add((field==6?"solar=":"IR=")+Cell(roots[target.Tag])+"/"+Cell(Match(target,field)));\n                    });\n                }\n            }\n            // Linking an optical property can change an editor\'s default side.\n            // Material or optical linking can also make Radiation Type visible\n            // for the first time. Re-inventory the two actual collector tables.\n            if(set)foreach(var table in tables)\n            {\n                string origin=roots[table.Tag];\n                if(!CollectorTable(origin) || linkedOptics.ContainsKey(table.Tag))continue;\n                bool previous=topControls.ContainsKey(table.Tag);\n                if(!previous && origin!="Collector" && origin!="Builder")continue;\n                Inventory(table);\n                string selector=TypeSelector(table);\n                if(selector!=null){SetShellTop(table,selector,true);continue;}\n                if(!previous || unresolved.ContainsKey(table.Tag))continue;\n                foreach(var item in snapshots[table.Tag])\n                {\n                    var row=Columns(item.Value);\n                    if(Radiation(Canon(item.Key)) || Radiation(Canon(row[6])))\n                        OpticalMenu(table,item.Key,row,true);\n                }\n            }\n            ShellStatus(tables);\n            missing[side]|=mask;\n            if(!set)DiagnoseOptics(tables,mask,mesh);\n            paths.Sort(StringComparer.Ordinal);\n            string links=String.Join(" | ",paths.ToArray());\n            opticalPaths.Add(activeLayer+"\\t"+mask+"\\t"+links);\n            if(!set)File.AppendAllText(opticalFile,activeLayer+"\\t"+mesh.MeshCollector.Tag+"\\t"+mesh.Tag+"\\tTOP\\t"+\n                values[0]+"\\t"+values[1]+"\\t"+mask+"\\t"+links+Environment.NewLine,Encoding.UTF8);\n        }\n        string priorPaths;\n        void CheckShellPaths(bool set,bool reopen)\n        {\n            opticalPaths.Sort(StringComparer.Ordinal);\n            string current=String.Join("\\n",opticalPaths.ToArray());\n            if(set){priorPaths=current;return;}\n            string evidence=FileAt("shell-optics-links.tsv");\n            if(reopen)priorPaths=File.ReadAllText(evidence,Encoding.UTF8);\n            Need(current==priorPaths,"셸 광학 카드 연결 경로 변경 · 저장 전후 확인 필요");\n            if(!reopen)File.WriteAllText(evidence,current,Encoding.UTF8);\n        }\n        internal string OpticalStatus(){return String.Join(",",missing);}\n        // Resolve the solver-facing section before any element-local overrides.\n        // NX may expose the section only through a collector editor.\n        MeshCollectorBuilder Editor(Mesh mesh)\n        {\n            var c=mesh.MeshCollector as NXOpen.CAE.MeshCollector;\n            if(c==null)return null;\n            try\n            {\n                var mgr=(NXOpen.CAE.MeshManager)fem.BaseFEModel.MeshManager;\n                return mgr.CreateCollectorBuilder(c,c.CollectorNeutralType);\n            }\n            catch(NXException ex)\n            {\n                if(StopNX(ex))throw;\n                Log("Collector editor unavailable, checking element tables · "+ex.Message);\n                return null;\n            }\n        }\n        readonly Dictionary<Tag,int> sectionOwners=new Dictionary<Tag,int>();\n        void Separate(NXOpen.CAE.PropertyTable t,int side)\n        {\n            foreach(var slot in snapshots[t.Tag].Keys)\n                if(Role(t,slot)=="11")SeparateSlot(t,side,slot);\n        }\n        void SeparateSlot(NXOpen.CAE.PropertyTable t,int side,string k)\n        {\n            var existing=t.GetNamedPropertyTablePropertyValue(k);\n            if(existing==null)return;\n            int owner;\n            if(sectionOwners.TryGetValue(existing.Tag,out owner) && owner!=side)\n            {\n                var physical=existing as NXOpen.CAE.PhysicalPropertyTable;\n                Need(physical!=null,"층 간 공유 단면 카드 분리 불가 · "+k);\n                var copy=fem.PhysicalPropertyTables.CopyPhysicalPropertyTable(physical);\n                Need(copy!=null && copy.Tag!=existing.Tag,"층별 단면 카드 복제 실패 · "+k);\n                t.SetNamedPropertyTablePropertyValue(k,copy);\n                existing=t.GetNamedPropertyTablePropertyValue(k);\n                Need(existing!=null && existing.Tag==copy.Tag,"층별 단면 카드 연결 실패 · "+k);\n            }\n            sectionOwners[existing.Tag]=side;\n        }\n        void Link(NXOpen.CAE.PropertyTable t,string k,PhysicalMaterial m)\n        {\n            if(t.GetPropertyType(k).ToString()=="PhysicalMaterial")\n            {\n                try\n                {\n                    using(var opt=fem.NewMaterialOptions())\n                    {\n                        opt.MaterialInherited=false;\n                        opt.Material=m;\n                        t.SetPhysicalMaterialPropertyValue(k,opt);\n                    }\n                    return;\n                }\n                catch(NXException e){if(StopNX(e))throw;Log("Base material setter · "+e.Message);}\n            }\n            t.SetMaterialPropertyValue(k,false,m);\n        }\n        PhysicalMaterial Linked(NXOpen.CAE.PropertyTable t,string k,out bool inherited)\n        {\n            if(t.GetPropertyType(k).ToString()=="PhysicalMaterial")\n            {\n                try\n                {\n                    using(var opt=t.GetPhysicalMaterialPropertyValue(k))\n                    {\n                        if(opt!=null){inherited=opt.MaterialInherited;return opt.Material;}\n                    }\n                }\n                catch(NXException e){if(StopNX(e))throw;Log("Base material getter · "+e.Message);}\n            }\n            PhysicalMaterial material;\n            t.GetMaterialPropertyValue(k,out inherited,out material);\n            return material;\n        }\n        string reportFile;\n        void ApplyGroup(List<Mesh> meshes,int side,string name,double[] a,PhysicalMaterial mat,bool set,int firstLabel)\n        {\n            var first=meshes[0];\n            string collectorSelector=null;\n            bool committed=false;\n            activity="CreateCollectorBuilder";\n            var editor=Editor(first);\n            bool finished=false;\n            int initial=failures.Count;\n            try\n            {\n                bool rename=false;\n                activity="Collector · 물성 필드";\n                var group=new List<NXOpen.CAE.PropertyTable>();\n                if(editor!=null)Graph(group,editor.PropertyTable,"Builder");\n                Graph(group,first.MeshCollector.ElementPropertyTable,"Collector");\n                if(set && (!group.Any(t=>MaterialKey(t)!=null) || side!=0&&!group.Any(t=>Match(t,0)!=null)))\n                    AddPhysical(group,side);\n                bool edit=editor!=null&&group.Any(t=>roots[t.Tag].StartsWith("Builder")&&\n                    (MaterialKey(t)!=null||Match(t,0)!=null||Match(t,9)!=null||HasRole(t,"11")||HasRole(t,"12")||menuTables.ContainsKey(t.Tag)||snapshots[t.Tag].Values.Any(line=>LinkedSide(t,Columns(line)))||Match(t,6)!=null||Match(t,7)!=null));\n                var seen=new Dictionary<Tag,double>();\n                var assigned=new Dictionary<Tag,double[]>();\n                foreach(var mesh in meshes)\n                {\n                    var tables=new List<NXOpen.CAE.PropertyTable>(group);\n                    Graph(tables,mesh.ElementPropertyTable,"Mesh");\n                    if(set && (!tables.Any(t=>MaterialKey(t)!=null) || side!=0&&!tables.Any(t=>Match(t,0)!=null)))\n                        AddPhysical(tables,side);\n                    BasePropertyTable material=null;\n                    string paths="";\n                    double[] measured=null;double thickness=0;\n                    Probe("재료 연결",delegate{\n                        if(set && mat==null)return;\n                        foreach(var t in tables)\n                        {\n                            string k=MaterialKey(t);\n                            if(k==null)continue;\n                            bool local=roots[t.Tag].StartsWith("Mesh");\n                            bool inherited=false;\n                            PhysicalMaterial selected=null;\n                            if(set&&!assigned.ContainsKey(t.Tag))\n                            {\n                                // Preserve genuine inheritance. Explicit per-mesh overrides must be updated too.\n                                if(local&&material!=null)\n                                {\n                                    try{selected=Linked(t,k,out inherited);}\n                                    catch(NXException e){if(StopNX(e))throw;inherited=false;}\n                                    if(inherited)continue;\n                                }\n                                Link(t,k,mat);\n                            }\n                            selected=Linked(t,k,out inherited);\n                            if(local&&inherited&&material!=null)continue;\n                            Need(selected!=null&&!inherited&&selected.Name==name,"재료 연결 불일치 · "+roots[t.Tag]+" / "+k+" · "+name);\n                            material=selected.GetPropTable();\n                            Need(material!=null,"재료 테이블 누락 · "+name);\n                            if(!assigned.ContainsKey(t.Tag))assigned[t.Tag]=Thermal(material,a,side,false);\n                            measured=assigned[t.Tag];\n                            paths+=roots[t.Tag]+"/"+k+" ";\n                        }\n                        Need(material!=null,"Collector 및 메시의 재료 지정 필드 없음 · "+name);\n                    });\n                    if(side!=0)\n                        Probe("두께",delegate{\n                            int n=0;\n                            foreach(var t in tables)if(Match(t,0)!=null)\n                            {\n                                if(!seen.ContainsKey(t.Tag))seen[t.Tag]=Scalar(t,0,a[0],set);\n                                thickness=seen[t.Tag];n++;\n                            }\n                            Need(n!=0,"표피 두께 필드 없음");\n                        });\n                    Need(side!=0,"Unexpected solid layer");\n                    Probe("광학 카드",delegate{Optics(tables,side,a,set,mesh);});\n                    if(!set && measured!=null && failures.Count==initial)\n                        File.AppendAllText(reportFile,activeLayer+"\\t"+mesh.MeshCollector.Tag+"\\t"+mesh.Tag+"\\t"+name+"\\t"+\n                            (side==0?"-":R(thickness))+"\\t"+String.Join("\\t",measured.Skip(1).Take(5).Select(v=>R(v)).ToArray())+\n                            "\\t"+missing[side]+"\\t"+Cell(paths)+Environment.NewLine,Encoding.UTF8);\n                }\n                if(set && side!=0 && editor!=null && failures.Count==initial)\n                {\n                    // A late-appearing builder selector also requires a commit.\n                    foreach(var t in group)\n                    {\n                        if(roots[t.Tag].StartsWith("Builder") && menuTables.ContainsKey(t.Tag))edit=true;\n                        if(roots[t.Tag]=="Collector")collectorSelector=TypeSelector(t);\n                    }\n                }\n                if(set && (edit||rename) && failures.Count==initial)\n                {\n                    activity="Collector.Validate";\n                    Need(editor.Validate(),"Collector Validate 실패 · "+name);\n                    activity="Collector.Commit";\n                    editor.Commit();committed=true;\n                }\n                finished=true;\n            }\n            finally\n            {\n                if(editor!=null)\n                {\n                    if(finished){activity="Collector.Destroy";editor.Destroy();}\n                    else try{editor.Destroy();}catch(Exception cleanup){Log("Collector 정리 · "+cleanup.Message);}\n                }\n            }\n            if(committed && collectorSelector!=null)\n            {\n                // A builder commit can restore a cached side over the live element\n                // table. Reacquire by element label after the editor is destroyed.\n                var live=CurrentMesh(firstLabel).MeshCollector.ElementPropertyTable;\n                Need(live!=null,"셸 Collector ElementPropertyTable 누락");\n                roots[live.Tag]="Collector";\n                Inventory(live);\n                Need(TypeSelector(live)==collectorSelector,"Collector 커밋 후 Radiation Type 필드 변경");\n                SetShellTop(live,collectorSelector,true);\n            }\n        }\n        void CheckNames(bool set,bool reopen)\n        {\n            opticalNames.Sort(StringComparer.Ordinal);\n            if(set)return;\n            string path=FileAt(reopen?"optical-names-readback.tsv":"optical-names-updated.tsv");\n            string data="layer\\tname\\tkey"+Environment.NewLine+String.Join(Environment.NewLine,opticalNames.ToArray());\n            if(reopen)Need(File.ReadAllText(FileAt("optical-names-updated.tsv"),Encoding.UTF8)==data,\n                "저장 후 광학 물성명 또는 연결 변경");\n            File.WriteAllText(path,data,Encoding.UTF8);\n        }\n        internal void Properties(Dictionary<Tag,Mesh>[] layers,bool set)\n        {\n            writing=set;\n            if(set)\n            {\n                File.WriteAllText(FileAt("optical-card-status.tsv"),"layer\\tcode\\tnxError\\tattempts"+Environment.NewLine,Encoding.UTF8);\n                File.WriteAllText(FileAt("optical-card-attempts.tsv"),"layer\\taction\\tdescriptor\\tlanguage\\tsolver\\tlabel\\tnxError\\tmessage"+Environment.NewLine,Encoding.UTF8);\n            }\n            opticalNames.Clear();writtenOptics.Clear();localCards.Clear();independentCards=0;\n            topControls.Clear();shellRadiation.Clear();\n            coreControls.Clear();corePaths.Clear();controlledCore=0;\n            sectionOwners.Clear();opticalOwners.Clear();shellCards.Clear();opticalPaths.Clear();\n            menuTables.Clear();unresolved.Clear();linkedOptics.Clear();\n            bool reopen=inventoryFile==FileAt("thermal-fields-read.txt");\n            optReason.Clear();optKey.Clear();\n            diagFile=FileAt(reopen?"optical-diagnostics.tsv":"optical-diagnostics-updated.tsv");\n            if(!set)File.WriteAllText(diagFile,"layer\\tcollectorTag\\tmeshTag\\tmask\\tcode\\tdetail"+Environment.NewLine,Encoding.UTF8);\n            opticalFile=FileAt(reopen?"shell-optics-readback.tsv":"shell-optics-updated.tsv");\n            if(!set)File.WriteAllText(opticalFile,"layer\\tcollectorTag\\tmeshTag\\tface\\tsolar\\tIR\\tmissingMask\\tlinks"+Environment.NewLine,Encoding.UTF8);\n            reportFile=FileAt(inventoryFile==FileAt("thermal-fields-read.txt")?"material-readback.tsv":"material-updated.tsv");\n            if(!set)File.WriteAllText(reportFile,"layer\\tcollectorTag\\tmeshTag\\tmaterial\\tthickness_mm\\trho\\tcp\\tkx\\tky\\tkz\\topticsMissingMask\\tcheckedLinks"+Environment.NewLine,Encoding.UTF8);\n            failures.Clear();\n            Array.Clear(missing,0,missing.Length);\n            var values=new double[3][];\n            for(int layer=0;layer<3;layer++)\n                values[layer]=Val("Layer"+layer).Split(\',\').Select(r=>double.Parse(r,CultureInfo.InvariantCulture)).ToArray();\n            sameOptics=!isolated && values[1][6]==values[2][6] && values[1][7]==values[2][7];\n            var materials=new Dictionary<string,Tag>(StringComparer.OrdinalIgnoreCase);\n            // Build the complete plan before the first NX mutation. Only labels and\n            // scalar identities survive the material / collector commit boundaries.\n            var plan=new Dictionary<Tag,List<int>>[3];\n            for(int layer=0;layer<3;layer++)\n            {\n                plan[layer]=new Dictionary<Tag,List<int>>();\n                foreach(var entry in layers[layer])\n                {\n                    Tag id=entry.Value.MeshCollector.Tag;\n                    if(!plan[layer].ContainsKey(id))plan[layer].Add(id,new List<int>());\n                    plan[layer][id].Add(meshLabels[entry.Key]);\n                }\n            }\n            Need(!String.Equals(Val("Name0"),Val("Name1"),StringComparison.OrdinalIgnoreCase) &&\n                 !String.Equals(Val("Name0"),Val("Name2"),StringComparison.OrdinalIgnoreCase),"코어와 셸의 재료명을 구분하세요.");\n            if(String.Equals(Val("Name1"),Val("Name2"),StringComparison.OrdinalIgnoreCase))\n                Need(Val("Name1")==Val("Name2") && values[1][1]==values[2][1] && values[1][2]==values[2][2] &&\n                    values[1][3]==values[2][3],"열물성이 다른 상하부 셸은 서로 다른 재료명이 필요합니다.");\n            for(int side=1;side<3;side++)\n            {\n                if(plan[side].Count==0)continue;activeLayer=layerNames[side];activity="";\n                cardFailure="";cardAttempts=0;cardError=0;\n                string name=Val("Name"+side);\n                var a=values[side];\n                Stage("Space Systems Thermal · "+name+(set?" 물성 적용":" 물성 검사"));\n                PhysicalMaterial fresh=null;\n                if(set && !materials.ContainsKey(name))Probe("재료 생성",delegate{\n                    var committed=CreateMaterial(side,a,name);\n                    materials.Add(name,committed.Tag);\n                    if(isolated)fresh=committed;\n                });\n                foreach(var pair in plan[side])\n                {\n                    var labels=pair.Value;\n                    string group="Collector "+pair.Key+" · 요소 "+labels[0];\n                    Stage("Coat · "+activeLayer+" · "+group+(isolated?" · 호환":"")+(set?" · 물성 적용":" · 물성 재확인"));\n                    Probe(group,delegate{\n                        var meshes=new List<Mesh>();\n                        foreach(int label in labels)\n                        {\n                            Mesh current=CurrentMesh(label);\n                            Need(meshes.Count==0 || meshes[0].MeshCollector.Tag==current.MeshCollector.Tag,\n                                "물성 적용 중 Collector 소속 변경 · "+label);\n                            meshes.Add(current);\n                        }\n                        PhysicalMaterial mat=null;\n                        Tag id;\n                        if(set && materials.TryGetValue(name,out id))\n                        {\n                            activity="재료 재조회 · "+name;\n                            mat=fresh??CurrentMaterial(id);\n                            Need(mat!=null && mat.Tag==id && mat.Name==name,"재료 재조회 실패 · "+name);\n                        }\n                        ApplyGroup(meshes,side,name,a,mat,set,labels[0]);\n                    });\n                    fresh=null;\n                    localCards.Clear();\n                }\n                if(set)\n                {\n                    string state=side==0?(controlledCore==layers[0].Count?"OFF":"NOT_EXPOSED"):\n                        missing[side]==0?"OK":cardFailure!=""?cardFailure:"SLOT";\n                    File.AppendAllText(FileAt("optical-card-status.tsv"),activeLayer+"\\t"+state+"\\t"+\n                        (state=="OK"||cardError==0?"-":cardError.ToString(CultureInfo.InvariantCulture))+"\\t"+cardAttempts+Environment.NewLine,Encoding.UTF8);\n                }\n                File.AppendAllText(FileAt("panel-diagnostics.txt"),activeLayer+" | "+(set?"APPLY":"READ")+\n                    " | "+layers[side].Count+" meshes | "+(side==0?"Radiation OFF="+controlledCore+" NOT_EXPOSED="+(layers[0].Count-controlledCore):\n                    "solar="+((missing[side]&1)==0?"checked":"missing")+" | IR="+((missing[side]&2)==0?"checked":"missing"))+" | issues="+\n                    failures.Where(v=>v.StartsWith(activeLayer+" | ")).ToList().Count+Environment.NewLine,Encoding.UTF8);\n            }\n            if(failures.Count!=0)throw new Exception("물성 오류 "+failures.Count+"건 · panel-issues.txt"+Environment.NewLine+\n                String.Join(Environment.NewLine,failures.Take(6).ToArray()));\n            CheckNames(set,reopen);\n\n            CheckShellRadiation(set,reopen);\n            CheckShellPaths(set,reopen);\n        }\n    }\n}\n// NX compiles this journal independently of the desktop EXE. Some journal\n// hosts only reference mscorlib and System.dll. Keep the small set of\n// sequence operations used by the shared geometry code local to this file.\nnamespace PanelCore\n{\ninternal static class JournalSeq\n{\n    public static IEnumerable<int> Range(int start, int count)\n    {\n        if (count < 0) throw new ArgumentOutOfRangeException("count");\n        for (int i = 0; i < count; ++i) yield return start + i;\n    }\n    public static List<T> ToList<T>(this IEnumerable<T> items)\n    {\n        return new List<T>(items);\n    }\n    public static T[] ToArray<T>(this IEnumerable<T> items)\n    {\n        return new List<T>(items).ToArray();\n    }\n    public static IEnumerable<U> Select<T,U>(this IEnumerable<T> items, Func<T,U> map)\n    {\n        foreach (T item in items) yield return map(item);\n    }\n    public static IEnumerable<U> Select<T,U>(this IEnumerable<T> items, Func<T,int,U> map)\n    {\n        int index = 0;\n        foreach (T item in items) yield return map(item, index++);\n    }\n    public static IEnumerable<U> SelectMany<T,U>(this IEnumerable<T> items, Func<T,IEnumerable<U>> map)\n    {\n        foreach (T item in items)\n            foreach (U value in map(item)) yield return value;\n    }\n    public static IEnumerable<T> Where<T>(this IEnumerable<T> items, Func<T,bool> accept)\n    {\n        foreach (T item in items) if (accept(item)) yield return item;\n    }\n    public static bool All<T>(this IEnumerable<T> items, Func<T,bool> test)\n    {\n        foreach (T item in items) if (!test(item)) return false;\n        return true;\n    }\n    public static bool Any<T>(this IEnumerable<T> items, Func<T,bool> test)\n    {\n        foreach (T item in items) if (test(item)) return true;\n        return false;\n    }\n    public static T FirstOrDefault<T>(this IEnumerable<T> items, Func<T,bool> test)\n    {\n        foreach (T item in items) if (test(item)) return item;\n        return default(T);\n    }\n    public static IEnumerable<T> Skip<T>(this IEnumerable<T> items, int n)\n    {\n        foreach (T item in items) if (n-- <= 0) yield return item;\n    }\n    public static IEnumerable<T> Take<T>(this IEnumerable<T> items, int n)\n    {\n        if (n <= 0) yield break;\n        foreach (T item in items)\n        {\n            yield return item;\n            if (--n == 0) yield break;\n        }\n    }\n    public static IEnumerable<T> Concat<T>(this IEnumerable<T> first, IEnumerable<T> second)\n    {\n        foreach (T item in first) yield return item;\n        foreach (T item in second) yield return item;\n    }\n    public static T First<T>(this IList<T> items) { return items[0]; }\n    public static T Last<T>(this IList<T> items) { return items[items.Count-1]; }\n\n    public static double Sum<T>(this IEnumerable<T> items, Func<T,double> project)\n    {\n        double sum = 0;\n        foreach (T item in items) sum += project(item);\n        return sum;\n    }\n    static double Extreme(IEnumerable<double> items, bool largest)\n    {\n        bool seen = false;\n        double result = 0;\n        foreach (double item in items)\n        {\n            if (!seen || (largest ? item > result : item < result)) result = item;\n            seen = true;\n        }\n        if (!seen) throw new InvalidOperationException("빈 형상 목록");\n        return result;\n    }\n    public static double Min(this IEnumerable<double> items) { return Extreme(items, false); }\n    public static double Max(this IEnumerable<double> items) { return Extreme(items, true); }\n    public static double Min<T>(this IEnumerable<T> items, Func<T,double> project) { return items.Select(project).Min(); }\n    public static double Max<T>(this IEnumerable<T> items, Func<T,double> project) { return items.Select(project).Max(); }\n\n    public static List<List<T>> GroupBy<T,K>(this IEnumerable<T> items, Func<T,K> keyOf)\n    {\n        var keys = new Dictionary<K,List<T>>();\n        var groups = new List<List<T>>();\n        foreach (T item in items)\n        {\n            K key = keyOf(item);\n            List<T> group;\n            if (!keys.TryGetValue(key, out group))\n            {\n                group = new List<T>();\n                keys.Add(key, group);\n                groups.Add(group);\n            }\n            group.Add(item);\n        }\n        return groups;\n    }\n    // Preserve source order for ties. Evaluate expensive NX measurements once.\n    static List<T> SortBy<T>(IEnumerable<T> items, Func<T,double> keyOf, bool descending)\n    {\n        var values = new List<T>(items);\n        var keys = values.ConvertAll(x => keyOf(x));\n        var indices = Range(0, values.Count).ToList();\n        indices.Sort(delegate(int i, int j) {\n            int cmp = descending ? keys[j].CompareTo(keys[i]) : keys[i].CompareTo(keys[j]);\n            return cmp == 0 ? i.CompareTo(j) : cmp;\n        });\n        return indices.ConvertAll(i => values[i]);\n    }\n    public static List<T> OrderBy<T>(this IEnumerable<T> items, Func<T,double> keyOf)\n    {\n        return SortBy(items, keyOf, false);\n    }\n    public static List<T> OrderByDescending<T>(this IEnumerable<T> items, Func<T,double> keyOf)\n    {\n        return SortBy(items, keyOf, true);\n    }\n}\n}\n'
+
+def _panel_runner():
+    runner=os.environ.get('NX_MODULE_RUNNER','')
+    if os.name=='nt' and os.path.isabs(runner) and os.path.basename(runner).lower()=='run_journal.exe' and os.path.isfile(runner):
+        return runner
+    if os.name!='nt':
+        return None
+    roots=[]
+    for var in ('UGII_BASE_DIR','UGII_ROOT_DIR'):
+        base=os.environ.get(var,'').strip().strip('"')
+        if not base or not os.path.isabs(base):
+            continue
+        base=os.path.normpath(base)
+        if os.path.basename(base).upper() in ('UGII','NXBIN'):
+            roots.append(base)
+            base=os.path.dirname(base)
+        roots += [os.path.join(base,sub) for sub in ('NXBIN','UGII')]
+    for root in roots:
+        runner=os.path.join(root,'run_journal.exe')
+        if os.path.isfile(runner):
+            return runner
+
+
+def _panel_operation(runner,folder,phase,target,ipath,labels,specs,report,catalog='',hints=(),profile=''):
+    import subprocess
+    nonce=uuid.uuid4().hex
+    cfg=dict(Scope=vars(report).get('module_scope','Full'),Phase=phase,Target=target,WorkPart=ipath,Nonce=nonce,CoatProfile=profile,OpticalCatalog=catalog,
+             Name0='',Layer0='0,0,0,0,0,0,0,0')
+    for idx,zone in enumerate(('BOX','FOOT'),1):
+        spec=specs.get(zone,specs['BOX'])
+        cfg['Name'+str(idx)]=spec['name']
+        cfg['Layer'+str(idx)]=','.join(repr(float(spec[k])) for k in ('t','rho','cp','k','k','k','alpha','epsilon'))
+    def dest(name):
+        return os.path.join(folder,name)
+    def put(name,data):
+        with open(dest(name),'w',encoding='utf-8-sig') as stream:
+            stream.write(data)
+    if any('\n' in v or '\r' in v for v in cfg.values()):
+        raise ValueError('NX 저널 경로 및 입력값 확인')
+    put('job.ini',''.join(k+'='+v+'\n' for k,v in cfg.items()))
+    put('module-labels.tsv',''.join('%d\t%s\t%s\n'%(k,z,f) for k,(z,f) in sorted(labels.items())))
+    if hints:
+        put('optical-descriptors.txt',''.join(h+'\n' for h in hints if '%' not in h and h.isprintable()))
+    name='module_'+phase+'.cs'
+    put(name,_PANEL_COAT.replace('__MODULE_JOB__',folder.replace('"','""')))
+    env=dict(os.environ)
+    env.pop('NX_IDEALIZE_JOB',None)
+    report.stage('PanelLab 0.54 C# · '+('열물성 · ' if cfg['Scope']=='Thermal' else '광학 · ')+{'Catalog':'광학 카탈로그','Native':'NX 광학 카드 검사',
+                     'Apply':'BOX · FOOT 셸 물성 적용','Check':'저장 FEM 재열기 및 값 확인'}[phase])
+    with open(dest(phase+'.log'),'wb') as fp:
+        result=subprocess.run([runner,dest(name)],cwd=folder,env=env,stdin=subprocess.DEVNULL,
+                    stdout=fp,stderr=subprocess.STDOUT,timeout=360,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    if os.path.isfile(dest(phase+'.error')):
+        with open(dest(phase+'.error'),'r',encoding='utf-8-sig',errors='replace') as fp:
+            issue=fp.read(900).strip()
+            details=dest('panel-issues.txt')
+            if os.path.isfile(details):
+                with open(details,encoding='utf-8-sig',errors='replace') as log:
+                    issue=log.read(450).strip()+' · '+issue
+            raise RuntimeError(phase+' · '+issue)
+    if result.returncode or not os.path.isfile(dest(phase+'.ok')):
+        raise RuntimeError('NX 저널 '+phase+' 종료 '+str(result.returncode)+' · '+dest(phase+'.log'))
+    with open(dest(phase+'.ok'),'r',encoding='utf-8-sig') as fp:
+        if fp.read()!=nonce:
+            raise RuntimeError('NX 저널 완료 확인 불일치 · '+phase)
+
+
+def _panel_readback(work,labels,specs,thermal=False):
+    def rows(name):
+        with open(os.path.join(work,name),'r',encoding='utf-8-sig') as fp:
+            lines=fp.read().splitlines()
+        if len(lines)!=len(labels)+1:
+            raise RuntimeError(name+' · 메시 수 불일치')
+        return [l.split('\t') for l in lines[1:]]
+    def equal(got,want):
+        return math.isclose(float(got),want,rel_tol=1.e-6,abs_tol=1.e-9)
+    optics={}
+    faces=collections.Counter()
+    for row in ([] if thermal else rows('shell-optics-readback.tsv')):
+        zone,c,m,face,alpha,eps,mask,links=row
+        if (zone,c,m) in optics or any(not equal(v,specs[zone][k])
+                for k,v in [('alpha',alpha),('epsilon',eps)] if v!='-'):
+            raise RuntimeError(zone+' · 저장 FEM의 α 또는 ε 확인 실패')
+        faces[zone,face]+=1
+        optics[zone,c,m]=(face,alpha,eps,links)
+    if not thermal and faces!=collections.Counter(labels.values()):
+        raise RuntimeError('저장 후 외면 방향 또는 영역 변경')
+    header='zone\tcollector\tmesh\tmaterial\tthickness_mm\trho\tcp\tk\tface\talpha\tepsilon\tlinks\n'
+    records=[]
+    verified=set()
+    for row in rows('material-readback.tsv'):
+        zone,c,m,mat,t,rho,cp,kx,ky,kz,mask,path=row
+        if (zone,c,m) in verified:
+            raise RuntimeError('저장 FEM 메시 중복 · '+zone)
+        verified.add((zone,c,m))
+        face,alpha,eps,links=('','','',path) if thermal else optics.pop((zone,c,m))
+        if mat!=specs[zone]['name'] or not path or any(not equal(v,specs[zone][k])
+                for k,v in zip(('t','rho','cp','k','k','k'),(t,rho,cp,kx,ky,kz))):
+            raise RuntimeError(zone+' · 저장 FEM의 셸 재질 또는 열물성 확인 실패')
+        records.append('\t'.join((zone,c,m,mat,t,rho,cp,kx,face,alpha,eps,links))+'\n')
+    if collections.Counter(z for z,c,m in verified)!=collections.Counter(z for z,f in labels.values()):
+        raise RuntimeError('저장 FEM 열물성 영역 불일치')
+    return header+''.join(records)
+
+
+def _panel_candidate(runner,folder,base,ipath,backup,labels,specs,report):
+    # Each NX process gets a disposable sibling of the FEM. This preserves relative CAD links.
+    import shutil
+    def trial():
+        fd,path=tempfile.mkstemp(prefix='modcoat_',suffix='.fem',dir=base)
+        try:
+            with os.fdopen(fd,'wb') as dst,open(backup,'rb') as src:
+                shutil.copyfileobj(src,dst)
+            if sha(path)!=sha(backup):
+                raise RuntimeError('임시 FEM 복사 오류')
+            return path
+        except Exception:
+            _drop_panel_copy(path,report)
+            raise
+    proven={}
+    native={}
+    thermal=vars(report).get('module_scope')=='Thermal'
+    catalogs,hints=([],[]) if thermal else _opt_files()
+    for i,catalog in enumerate([] if thermal else list(catalogs)+['']):
+        if catalog and proven:
+            continue
+        phase='Catalog' if catalog else 'Native'
+        work=os.path.join(folder,'probe-'+str(i))
+        os.mkdir(work)
+        target=trial()
+        try:
+            _panel_operation(runner,work,phase,target,ipath,labels,specs,report,catalog,hints)
+            # PanelLab 0.54 runs the native selector probe even after a catalog succeeds.
+            # Only use observations produced by a completed, nonce-checked journal.
+            if not catalog:
+                paths={n:os.path.join(work,n) for n in ('Native.ok','radiation-top.tsv')}
+                if all(os.path.isfile(p) and not os.path.islink(p) and 0<os.path.getsize(p)<1024**2
+                       for p in paths.values()):
+                    native=paths
+                if proven:
+                    continue
+            for name in ('optical-types.tsv','optical-factory.tsv'):
+                p=os.path.join(work,name)
+                if os.path.isfile(p):
+                    with open(p,'r',encoding='utf-8-sig') as fp:
+                        rows=[s.split('\t') for s in fp.read().splitlines()]
+                    if rows and all(len(a)==4 and all(a) and a[3]=='3' for a in rows):
+                        proven[name]=p
+            if proven:
+                seed=os.path.join(work,'optical-seed.xml')
+                if os.path.isfile(seed) and 0<os.path.getsize(seed)<4*1024**2:
+                    proven['optical-seed.xml']=seed
+        except (StopRequested,MemoryError):
+            raise
+        except Exception as exc:
+            report.row('PanelLab '+phase,one_line(exc))
+            if catalog and not os.path.isfile(os.path.join(work,phase+'.error')):
+                raise
+        finally:
+            _drop_panel_copy(target,report)
+    for profile in ('','Isolated'):
+        work=os.path.join(folder,'panel-isolated' if profile else 'panel')
+        os.mkdir(work)
+        if native:
+            os.mkdir(os.path.join(work,'optnative'))
+            for name,p in native.items():
+                shutil.copyfile(p,os.path.join(work,'optnative',name))
+        for name,p in proven.items():
+            shutil.copyfile(p,os.path.join(work,name))
+        target=trial()
+        keep=False
+        try:
+            _panel_operation(runner,work,'Apply',target,ipath,labels,specs,report,profile=profile)
+            written=_result_version(target)
+            current=sha(target)
+            if current==sha(backup):
+                raise RuntimeError('C# 물성 FEM 저장 미확인')
+            _panel_operation(runner,work,'Check',target,ipath,labels,specs,report,profile=profile)
+            if _result_version(target)!=written or current!=sha(target):
+                raise RuntimeError('재확인 중 FEM이 변경되었습니다.')
+            rows=_panel_readback(work,labels,specs,thermal)
+            keep=True
+            return target,work,rows,current
+        except (StopRequested,MemoryError):
+            raise
+        except Exception as exc:
+            if profile or not (_invalid_om(exc) or os.path.isfile(os.path.join(work,'coat-om.txt'))):
+                raise
+            report.row('PanelLab OM 호환 모드 재시도',one_line(exc))
+        finally:
+            if not keep:
+                _drop_panel_copy(target,report)
+
+
+def _drop_panel_copy(path,report):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        report.row('임시 FEM 정리',one_line(e))
+
+
+def _panel_stage(slot,ip,plan,specs,report,backup):
+    runner=_panel_runner()
+    labels={k:(z,'TOP') for k,(z,_) in plan['property_labels'].items()}
+    if not runner or not labels or ip is None:
+        raise RuntimeError('NX run_journal.exe 또는 요소 기준 정보 없음')
+    if {z for z,_ in labels.values()}!=set(specs):
+        raise RuntimeError('물성 대상 영역 불일치')
+    return _panel_candidate(runner,report.optical_folder,os.path.dirname(slot.path),
+                            ip.FullPath,backup,labels,specs,report)
 
 
 def _publish_properties(session,slot,ip,master,plan,report,values):
     import shutil
+    base=os.path.dirname(os.path.abspath(slot.path))
+    scratch=os.path.dirname(vars(report).get('path') or '') or base
+    folder=tempfile.mkdtemp(prefix='thermal-',dir=scratch)
+    report.row('물성 진단 폴더',folder)
+    plan['scope']='Full'
+    plan['property_engine']='PanelLab 0.54 C#'
+    report.optical_folder=folder
+    report.thermal_dump=None
+    report.module_scope='Full'
+    report.stage('BOX · FOOT 재질, 두께, 열물성 및 광학 카드 일괄 적용')
     specs=_material_specs(values,len(plan['grid'].blocks)>1)
     path=slot.path
-    backup=path+'.'+uuid.uuid4().hex+'.before-properties.bak'
+    base_label='검증된 메시 FEM'
+    backup=path+'.'+uuid.uuid4().hex+'.before-'+plan['scope']+'.bak'
     saved=False
     if _result_version(path)!=slot.written:
         raise RuntimeError('물성 입력 중 FEM이 변경되었습니다.')
@@ -5556,25 +7955,59 @@ def _publish_properties(session,slot,ip,master,plan,report,values):
     if sha(path)!=sha(backup):
         raise RuntimeError('물성 적용 전 FEM 백업 확인 실패')
     try:
-        fem=slot.doc
-        _assign_shells(fem,plan,specs,True,report)
-        fem.BaseFEModel.UpdateFemodel()
-        verify_mesh(fem,plan['sf'],plan,report,True)
-        _assign_shells(fem,plan,specs,False,report)
-        report.stage('물성 적용 FEM 저장')
-        saved=True
-        slot.save(session)
-        fem=slot.reopen(session,report,session.Parts.OpenBaseDisplay)
-        activate_fem(session,plan['sf'],fem,ip,master,report)
-        check_solids(fem,plan['bodies'])
-        verify_mesh(fem,plan['sf'],plan,report,True)
-        _assign_shells(fem,plan,specs,False,report)
-    except Exception:
-        report.warn('물성 적용 실패 · 검증된 메시 백업 '+backup)
+        report.row('물성 진단 폴더',report.optical_folder)
+        vars(report).pop('optical_seed',None)
+        candidate=_panel_stage(slot,ip,plan,specs,report,backup)
+        if candidate:
+            target,work,rows,digest=candidate
+            try:
+                report.stage('PanelLab 저장값 확인 완료 · 최종 FEM의 메시 및 Master 연결 확인')
+                slot.close()
+                if (_by_path(session,path) is not None or _result_version(path)!=slot.written
+                        or sha(path)!=sha(backup) or not _result_version(target) or sha(target)!=digest):
+                    raise RuntimeError('검증 중 대상 FEM이 변경되었습니다.')
+                os.replace(target,path)
+                saved=True
+                slot.written=_result_version(path)
+                fem=slot.reopen(session,report,session.Parts.OpenBaseDisplay)
+                activate_fem(session,plan['sf'],fem,ip,master,report)
+                check_solids(fem,plan['bodies'])
+                expected=dict(plan['property_labels'])
+                verify_mesh(fem,plan['sf'],plan,report,True)
+                if (plan['property_labels']!=expected or sha(path)!=digest):
+                    raise RuntimeError('최종 FEM 재확인 중 메시 소속 또는 파일 변경')
+                list(_groups(fem,plan,specs,False,report))
+                with open(os.path.join(report.optical_folder,'material-readback.tsv'),'x',encoding='utf-8-sig') as fp:
+                    fp.write(rows)
+                for name in ('optical-diagnostics.tsv','shell-optics-readback.tsv','shell-optics-links.tsv','thermal-fields.txt'):
+                    p=os.path.join(work,name)
+                    if os.path.isfile(p):
+                        shutil.copyfile(p,os.path.join(report.optical_folder,name))
+                plan['pending_optics']=set()
+                plan['optical_reasons']={}
+                for row in rows.splitlines()[1:]:
+                    a=row.split('\t')
+                    for i,field in ((9,'alpha'),(10,'epsilon')):
+                        if a[i]=='-':
+                            plan['pending_optics'].add((a[0],field))
+                            plan['optical_reasons'][a[0],field]={'OPTICS_PENDING'}
+                report.row('PanelLab 0.54 C#',work)
+            finally:
+                _drop_panel_copy(target,report)
+    except Exception as exc:
+        if _invalid_om(exc):
+            report.warn('NX OM 오류 · 해당 Collector 작업을 중단하고 '+base_label+'을 보존합니다.')
+        if getattr(report,'thermal_dump',None):
+            report.warn('열물성 덤프 · '+report.thermal_dump)
+        report.warn('물성 적용 실패 · '+base_label+' 백업 '+backup)
         slot.close()
-        if saved and _by_path(session,path) is None and _result_version(path)==slot.written:
+        if not saved and _result_version(path)==slot.written and sha(path)==sha(backup):
+            os.remove(backup)
+            report.warnings[-1]='물성 적용 실패 · '+base_label+' 유지 '+path
+        elif saved and _by_path(session,path) is None and _result_version(path)==slot.written:
             os.replace(backup,path)
-            report.warnings[-1]='물성 적용 실패 · 기존 메시 복원 '+path
+            slot.written=_result_version(path)
+            report.warnings[-1]='물성 적용 실패 · '+base_label+' 복원 '+path
         raise
     try:
         os.remove(backup)
@@ -5582,7 +8015,7 @@ def _publish_properties(session,slot,ip,master,plan,report,values):
         report.warn('백업 보관 '+backup)
 
 
-# ---------- Transaction boundaries ----------
+
 def filenames(src):
     source=os.path.abspath(src)
     base,ext=os.path.splitext(source)
@@ -5590,7 +8023,197 @@ def filenames(src):
         raise ValueError('저장된 원본 NX 어셈블리(.prt) 한 개를 선택하세요.')
     if base.lower().endswith('_i'):
         raise ValueError('원본 조립품 PRT를 선택하세요. _i.prt는 새로 만듭니다.')
-    return source,base+'_i.prt',base+'_i_thermal.fem'
+    stem=os.path.join(base+'_i',os.path.basename(base)+'_i')
+    return source,stem+'.prt',stem+'.fem'
+
+
+def _component_key(row):
+    return _native_path(row['file'])+'|'+str(row['ordinal'])
+
+
+def _component_name(row):
+    stem=os.path.splitext(os.path.basename(row['file']))[0]
+    return stem+('_B%02d'%row['ordinal'] if row.get('multi') else '')
+
+
+def _output_dir(source):
+    root=os.path.splitext(os.path.abspath(source))[0]+'_i'
+    os.makedirs(root,exist_ok=True)
+    if os.path.islink(root) or getattr(os.lstat(root),'st_file_attributes',0)&0x400:
+        raise RuntimeError('결과 폴더가 연결된 경로입니다. '+root)
+    return root
+
+
+def _bundle_plan(master,report):
+    """Take names from NX occurrences. The folder index only resolves a known name."""
+    src=report.source
+    folder=os.path.dirname(src)
+    uf=vars(report).get('uf')
+    docs=_part_map(report)
+    index=(vars(report).get('catalog') or ([],{}))[1]
+    members={}
+    missing=set(vars(report).get('unresolved',()))
+    names={_file_key(src):_native_path(src)}
+    roots=_assembly_children(uf,master)
+    todo=[(child,folder,True) for child in roots]
+    visited=set()
+    while todo:
+        child,parent,enabled=todo.pop()
+        tag=_read(child,'Tag') or id(child)
+        if tag in visited:
+            continue
+        visited.add(tag)
+        pulse(report,'복사할 조립품 참조 확인',len(visited),unit='개')
+        proto=_component_part(child,docs)
+        active=enabled and not _read(child,'IsSuppressed',False)
+        file=_text(_read(proto,'FullPath')) or _member_name(uf,child)
+        leaf=_file_key(file)
+        path=None
+        if leaf and os.path.isabs(file) and os.path.isfile(file) and _inside_folder(file,folder):
+            path=os.path.abspath(file)
+        elif leaf:
+            path=_local_reference(file,folder,index,parent)
+        if not path:
+            missing.add(leaf or _text(_read(child,'DisplayName')) or '(이름 없음)')
+            continue
+        key=_native_path(path)
+        if key==_native_path(src):
+            continue
+        if not _inside_folder(path,folder) or not path.lower().endswith('.prt'):
+            missing.add(leaf)
+            continue
+        if leaf in names and names[leaf]!=key:
+            raise RuntimeError('동명 PRT 충돌 · '+names[leaf]+' / '+path)
+        names[leaf]=key
+        entry=members.setdefault(key,dict(path=path,count=0))
+        if active:
+            entry['count']+=1
+        if proto is not None:
+            try:
+                children=_assembly_children(uf,proto,child)
+            except Exception as exc:
+                report.warn('하위 참조 조회 생략 · '+os.path.basename(path)+' · '+one_line(exc))
+                continue
+            todo.extend((c,os.path.dirname(path),active) for c in children)
+    missing={x for x in missing if _file_key(x) not in names}
+    return dict(assembly=bool(roots or missing),members=sorted(members.values(),key=lambda e:e['path'].casefold()),
+                missing=sorted(missing))
+
+
+def _copy_history(folder):
+    history={}
+    log=os.path.join(folder,'Module.log')
+    if _result_version(log):
+        with io.open(log,encoding='utf-8-sig',errors='replace') as fp:
+            for line in fp:
+                if not line.startswith('PRT 사본  '):
+                    continue
+                try:
+                    source,digest=json.loads(line.split('  ',1)[1])
+                    if isinstance(source,str) and isinstance(digest,str):
+                        history[_native_path(source)]=digest
+                except (ValueError,TypeError):
+                    pass
+    return history
+
+
+def _transfer_verified(src,destination,digest):
+    import shutil
+    with open(src,'rb') as inp,open(destination,'xb') as out:
+        shutil.copyfileobj(inp,out,1024*1024)
+    if not os.path.getsize(destination) or sha(destination)!=digest:
+        raise RuntimeError('복사한 파일 검증 실패 · '+src)
+
+
+def _save_bundle(master,report):
+    plan=_bundle_plan(master,report)
+    if not plan['assembly']:
+        return plan
+    folder=_output_dir(report.source)
+    history=_copy_history(folder)
+    sources=[e['path'] for e in plan['members']]+[report.source]
+    staged=[]
+    receipts=[]
+    names=set()
+    # Check all destinations before changing any. Install children first and the master last.
+    with tempfile.TemporaryDirectory(dir=folder,prefix='.nxm-copy-') as temp:
+        for i,src in enumerate(sources):
+            pulse(report,'조립품 PRT 사본 확인',i,len(sources),'개')
+            dest=os.path.join(folder,os.path.basename(src))
+            leaf=os.path.basename(src).casefold()
+            if leaf in names or _native_path(dest)==_native_path(src):
+                raise RuntimeError('PRT 사본 이름 충돌 · '+src)
+            names.add(leaf)
+            original=_result_version(src)
+            if not original or not original[2]:
+                raise RuntimeError('원본 PRT 확인 실패 · '+src)
+            version=_result_version(dest)
+            digest=sha(src)
+            current=sha(dest) if version else None
+            if current!=digest:
+                if current and history.get(_native_path(src))!=current:
+                    raise RuntimeError('내용이 다른 기존 PRT 보존 · '+dest)
+                stage=os.path.join(temp,os.path.basename(src))
+                _transfer_verified(src,stage,digest)
+                staged.append((stage,dest,version))
+            if _result_version(src)!=original:
+                raise RuntimeError('복사 중 원본 변경 · '+src)
+            receipts.append((src,digest))
+        if stopped(report):
+            raise StopRequested('PRT 복사 중지')
+        installed=[]
+        try:
+            for stage,dest,version in staged:
+                if _result_version(dest)!=version:
+                    raise RuntimeError('복사 중 대상 변경 · '+dest)
+                backup=stage+'.previous'
+                if version:
+                    import shutil
+                    shutil.copyfile(dest,backup)
+                    if _result_version(dest)!=version or sha(backup)!=sha(dest):
+                        raise RuntimeError('PRT 백업 검증 실패 · '+dest)
+                    os.replace(stage,dest)
+                else:
+                    os.rename(stage,dest)
+                installed.append((dest,backup,version,_result_version(dest)))
+        except Exception:
+            for dest,backup,version,written in reversed(installed):
+                try:
+                    if _result_version(dest)==written:
+                        if version:
+                            os.replace(backup,dest)
+                        else:
+                            os.remove(dest)
+                except OSError as exc:
+                    report.warn('사본 복원 확인 필요 · '+dest+' · '+one_line(exc))
+            raise
+    for src,digest in receipts:
+        report.row('PRT 사본',json.dumps([src,digest],ensure_ascii=False))
+    for leaf in plan['missing']:
+        report.warn('하위 PRT 없음 · 건너뜀 · '+leaf)
+    plan.update(folder=folder,master=os.path.join(folder,os.path.basename(report.source)),changed=len(staged))
+    note='최상위 ASSY 및 하위 PRT %d종 · 복사·갱신 %d개 · 누락 %d개'%(len(sources)-1,len(staged),len(plan['missing']))
+    report.row('조립품 저장',note)
+    plan['notice']=note
+    return plan
+
+
+def _component_paths(session,source,rows,selected,report):
+    folder=_output_dir(source)
+    name=_component_name(selected)
+    owners=sorted(set(_component_key(r) for r in rows if _component_name(r).casefold()==name.casefold()))
+    if len(owners)>1:
+        name+='_%03d'%(owners.index(_component_key(selected))+1)
+    used=_nx_names(session,os.path.dirname(source),report)
+    # Never introduce an NX document with the same base name as an input.
+    for i in range(1,10000):
+        stem=name+('' if i==1 else '_%03d'%i)+'_i'
+        if stem.casefold() in used or (stem+'.prt').casefold() in vars(report).get('reserved_prts',set()):
+            continue
+        if any(os.path.exists(os.path.join(folder,stem+ext)) for ext in ('.sim','.afm')):
+            continue
+        return os.path.join(folder,stem+'.prt'),os.path.join(folder,stem+'.fem')
+    raise RuntimeError('사용 가능한 결과 파일 이름이 없습니다.')
 
 
 def _nx_names(session,folder,report,exclude=None):
@@ -5692,7 +8315,7 @@ class _ResultSlot(object):
             raise RuntimeError('처리 중 결과 파일이 변경되었습니다. '+path)
         if self.original is None:
             return
-        # The backup does not end in .prt, so it cannot be seen as a child.
+        
         if os.path.lexists(self.backup):
             raise FileExistsError('백업 경로를 이미 사용 중입니다. '+self.backup)
         try:
@@ -5705,7 +8328,7 @@ class _ResultSlot(object):
             raise RuntimeError('교체 직전에 결과 파일이 변경되었습니다. '+self.backup)
 
     def bind(self,doc,previous):
-        # A failed NX call must never enroll an existing user document in cleanup.
+        
         if (not _read(doc,'Tag') or doc.Tag in previous or not _read(doc,'FullPath')
                 or _native_path(doc.FullPath)!=_native_path(self.path)):
             raise RuntimeError('NX가 요청한 결과 경로의 새 문서를 반환하지 않았습니다. '+self.path)
@@ -5721,7 +8344,7 @@ class _ResultSlot(object):
         return doc
 
     def save(self,session):
-        # Save only this new document, never SaveAs a linked assembly tree.
+        
         doc=self.doc
         active=_read(session.Parts,'BaseWork') or _read(session.Parts,'Work')
         if (doc is None or _read(active,'Tag')!=doc.Tag or
@@ -5746,7 +8369,7 @@ class _ResultSlot(object):
         if _by_path(session,self.path) is not None:
             raise RuntimeError('검증을 위해 결과 문서를 닫을 수 없습니다. '+self.path)
         previous={p.Tag for p in _open_documents(session)}
-        obj,status=opener(self.path)
+        obj,status,_=_open_call(session,self.path,report,opener)
         rows=load_rows(status,report)
         doc=self.bind(obj,previous)
         if _read(report,'unresolved'):
@@ -5760,8 +8383,8 @@ class _ResultSlot(object):
         except Exception as exc:
             report.warn('결과 닫기 실패 · '+one_line(exc))
         if not self.moved:
-            # A failed first build must not leave an unverified PRT for the next run.
-            if (not self.accepted and self.written and self.path.lower().endswith('.prt')
+            
+            if (not self.accepted and self.written and self.path.lower().endswith(('.prt','.fem'))
                     and self.doc is None and _by_path(session,self.path) is None):
                 try:
                     if _result_version(self.path)==self.written:
@@ -5776,7 +8399,7 @@ class _ResultSlot(object):
                 elif _result_version(self.backup)==self.original:
                     os.remove(self.backup)
                 return
-            # Never overwrite a third-party file that appeared after staging.
+            
             current=_result_version(self.path)
             if (_by_path(session,self.path) is not None or
                     _result_version(self.backup)!=self.original or
@@ -5789,7 +8412,7 @@ class _ResultSlot(object):
 
 
 def _failed_fem(path):
-    # Keep failed FEM validation visible even when this is a first build.
+    
     return path+'.failed-'+str(os.stat(path).st_mtime_ns)+'.txt'
 
 
@@ -5803,12 +8426,14 @@ def from_approved(fem,ip,bodies):
         cleanup.callback(sync.Dispose)
         ax=_native_enum(_enum_group(cae,'BaseFemPart','AxisymAbstractionType'),
                         ('None','NoneValue','None_','_None','NotSet'))
-        opts.SetSolverOptions(_SPACE,'Thermal',ax)
         opts.SetAutoGenIdeal(False)
         opts.SetCadData(ip,'')
+        set_flags=_read(sync,'SetAllSynchronizeFlags')
+        if callable(set_flags):set_flags(False)
         opts.SetGeometryOptions(_enum_group(cae,'FemCreationOptions','UseBodiesOption').SelectedBodies,
                                 bodies,sync)
-        opts.SetDescription(['NX Module DUMMY 2D QUAD4'])
+        opts.SetSolverOptions(_SPACE,'Thermal',ax)
+        opts.SetDescription([])
         fem.FinalizeCreation(opts)
 
 
@@ -5852,28 +8477,23 @@ def _save_run_log(report,result):
     source=report.source
     if not source or result['state']=='cancel':
         return
-    stem=os.path.splitext(source)[0]+'_NX_Module'
     content='\n'.join([TITLE+'  '+time.strftime('%Y-%m-%d %H:%M:%S'),
-                      '원본  '+source,'작업 폴더  '+report.reference_dir,
-                      '상태  '+result['state'],result.get('message',''),'']+report.journal)+'\n'
-    # Never truncate an existing log or another session's output.
-    stamp=time.strftime('%Y%m%d_%H%M%S')
-    for i in range(100):
-        path=stem+'_'+stamp+('' if not i else '_%02d'%i)+'.log'
-        try:
-            with io.open(path,'x',encoding='utf-8-sig',errors='replace') as log:
-                log.write(content)
-            report.row('실행 기록',path)
-            if result['state']=='error':
-                result['message']+='\n원본 폴더 오류 기록 · '+os.path.basename(path)
-            return path
-        except FileExistsError:
-            continue
-        except OSError as exc:
-            # A read-only folder should never obscure the original error.
-            report.warn('입력 폴더에 실행 기록을 저장하지 못했습니다. '+one_line(exc))
-            return
-    report.warn('동일 시각의 실행 기록이 많아 새 로그를 저장하지 못했습니다.')
+                      '원본  '+source,'참조 폴더  '+report.reference_dir,
+                      '상태  '+result['state'],result.get('message',''),'']+report.journal)+'\n\n'
+    try:
+        path=os.path.join(_output_dir(source),'Module.log')
+        _result_version(path)
+        reset=getattr(report,'reset_log',False)
+        if reset and os.path.isfile(path):
+            with io.open(path,encoding='utf-8-sig',errors='replace') as previous:
+                reset=previous.read(10)=='NX Module '
+        with io.open(path,'w' if reset else 'a',encoding='utf-8-sig',errors='replace') as log:
+            log.write(content)
+        if result['state']=='error':
+            result['message']+='\n오류 기록 · '+path
+        return path
+    except (OSError,RuntimeError) as exc:
+        report.warn('실행 기록을 저장하지 못했습니다. '+one_line(exc))
 
 
 @contextlib.contextmanager
@@ -5884,41 +8504,36 @@ def _input_references(session,uf,source,report):
     report.session=session
     report.reference_dir=folder
     report.load_missing={}
+    report.version_notice=False
     report.unresolved=set()
     report.catalog=_local_parts(folder,report)
     paths,index=report.catalog
+    # Copies are transport files. Use absolute result paths, keep the source master first.
     opts=_read(session.Parts,'LoadOptions')
-    if opts is None:
-        raise OptionUnavailable('NX 참조 폴더 설정을 읽을 수 없습니다. '+folder)
     with contextlib.ExitStack() as stack:
-        # Restore the user's options on every exit (including Reset).
         _,change=stack.enter_context(_temporary_load_options(opts,report))
-        for key in ('AllowSubstitution','AbortOnFailure'):
-            if _read(opts,key) is not None:
-                change(key,False)
-        if _read(opts,'PartLoadOption') is not None:
-            change('PartLoadOption',_enum_group(NXOpen,'LoadOptions','LoadOption').FullyLoad)
-        elif _read(opts,'UsePartialLoading') is not None:
-            change('UsePartialLoading',False)
-        components=_enum_group(NXOpen,'LoadOptions','LoadComponents')
-        change('ComponentsToLoad',components.All)
+        _configure_load(opts,change,report)
         modes=['검색 폴더']
-        if os.path.dirname(folder)!=folder:
-            modes.append('하위 폴더 검색')
-        if _read(_enum_group(NXOpen,'LoadOptions','LoadMethod'),'FromDirectory') is not None:
-            modes.append('같은 폴더')
+        if os.path.dirname(folder)!=folder:modes.append('하위 폴더 검색')
+        if _read(_load_enum('LoadMethod'),'FromDirectory') is not None:modes.append('같은 폴더')
+        modes.append('현재 입력 폴더')
+        if opts is None:modes=['현재 입력 폴더']
         for mode in modes:
             try:
-                stack.enter_context(load_method(session,mode,folder,folder,report,paths[1:]))
+                with contextlib.ExitStack() as attempt:
+                    attempt.enter_context(load_method(session,mode,folder,folder,report,paths[1:]))
+                    if mode in ('검색 폴더','하위 폴더 검색'):
+                        active=opts.GetSearchDirectories()[0]
+                        if not active or _native_path(active[0])!=_native_path(folder):
+                            raise OptionUnavailable('입력 폴더 우선 등록 실패')
+                    stack.enter_context(attempt.pop_all())
                 break
-            except OptionUnavailable as exc:
-                if _read(exc,'nx_option_restore_error') or mode==modes[-1]:
+            except Exception as exc:
+                if isinstance(exc,StopRequested) or _read(exc,'nx_option_restore_error') or mode==modes[-1]:
                     raise
                 report.row('검색 폴더 등록 재시도',one_line(exc))
-        if mode!='같은 폴더':
-            active=opts.GetSearchDirectories()[0]
-            if not active or _native_path(active[0])!=_native_path(folder):
-                raise RuntimeError('NX 첫 번째 검색 위치에 입력 폴더를 등록하지 못했습니다. '+folder)
+        if mode=='현재 입력 폴더':
+            report.row('원본 폴더 사용','NX 설정 유지 · 실제 하위 PRT 연결 경로 검사')
         report.row('NX 참조 폴더 확인',folder+' · PRT %d개'%sum(map(len,index.values())))
         report.reference_mode=mode
         try:
@@ -5932,193 +8547,332 @@ def run_module(session,uf,model,src,report):
     source,ipath,final=filenames(src)
     report.stage('입력 ASSY 폴더를 NX 참조 위치로 설정')
     with _working_folder(os.path.dirname(source),report), _input_references(session,uf,source,report):
-        # A legacy _i.fem can also reserve the DUMMY stem before FileNew.
-        folder=os.path.dirname(source)
-        occupied=_nx_names(session,folder,report,os.path.basename(ipath).casefold())
-        if os.path.splitext(os.path.basename(ipath))[0].casefold() in occupied:
-            used=_nx_names(session,folder,report)
-            for n in range(2,10000):
-                stem=os.path.splitext(source)[0]+'_%03d_i'%n
-                if os.path.basename(stem).casefold() not in used:
-                    ipath,final=stem+'.prt',stem+'_thermal.fem'
-                    report.row('기존 기본 이름 보존',ipath)
-                    break
-            else:
-                raise RuntimeError('DUMMY 이름을 확보할 수 없습니다.')
+        
         return _run_design(session,uf,model,source,ipath,final,report)
+
+
+def _publish_mesh(session,stage,output,report):
+    # Both paths share a volume. Keep the old file visible until NX has
+    # closed the verified trial and we can atomically publish it.
+    kind='I_PRT' if output.path.lower().endswith('.prt') else 'FEM'
+    stage.close()
+    if (not stage.written or _result_version(stage.path)!=stage.written
+            or os.path.getsize(stage.path)==0 or _by_path(session,stage.path) is not None):
+        raise RuntimeError('검증한 '+kind+' 닫기 또는 확인 실패')
+    if (_native_path(output.path) in report.input_paths
+            or _by_path(session,output.path) is not None
+            or _result_version(output.path)!=output.original):
+        raise RuntimeError(kind+' 사용 중 또는 외부 변경 · '+output.path)
+    if stopped(report):
+        raise StopRequested(kind+' 교체 전 중지')
+    if output.original is None:
+        os.rename(stage.path,output.path)
+    else:
+        os.replace(stage.path,output.path)
+    stage.written=None
+    output.written=_result_version(output.path)
+    output.accepted=True
+    report.row('검증된 '+kind+' 저장',output.path)
+
+
+def _cad_record(grid,source,initial,ipath,old_ip,final):
+    return dict(source=source,source_hash=initial,cad_hash=old_ip,ip=ipath,fem=final,
+                axes=grid.axes,blocks=grid.blocks,gauges=grid.gauges)
+
+
+def _restore_record(source,initial,record):
+    folder=_output_dir(source)
+    ip,final=record['ip'],record['fem']
+    if (_native_path(record['source'])!=_native_path(source) or initial!=record['source_hash']
+            or not ip.lower().endswith('_i.prt')
+            or not re.fullmatch(re.escape(ip[:-4])+r'(?:_thermal(?:_[a-f0-9]+)?)?\.fem',final,re.I)
+            or any(_native_path(os.path.dirname(p))!=_native_path(folder) or
+                   _native_path(p)==_native_path(source) for p in (ip,final))):
+        raise ValueError('입력 또는 결과 위치가 달라졌습니다. 원본을 다시 불러오세요.')
+    grid=grid_from_blocks(tuple(map(tuple,record['axes'])),[(k,tuple(a),tuple(b)) for k,a,b in record['blocks']])
+    grid.gauges=tuple(record['gauges'])
+    return ip,final,grid
 
 
 def _run_design(session,uf,model,source,ipath,final,report):
     job=dict(input=source,reference_dir=report.reference_dir,ip=ipath,fem=final,size=0.)
     sf=uf.Sf
     viewer=getattr(report,'viewer',None)
-    initial=sha(source)
+    initial=vars(report).get('batch_digest') or sha(source)
     suffix=time.strftime('.%Y%m%d_%H%M%S_')+uuid.uuid4().hex[:8]+'.bak'
-    cad=_ResultSlot(ipath,suffix)
-    folder=os.path.dirname(final)
-    old_stem=os.path.splitext(os.path.basename(ipath))[0].casefold()
-    prior=any(re.fullmatch(re.escape(old_stem)+r'(?:_thermal(?:_\d+)?|_thermal_[a-f0-9]{12})?\.fem',n.casefold())
-              for n in os.listdir(folder))
-    mesh=_ResultSlot(_thermal_path(session,final,report),suffix)
-    job['fem']=mesh.path
+    cad=mesh=None
+    cad_dir=None
+    prior=False
     report.saved_ip=''
     existing={p.Tag for p in _open_documents(session)}
     original_display=_read(session.Parts,'BaseDisplay')
     original_work=_read(session.Parts,'BaseWork')
     try:
         report.stage('ASSY와 같은 폴더부터 참조 PRT 로드')
-        master=open_design(session,source,report)
+        master=vars(report).get("batch_master") or open_design(session,source,report)
         report.source_tags={p.Tag for p in _open_documents(session)}-existing
         if sf.IsIdealizedPart(master.Tag):
             raise ValueError('이미 이상화된 입력입니다. 원본 어셈블리를 선택하세요.')
-        rows=box_candidates(uf,master,model,report)
-        if viewer:
-            viewer.meta['resume']=False
-            viewer.before(session,master,uf,rows)
-            selected=viewer.choose(rows,job,False)
+        request=getattr(report,'resume',None)
+        if request:
+            record=request['record']
+            tabs=True
+            ipath,final,expected=_restore_record(source,initial,record)
+            cad=_ResultSlot(ipath,suffix)
+            cad.accepted=True
+            mesh=_ResultSlot(final,suffix)
+            old_ip=record['cad_hash']
+            file_unchanged(ipath,old_ip)
+            report.stage('저장된 I_PRT 열기 및 Master 연결 확인')
+            ip=cad.reopen(session,report,session.Parts.OpenDisplay)
+            _show_part(session,ip,report)
+            _verify_master(session,sf,ip,master,source,ipath,report)
+            bodies=solids_of(ip)
+            grid=read_box(ip,bodies,model,report,expected)
+            job['size']=float(request.get('size',0))
+            if not math.isfinite(job['size']) or job['size']<0:
+                raise ValueError('요소 크기를 확인하세요.')
+            if request['action']=='apply':
+                plan={}
+            else:
+                plan=plan_mesh(grid,job['size'] or _upper_size(grid),report)
+                plan.update(last_auto=record.get('last_auto',0),preview=vars(report).get('preview'))
+            report.saved_ip=ipath
         else:
-            report.stage('Box 선택 및 DUMMY 조건 입력 대기')
-            selected=settings_dialog(rows,job)
-        file_unchanged(source,initial)
-        report.row('선택',selected['label'])
-        if _read(report,'unresolved') and selected['comp'] is None:
-            raise RuntimeError('미해결 참조가 있어 실제 배치된 Box만 선택할 수 있습니다.')
-        root_solids=[find_occurrence(session,uf,selected['comp'],b) for b in selected['bodies']]
-        report.stage('Foot을 제외한 본체의 최외곽선 계산')
-        grid,note=Runner(master,uf,model,root_solids,report,
-                         job.get('wall_mm',0.),job.get('floor_mm',0.)).rebuild()
-        info=note+'\n'+selected['label']
-        if _read(report,'unresolved'):
-            info+='\n참조 미해결 %d종 제외 · 선택한 Box만 처리'%len(report.unresolved)
-        report.row('외곽 재구성',note)
-        report.stage('CAD 생성 전 2D QUAD4 접합선 검사')
-        target=job['size'] or _upper_size(grid)
-        plan_mesh(grid,target,report)
-        report.stage('원본 ASSY와 연결된 DUMMY 준비')
-        file_unchanged(source,initial)
-        ip=_new_linked_dummy(session,sf,master,root_solids,cad,report)
-        ref=_verify_master(session,sf,ip,master,source,ipath,report)
-        report.stage('직육면체 Split 및 Foot 생성')
-        bodies=replace_box(session,ip,solids_of(ip),grid,model,report)
-        blank_master(ref,report)
-        _same_dummy(grid,read_box(ip,bodies,model,report,grid))
-        _verify_master(session,sf,ip,master,source,ipath,report)
-        report.stage('DUMMY만 저장 · 원본 및 하위 PRT 저장 안 함')
-        file_unchanged(source,initial)
-        cad.save(session)
-        file_unchanged(source,initial)
-        report.stage('DUMMY 다시 열기 및 Master 연결·외곽 치수 확인')
-        ip=cad.reopen(session,report,session.Parts.OpenDisplay)
-        _show_part(session,ip,report)
-        _verify_master(session,sf,ip,master,source,ipath,report)
-        bodies=solids_of(ip)
-        saved=read_box(ip,bodies,model,report,grid)
-        _same_dummy(grid,saved)
-        grid=saved
-        info+="\nSplit · %d개 → %d개 솔리드"%(len(grid.blocks),len(bodies))
-        old_ip=sha(ipath)
-        file_unchanged(source,initial)
-        report.row('DUMMY 확인','Master 연결 유지 · 자체 솔리드 %d개 · '%len(bodies)+ipath)
-        if prior:
-            info+='\n기존 FEM 보존 · 새 FEM '+os.path.basename(mesh.path)
-        if viewer:
-            viewer.after(ip,uf,bodies,info)
-        report.stage('저장된 DUMMY에서 최종 2D 메시 계획 수립')
-        plan=plan_mesh(grid,job['size'] or _upper_size(grid),report)
-        cad.accepted=True
-        report.saved_ip=ipath
-        report.stage('CAD 사용자 승인 대기')
-        tabs=getattr(report,'tabs',False) is True
-        if tabs:
-            viewer.meta.update(info=info,ip=ipath,foot=len(grid.blocks)-1,
-                               elements=len(plan['elements']),nodes=len(plan['points']))
-            choice=viewer.event('review',True)
-            if choice['action'] not in ('approve','cad'):
-                raise StopRequested('취소')
-            approved=choice['action']=='approve'
-            job['size']=float(choice.get('size',0))
-            if approved and job['size']:
-                plan=plan_mesh(grid,job['size'],report)
-        else:
-            approved=viewer.approve(grid,plan) if viewer else confirm_cad(job,report,grid,plan,bodies,info)
-        if not approved:
-            return dict(state='cad',ip=ipath,message='Master 연결을 유지한 DUMMY PRT만 저장했습니다.')
+            if not vars(report).get('batch_rows'):
+                _save_bundle(master,report)
+            rows=vars(report).get('batch_rows') or box_candidates(uf,master,model,report)
+            if vars(report).get('batch_selected') is not None:
+                selected=report.batch_selected
+            elif viewer:
+                viewer.meta['resume']=False
+                viewer.before(session,master,uf,rows)
+                selected=viewer.choose(rows,job,False)
+            else:
+                report.stage('Box 선택 및 DUMMY 조건 입력 대기')
+                selected=settings_dialog(rows,job)
+            file_unchanged(source,initial)
+            report.row('선택',selected['label'])
+            ipath,final=_component_paths(session,source,rows,selected,report)
+            job.update(ip=ipath,fem=final)
+            if vars(report).get('batch_selected') is not None:
+                # Let NX create the final CAD leaf in an empty folder. An existing
+                # same-base FEM must never interfere with FileNew or SaveAs.
+                cad_output=_ResultSlot(ipath,suffix)
+                cad_dir=tempfile.mkdtemp(dir=os.path.dirname(ipath),prefix='.nxm-cad-')
+                ipath=os.path.join(cad_dir,os.path.basename(ipath))
+            cad=_ResultSlot(ipath,suffix)
+            mesh=_ResultSlot(final,suffix)
+            prior=mesh.original is not None or os.path.isfile(final[:-4]+'_thermal.fem')
+            if _read(report,'unresolved') and selected['comp'] is None:
+                raise RuntimeError('미해결 참조가 있어 실제 배치된 Box만 선택할 수 있습니다.')
+            root_solids=[find_occurrence(session,uf,selected['comp'],b) for b in selected['bodies']]
+            report.stage('Foot을 제외한 본체의 최외곽선 계산')
+            grid,note=Runner(master,uf,model,root_solids,report,
+                             job.get('wall_mm',0.),job.get('floor_mm',0.)).rebuild()
+            info=note+'\n'+selected['label']
+            if _read(report,'unresolved'):
+                info+='\n참조 미해결 %d종 제외 · 선택한 Box만 처리'%len(report.unresolved)
+            report.row('외곽 재구성',note)
+            report.stage('CAD 생성 전 2D QUAD4 접합선 검사')
+            target=job['size'] or _upper_size(grid)
+            plan_mesh(grid,target,report)
+            report.stage('원본 ASSY와 연결된 DUMMY 준비')
+            file_unchanged(source,initial)
+            ip=_new_linked_dummy(session,sf,master,root_solids,cad,report)
+            ref=_verify_master(session,sf,ip,master,source,ipath,report)
+            report.stage('직육면체 Split 및 Foot 생성')
+            bodies=replace_box(session,ip,solids_of(ip),grid,model,report)
+            blank_master(ref,report)
+            _same_dummy(grid,read_box(ip,bodies,model,report,grid))
+            _verify_master(session,sf,ip,master,source,ipath,report)
+            report.stage('DUMMY만 저장 · 원본 및 하위 PRT 저장 안 함')
+            file_unchanged(source,initial)
+            cad.save(session)
+            file_unchanged(source,initial)
+            report.stage('DUMMY 다시 열기 및 Master 연결·외곽 치수 확인')
+            ip=cad.reopen(session,report,session.Parts.OpenDisplay)
+            _show_part(session,ip,report)
+            _verify_master(session,sf,ip,master,source,ipath,report)
+            bodies=solids_of(ip)
+            saved=read_box(ip,bodies,model,report,grid)
+            _same_dummy(grid,saved)
+            grid=saved
+            info+="\nSplit · %d개 → %d개 솔리드"%(len(grid.blocks),len(bodies))
+            old_ip=sha(ipath)
+            file_unchanged(source,initial)
+            report.row('DUMMY 확인','Master 연결 유지 · 자체 솔리드 %d개 · '%len(bodies)+ipath)
+            if prior:
+                info+='\nFEM 생성 시 기존 결과 교체 · '+os.path.basename(mesh.path)
+            if vars(report).get('batch_selected') is not None:
+                _publish_mesh(session,cad,cad_output,report)
+                cad=cad_output
+                ipath=cad_output.path
+                report.saved_ip=ipath
+                return dict(state='cad',ip=ipath,record=_cad_record(grid,source,initial,ipath,old_ip,mesh.path),
+                            message=info)
+            if viewer:
+                viewer.after(ip,uf,bodies,info)
+            report.stage('저장된 DUMMY에서 최종 2D 메시 계획 수립')
+            plan=plan_mesh(grid,job['size'] or _upper_size(grid),report)
+            cad.accepted=True
+            report.saved_ip=ipath
+            report.stage('CAD 사용자 승인 대기')
+            tabs=getattr(report,'tabs',False) is True
+            if tabs:
+                viewer.meta.update(info=info,ip=ipath,foot=len(grid.blocks)-1,
+                                   elements=len(plan['elements']),nodes=len(plan['points']))
+                choice=viewer.event('review',True)
+                if choice['action'] not in ('approve','cad'):
+                    raise StopRequested('취소')
+                approved=choice['action']=='approve'
+                job['size']=float(choice.get('size',0))
+                if approved and job['size']:
+                    plan=plan_mesh(grid,job['size'],report)
+            else:
+                approved=viewer.approve(grid,plan) if viewer else confirm_cad(job,report,grid,plan,bodies,info)
+            if not approved:
+                return dict(state='cad',ip=ipath,record=_cad_record(grid,source,initial,ipath,old_ip,mesh.path),message='Master 연결을 유지한 DUMMY PRT만 저장했습니다.')
         file_unchanged(source,initial)
         file_unchanged(ipath,old_ip)
-        # If an approved rebuild of an existing pair fails, restore both.
+        
         if cad.moved and prior:
             cad.accepted=False
         report.stage('승인된 DUMMY에 2D FEM 연결')
         _verify_master(session,sf,ip,master,source,ipath,report)
-        base=final
-        for attempt in range(2):
-            final=_thermal_path(session,base,report)
-            mesh=_ResultSlot(final,suffix)
-            report.row('새 Thermal FEM',final)
+        if request and request['action']=='apply':
+            report.stage('선택한 Thermal FEM 다시 열기 및 메시 확인')
+            if not mesh.original or sha(final)!=record.get('fem_hash'):
+                raise RuntimeError('저장한 FEM이 변경되었습니다. FEM을 다시 생성하세요.')
+            output=mesh
+            work=os.path.join(os.path.dirname(final),'nxm_coat_'+uuid.uuid4().hex[:16]+'.fem')
+            mesh=_ResultSlot(work,suffix)
+            if mesh.original:
+                raise FileExistsError(work)
             try:
-                if mesh.original is not None:
-                    raise FileExistsError('File already exists')
-                fem=mesh.create(session,report,lambda path,u:_space_new(session,path,u,report),ip.PartUnits)
-                break
-            except Exception as exc:
-                if attempt or not _name_collision(exc) or _storage_error(exc) or mesh.doc:
-                    raise
-                report.row('NX 이름 충돌 · 다른 이름 재시도',one_line(exc))
-                base=os.path.splitext(base)[0]+'_'+uuid.uuid4().hex[:12]+'.fem'
-                _show_part(session,ip,report)
-                _verify_master(session,sf,ip,master,source,ipath,report)
-        try:
-            from_approved(fem,ip,bodies)
-            activate_fem(session,sf,fem,ip,master,report)
-            # FinalizeCreation may materialize the new FEM before the mesh save.
-            mesh.written=_result_version(final)
-            sync_solids(fem,bodies)
-            report.stage('본체 6면·Foot 밑면 공유 절점 2D QUAD4 생성')
-            plan.update(sf=sf,grid=grid,bodies=bodies,size=job['size'],session=session,tabs=tabs)
-            write_mesh(fem,plan,report)
-            report.stage('2D FEM 저장 전 DUMMY 및 동기화 바디 검사')
-            activate_fem(session,sf,fem,ip,master,report)
-            check_solids(fem,bodies)
-            file_unchanged(source,initial)
-            file_unchanged(ipath,old_ip)
-            report.stage('2D FEM 저장 · DUMMY 및 원본 저장 안 함')
-            mesh.save(session)
-            report.stage('2D FEM 다시 열기 및 Thermal·Mesh Mating·요소 검사')
+                _transfer_verified(final,work,record['fem_hash'])
+            finally:
+                mesh.written=_result_version(work)
             fem=mesh.reopen(session,report,session.Parts.OpenBaseDisplay)
             activate_fem(session,sf,fem,ip,master,report)
             check_solids(fem,bodies)
+            plan.update(sf=sf,grid=grid,bodies=bodies,size=record['size'],session=session,tabs=True,
+                        mates=record['mates'],actual=tuple(record['actual']),mesh_hash=bytes.fromhex(record['mesh_hash']))
             verify_mesh(fem,sf,plan,report,True)
-            file_unchanged(source,initial)
-            file_unchanged(ipath,old_ip)
-        except Exception as exc:
-            if not mesh.moved and mesh.written and os.path.isfile(final):
+        else:
+            output=mesh
+            final=os.path.join(os.path.dirname(final),'nxm_'+uuid.uuid4().hex[:16]+'.fem')
+            mesh=_ResultSlot(final,suffix)
+            if mesh.original:
+                raise FileExistsError(final)
+            base=final
+            finalized=False
+            for attempt in range(2):
+                if attempt:
+                    final=_thermal_path(session,base,report)
+                    mesh=_ResultSlot(final,suffix)
+                report.row('새 Thermal FEM',final)
                 try:
-                    with io.open(_failed_fem(final),'x',encoding='utf-8-sig') as note:
-                        note.write('NX Module 4.6.1 · FEM 검증 실패\n'+one_line(exc))
-                except OSError as problem:
-                    report.row('실패 기록',one_line(problem))
-            raise
+                    fem=mesh.create(session,report,lambda path,u:_space_new(session,path,u,report),ip.PartUnits)
+                    break
+                except _TemplateUnavailable as exc:
+                    report.row('FileNew · Panel C# 재시도',one_line(exc))
+                    if mesh.doc or mesh.moved or os.path.lexists(mesh.path) or _by_path(session,mesh.path):
+                        raise
+                    fem=_panel_thermal_create(session,mesh,ip,report)
+                    finalized=True
+                    break
+                except Exception as exc:
+                    if mesh.moved or attempt or not _name_collision(exc) or _storage_error(exc) or mesh.doc:
+                        raise
+                    report.row('NX 이름 충돌 · 다른 이름 재시도',one_line(exc))
+                    base=os.path.splitext(base)[0]+'_'+uuid.uuid4().hex[:12]+'.fem'
+                    _show_part(session,ip,report)
+                    _verify_master(session,sf,ip,master,source,ipath,report)
+            try:
+                if not finalized:
+                    from_approved(fem,ip,bodies)
+                activate_fem(session,sf,fem,ip,master,report)
+                if finalized:_check_space(fem)
+            
+                mesh.written=_result_version(final)
+                sync_solids(fem,bodies)
+                report.stage('본체 6면·Foot 밑면 공유 절점 2D QUAD4 생성')
+                plan.update(sf=sf,grid=grid,bodies=bodies,size=job['size'],session=session,tabs=tabs)
+                write_mesh(fem,plan,report)
+                report.stage('2D FEM 저장 전 DUMMY 및 동기화 바디 검사')
+                activate_fem(session,sf,fem,ip,master,report)
+                check_solids(fem,bodies)
+                file_unchanged(source,initial)
+                file_unchanged(ipath,old_ip)
+                report.stage('2D FEM 저장 · DUMMY 및 원본 저장 안 함')
+                mesh.save(session)
+                report.stage('2D FEM 다시 열기 및 Thermal·Mesh Mating·요소 검사')
+                fem=mesh.reopen(session,report,session.Parts.OpenBaseDisplay)
+                activate_fem(session,sf,fem,ip,master,report)
+                check_solids(fem,bodies)
+                verify_mesh(fem,sf,plan,report,True)
+                file_unchanged(source,initial)
+                file_unchanged(ipath,old_ip)
+                _publish_mesh(session,mesh,output,report)
+                mesh=output
+                final=output.path
+            except Exception as exc:
+                report.row('FEM 검증 실패',one_line(exc))
+                raise
         cad.accepted=mesh.accepted=True
-        status='물성 미적용'
-        if tabs:
+        status='2D 메시 저장 완료 · 물성 설정에서 적용하세요.'
+        if tabs and not request:
             viewer.meta.update(fem=final,size=plan['size'],elements=plan['actual'][0],
                                nodes=plan['actual'][1],mates=plan['mates'])
             reply=viewer.event('properties',True)
+        elif request:
+            reply=request
+        if tabs:
             if reply.get('action')=='apply':
                 file_unchanged(source,initial)
                 file_unchanged(ipath,old_ip)
                 _publish_properties(session,mesh,ip,master,plan,report,reply['values'])
                 file_unchanged(source,initial)
                 file_unchanged(ipath,old_ip)
-                status='물성 저장 및 재검증 완료'
-        return dict(state='ok',ip=ipath,fem=final,
+                if request:
+                    if sha(final)!=record['fem_hash']:
+                        raise RuntimeError('물성 작업 중 FEM이 변경되었습니다.')
+                    _publish_mesh(session,mesh,output,report)
+                    mesh=output
+                status='PanelLab 0.54 C# · 열물성·두께 및 Top 광학값 재확인 완료'
+                if plan.get('pending_optics'):
+                    status=plan.get('property_engine','')+' · 열물성·두께 저장 완료 · 일부 광학 물성 미적용'
+                    if plan.get('optics_error'):
+                        status+=' · '+plan['optics_error']
+                    for zone,field in sorted(plan['pending_optics']):
+                        reason=','.join(sorted(plan['optical_reasons'].get((zone,field),set())))
+                        report.warn('%s 외면 %s=%s 미적용 · %s'%(zone,field,reply['values'][zone][field],reason))
+                    report.warn('광학 진단 · '+os.path.join(report.optical_folder,'optical-diagnostics.tsv'))
+        last_auto=(request.get('record',{}).get('last_auto',0) if request else 0)
+        if not job['size'] and not (request and request['action']=='apply'):
+            last_auto=plan['size']
+        if request and request['action']=='mesh':
+            report.row('QUAD4 시도',str(plan.get('attempts',1))+'회')
+        record=_cad_record(grid,source,initial,ipath,old_ip,final)
+        record['last_auto']=last_auto
+        record.update(size=plan['size'],mates=plan['mates'],actual=plan['actual'],
+                      mesh_hash=plan['mesh_hash'].hex(),fem_hash=sha(final))
+        return dict(state='ok',ip=ipath,fem=final,record=record,
             message=status+'\n'+os.path.basename(final)+'\n'+('목표 %.8g mm · '%plan['size'])+'Space Systems Thermal · QUAD4 %d개 · 절점 %d개 · Foot 공유 모서리 %d개 · MeshMate %d개\n열해석 경계조건을 확인하세요.'%(
                 plan['actual']+(plan['mates'],)))
     finally:
-        # Only exact new output paths are owned. Inputs stay in their session.
-        mesh.finish(session,report,True)
-        cad.finish(session,report,prior)
-        if not cad.accepted:
+        
+        if mesh:
+            mesh.finish(session,report,False)
+        if cad:
+            cad.finish(session,report,False)
+        if cad_dir:
+            try:
+                os.rmdir(cad_dir)
+            except OSError as exc:
+                report.warn('CAD 임시 폴더 정리 확인 · '+cad_dir+' · '+one_line(exc))
+        if not cad or not cad.accepted:
             report.saved_ip=''
         elif prior and not mesh.accepted:
             report.warn('PRT만 갱신했습니다. 이전 FEM에는 새 형상이 반영되지 않았습니다.')
@@ -6134,8 +8888,8 @@ def _run_design(session,uf,model,source,ipath,final,report):
 
 
 def _reset_documents(session,owned,src):
-    # Only originals opened by our own assembly loader. Never close a
-    # pre-existing document or an unrelated part opened during the wait.
+    
+    
     pending=set(owned)
     while pending:
         active={p.Tag:p for p in _open_documents(session) if p.Tag in pending}
@@ -6150,10 +8904,128 @@ def _reset_documents(session,owned,src):
                 pending.remove(tag)
                 progress=True
             except Exception:
-                # NX can keep a component until its parent has been closed.
+                
                 continue
         if not progress:
             break
+
+
+def _desktop_batch(session,uf,model,src,report,request):
+    """One native session per action. Only the master and its occurrences span items."""
+    src,ipath,final=filenames(src)
+    action=request['action']
+    report.desktop_scan=action=='scan'
+    report.scan_names={}
+    report.scan_members=[]
+    report.tabs=True
+    report.resume=request if action in ('mesh','apply') else None
+    started=time.monotonic()
+    completed=0
+    with _working_folder(os.path.dirname(src),report),_input_references(session,uf,src,report):
+        report.stage('조립품 및 하위 PRT 로드')
+        master=report.batch_master=open_design(session,src,report)
+        if uf.Sf.IsIdealizedPart(master.Tag):
+            raise ValueError('원본 조립품 또는 부품을 선택하세요.')
+        original=report.batch_digest=sha(src)
+        rows={}
+        if action in ('scan','cad'):
+            report.stage('원본 및 하위 PRT 솔리드 확인')
+            report.batch_rows=box_candidates(uf,master,model,report)
+            for row in report.batch_rows:
+                rows[(_component_key(row),row['label'])]=row
+            if not rows:
+                reason=' · '+report.warnings[-1] if report.warnings else ''
+                raise ValueError('체결품을 제외한 선택 가능 솔리드가 없습니다.'+reason)
+            if action=='scan':
+                viewer=report.viewer
+                report.desktop_scan=True
+                inventory=[dict(key=_component_key(r),name=_component_name(r),label=r['label'],
+                                score=r.get('score',0),ids=[]) for r in report.batch_rows]
+                viewer.meta.update(candidates=inventory,source_hash=original,parts=report.scan_members)
+                viewer.event('inventory')
+                viewer.meta.update(candidates=[])
+            report.stage('조립품 및 하위 PRT 저장')
+            try:
+                bundle=_save_bundle(master,report)
+            except StopRequested:
+                raise
+            except Exception as exc:
+                # Preserve all possible input names when we cannot finish the copy plan.
+                report.reserved_prts=set((report.catalog or ([],{}))[1])
+                report.reserved_prts.update(_file_key(r['file']) for r in report.batch_rows)
+                report.reserved_prts.add(_file_key(src))
+                report.warn('원본으로 계속 진행 · PRT 사본 저장 생략 · '+one_line(exc))
+                _save_run_log(report,dict(state='warning',message=report.warnings[-1]))
+            else:
+                if bundle['assembly']:
+                    report.reserved_prts={_file_key(m['path']) for m in bundle['members']}
+                    report.reserved_prts.add(_file_key(src))
+                    report.reset_log=action=='scan'
+                    _save_run_log(report,dict(state='input',message=bundle['notice']))
+                    report.reset_log=False
+                    report.journal.clear()
+                    if action=='scan':
+                        viewer.meta.update(bundle=dict(notice=bundle['notice']))
+                elif action=='scan':
+                    report.reset_log=True
+        report.row('원본 로드','%.2f s'%(time.monotonic()-started))
+        if action=='scan':
+            try:
+                viewer.before(session,master,uf,report.batch_rows)
+            except StopRequested:
+                raise
+            except Exception as exc:
+                report.warn('원본 3D 미리보기 생략 · '+one_line(exc))
+                viewer.meta.update(candidates=inventory,groups=[])
+            report.stage('이상화 대상 선택 대기')
+            command=viewer.event('select',True)
+            if command.get('action')!='start':
+                raise StopRequested('취소')
+            request=command
+            action='cad'
+            report.viewer=None
+            del viewer
+        tasks=request['jobs']
+        if not tasks or action not in ('cad','mesh','apply'):
+            raise ValueError('작업 목록을 확인하세요.')
+        report.monitor.total=len(tasks)
+        for i,task in enumerate(tasks):
+            if stopped(report):break
+            started=time.monotonic()
+            report.monitor.done=i
+            report.saved_ip=''
+            report.preview=report.path+'.'+str(i)+'.quads'
+            report.row('대상','%d/%d · %s · %s'%(i+1,len(tasks),action,task['label']))
+            try:
+                file_unchanged(src,original)
+                if action=='cad':
+                    report.batch_selected=rows.get((task['key'],task['label']))
+                    if not report.batch_selected:
+                        raise ValueError('부품 구성이 변경되었습니다. 원본을 다시 불러오세요.')
+                else:
+                    report.resume=dict(action=action,record=task['record'],size=request.get('size',0),
+                                       values=request.get('values'))
+                result=_run_design(session,uf,model,src,ipath,final,report)
+            except StopRequested:
+                break
+            except Exception as exc:
+                result=dict(state='error',message=report.phase+' · '+failure_message(exc))
+                report.row('오류',traceback.format_exc())
+            result.update(key=task['key'],elapsed=round(time.monotonic()-started,2))
+            report.row('경과 시간','%.2f s'%result['elapsed'])
+            _save_run_log(report,result)
+            result['warnings']=list(report.warnings)
+            put_json(report.path+'.item.'+str(i),result)
+            completed+=1
+            report.reset_log=False
+            report.journal.clear()
+            report.warnings.clear()
+            report.monitor.done=i+1
+            if i+1<len(tasks) and not stopped(report):
+                if _by_path(session,src) is None:
+                    raise RuntimeError('원본 연결이 끊겼습니다. 원본을 다시 불러오세요.')
+                _show_part(session,master,report)
+    return dict(state='batch',count=completed,message='일괄 작업 종료')
 
 
 def _run_inputs(session,uf,model,src,report):
@@ -6172,8 +9044,8 @@ def _run_inputs(session,uf,model,src,report):
                 return dict(state='cancel',message='입력을 초기화했습니다.')
             report.restart(src)
             if old:
-                # A new input has new paths, a new book and a new set of
-                # candidates. Only the message counters and defaults persist.
+                
+                
                 old.input_path(src)
                 report.viewer=LiveReview(report,src)
                 report.viewer.sequence=old.sequence
@@ -6186,6 +9058,13 @@ def main():
     path=os.environ.get('NX_IDEALIZE_JOB','')
     if path:
         path=os.path.abspath(path)
+    elif '__file__' in globals():
+        # The launcher installs its private job beside this extracted journal.
+        folder=os.path.dirname(os.path.abspath(__file__))
+        fallback=os.path.join(folder,'job.json')
+        if (re.fullmatch(r'NXM_[a-fA-F0-9]{14}',os.path.basename(os.path.dirname(folder))) and
+                re.fullmatch('[a-fA-F0-9]{12}',os.path.basename(folder)) and os.path.isfile(fallback)):
+            path=fallback
     report=None
     try:
         if path:
@@ -6197,8 +9076,15 @@ def main():
             if not src:
                 return
         report=ModuleLog(path,src)
-        if path and request.get("review")==1:
+        report.reset_log=bool(path and request.get('reset_log'))
+        if path and request.get('desktop')==530 and request['action']!='scan':
+            report.tabs=True
+        elif path and request.get('action') in ('mesh','apply'):
+            report.tabs=True
+            report.resume=request
+        elif path and request.get("review")==1:
             report.tabs=request.get('tabs')==1
+            report.desktop_scan=request.get('desktop')==530
             report.viewer=LiveReview(report,src)
             report.viewer.input_path(src)
         import NXOpen
@@ -6213,14 +9099,17 @@ def main():
         session=NXOpen.Session.GetSession()
         uf=NXOpen.UF.UFSession.GetUFSession()
         model=getattr(uf,'Modeling',None)
-        result=_run_inputs(session,uf,model if model is not None else uf.Modl,src,report)
+        if path and request.get('desktop')==530:
+            result=_desktop_batch(session,uf,model if model is not None else uf.Modl,src,report,request)
+        else:
+            result=_run_inputs(session,uf,model if model is not None else uf.Modl,src,report)
     except StopRequested as exc:
         result=dict(state='cancel',message=one_line(exc))
     except Exception as exc:
         result=dict(state='error',message=(report.phase+'\n' if report else '')+failure_message(exc))
         if report:
             report.row('오류',traceback.format_exc())
-    if report:
+    if report and result['state']!='batch':
         if report.saved_ip:
             result['ip']=report.saved_ip
         _save_run_log(report,result)
@@ -6240,3 +9129,718 @@ def main():
 
 if __name__=='__main__':
     main()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

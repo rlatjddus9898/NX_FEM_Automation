@@ -1,0 +1,5 @@
+Startup fields: 114 / diagnostic buffer: OK
+Split / QUAD4 preview 139 / 977
+Startup fields: 114 / diagnostic buffer: OK
+Split / QUAD4 preview 139 / 977
+5.3.5.0 / 5.3.5.0

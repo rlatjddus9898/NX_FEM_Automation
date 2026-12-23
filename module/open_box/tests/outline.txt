@@ -1,0 +1,4 @@
+PASS silhouette 0 0
+PASS silhouette 1 1
+PASS silhouette 2 2
+PASS silhouette 4 4

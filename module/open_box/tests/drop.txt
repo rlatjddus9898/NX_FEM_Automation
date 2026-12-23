@@ -1,0 +1,69 @@
+PASS startup-test (virtual display)
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt
+STATUS 최상위 ASSY 및 하위 PRT 26종 · 복사·갱신 27개 · 누락 1개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+RESTORE BOX   BOX.prt
+PASS hardware
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt
+STATUS 최상위 ASSY 및 하위 PRT 1종 · 복사·갱신 0개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS version-status
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt
+STATUS 최상위 ASSY 및 하위 PRT 1종 · 복사·갱신 0개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS version-exception
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt
+STATUS 최상위 ASSY 및 하위 PRT 1종 · 복사·갱신 0개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS version-retry
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt / EMPTY.prt   ·   참조 안 됨
+STATUS 최상위 ASSY 및 하위 PRT 2종 · 복사·갱신 1개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS partial-version
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt
+STATUS 최상위 ASSY 및 하위 PRT 1종 · 복사·갱신 0개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS basic
+START NX Module 5.3.5 STA=STA
+DROP View37 registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / SUB.prt / BOX   BOX.prt  × 2 / EMPTY.prt   ·   솔리드 없음 / SUPPRESS.prt   ·   억제
+STATUS 최상위 ASSY 및 하위 PRT 4종 · 복사·갱신 2개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS nested
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt
+STATUS 최상위 ASSY 및 하위 PRT 1종 · 복사·갱신 0개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS limited
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX.prt   ·   참조 확인 중
+TREE 시험 ASSY.PRT  ·  확인 필요 / BOX.prt   ·   참조 확인 실패
+STATUS 조립품 및 하위 PRT 로드 · [_open_call L228] simulated child load error · 오류 기록 · <test-dir>/모듈 A/시험 ASSY_i/Module.log
+PASS failure
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt
+STATUS 최상위 ASSY 및 하위 PRT 1종 · 복사·갱신 0개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS nooptions
+START NX Module 5.3.5 STA=STA
+DROP TreeView registered=1
+TREE 시험 ASSY.PRT  ·  NX 대기
+TREE 시험 ASSY.PRT / BOX   BOX.prt
+STATUS 최상위 ASSY 및 하위 PRT 1종 · 복사·갱신 0개 · 누락 0개  ·  부품 1 / 1  ·  원본 미리보기 없이 선택 가능  ·  주의 사항은 실행 기록 확인
+PASS noenv
