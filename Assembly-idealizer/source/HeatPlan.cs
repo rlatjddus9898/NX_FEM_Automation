@@ -104,19 +104,19 @@ namespace AssyIdealizer
         }
 
         /// <summary>
-        /// Time and power for the whole analysis. A table is linear between its points, so each step becomes a short
-        /// ramp around the switching time. That keeps the energy of every period.
+        /// Time and power for the whole analysis. A table is linear between its points. For 200-300 the power is off
+        /// until 199.9, on from 200 to 300 and off from 301.
         /// </summary>
         public List<double[]> Table(HeatSource source)
         {
             double end = Period * Cycles;
             var intervals = source.Intervals(Period);
-            var changes = new List<double[]>(); // time, power before, power after
+            var changes = new List<double[]>(); // time, power before, power after, 1 at the start of an interval
             for (int cycle = 0; cycle < Cycles; cycle++)
                 foreach (double[] i in intervals)
                 {
-                    changes.Add(new[] { cycle * Period + i[0], source.Off, source.On });
-                    changes.Add(new[] { cycle * Period + i[1], source.On, source.Off });
+                    changes.Add(new[] { cycle * Period + i[0], source.Off, source.On, 1 });
+                    changes.Add(new[] { cycle * Period + i[1], source.On, source.Off, 0 });
                 }
             // On until the end of a period and again from its start is no change.
             var steps = changes.GroupBy(c => c[0]).OrderBy(g => g.Key).Where(g => g.Count() == 1 && g.Key > 0 && g.Key < end).Select(g => g.First()).ToList();
@@ -126,12 +126,13 @@ namespace AssyIdealizer
                 shortest = Math.Min(shortest, time - last);
                 last = time;
             }
-            double half = Math.Min(1, shortest / 10) / 2;
+            // Shorter for intervals of less than 2 s, so that the points stay in order.
+            double rise = Math.Min(0.1, shortest / 10), fall = Math.Min(1, shortest / 2);
             var points = new List<double[]> { new[] { 0, source.At(0, Period) } };
             foreach (double[] step in steps)
             {
-                points.Add(new[] { step[0] - half, step[1] });
-                points.Add(new[] { step[0] + half, step[2] });
+                points.Add(new[] { Math.Round(step[3] == 1 ? step[0] - rise : step[0], 6), step[1] });
+                points.Add(new[] { Math.Round(step[3] == 1 ? step[0] : step[0] + fall, 6), step[2] });
             }
             points.Add(new[] { end, points[points.Count - 1][1] });
             return points;

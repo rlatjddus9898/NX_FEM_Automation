@@ -378,13 +378,20 @@ class AssemblyRun(unittest.TestCase):
         first, second, steady = sim['loads']
         self.assertEqual([load['low'] for load in sim['loads']], [[0, 0, 0], [100, 0, 0], [0, 0, 2]])
         self.assertEqual(self.rows(first), ('Heat Load', [['time', 'Time', 'Second']], [['heat load', 'Power', 'Watt']],
-                                            [(0, 1), (1999.5, 1), (2000.5, 10), (2399.5, 10), (2400.5, 1), (5000, 1)]))
-        self.assertEqual(self.rows(second)[3], [(0, 6), (999.5, 6), (1000.5, 0), (3999.5, 0), (4000.5, 6), (5000, 6)])
+                                            [(0, 1), (1999.9, 1), (2000, 10), (2400, 10), (2401, 1), (5000, 1)]))
+        self.assertEqual(self.rows(second)[3], [(0, 6), (1000, 6), (1001, 0), (3999.9, 0), (4000, 6), (5000, 6)])
         self.assertEqual(steady['value'][1][1], 'Watt')
         self.assertAlmostEqual(float(steady['value'][1][0])*steady['count'], 3)
         # The next run replaces the loads, over several periods and as steady values.
         run, sim = self.heat(('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
-        self.assertEqual([t for t, _ in self.rows(sim['loads'][0])[3]], [0, 999.5, 1000.5, 3999.5, 4000.5, 5999.5, 6000.5, 8999.5, 9000.5, 10000])
+        self.assertEqual([t for t, _ in self.rows(sim['loads'][0])[3]], [0, 1000, 1001, 3999.9, 4000, 6000, 6001, 8999.9, 9000, 10000])
+        # The points of one window, a gap of one second, and a window that ends with the period.
+        for times, points in (('200-300', [(0, 0), (199.9, 0), (200, 100), (300, 100), (301, 0), (5000, 0)]),
+                              ('10-11, 12-20', [(0, 0), (9.9, 0), (10, 100), (11, 100), (11.5, 0), (11.9, 0), (12, 100), (20, 100), (20.5, 0), (5000, 0)])):
+            run, sim = self.heat(('plate #1', 'plate_i.fem', 100, 0, times))
+            self.assertEqual(self.rows(sim['loads'][0])[3], points)
+        run, sim = self.heat(('plate #1', 'plate_i.fem', 100, 0, '4000-5000'), Cycles=2)
+        self.assertEqual([t for t, _ in self.rows(sim['loads'][0])[3]], [0, 3999.9, 4000, 5000, 5001, 8999.9, 9000, 10000])
         for mode, power in (('average', 1.72), ('peak', 10)):
             run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, '2000-2400'), Mode=mode)
             load, = sim['loads']
