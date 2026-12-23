@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 namespace AssyIdealizer
 {
-    /// <summary>Left: assembly tree with the FEM of every placement. Right: the same placements in 3D.</summary>
+    /// <summary>Left: the tree of the AFM, equal FEMs packed as in NX ("x7"). Right: the same placements in 3D.</summary>
     class AfmWindow : Form
     {
         static readonly Color Muted = Color.FromArgb(94, 110, 128), Danger = Color.FromArgb(178, 44, 44);
@@ -28,7 +28,7 @@ namespace AssyIdealizer
             AutoScaleDimensions = new SizeF(96, 96);
             ClientSize = new Size(1180, 740);
             MinimumSize = new Size(900, 480);
-            StartPosition = FormStartPosition.CenterParent;
+            StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             const AnchorStyles Left = AnchorStyles.Left, Top = AnchorStyles.Top, Right = AnchorStyles.Right, Bottom = AnchorStyles.Bottom;
 
@@ -47,13 +47,13 @@ namespace AssyIdealizer
                 button.Click += (o, e) => view.Look(look.Item2, look.Item3);
                 x += 60;
             }
-            var lines = Add(new CheckBox { Text = "메시 선", Bounds = new Rectangle(620, 16, 78, 24) });
+            var lines = Add(new CheckBox { Text = "메시 선", Checked = view.MeshLines, Bounds = new Rectangle(620, 16, 78, 24) });
             lines.CheckedChanged += (o, e) => { view.MeshLines = lines.Checked; view.Invalidate(); };
             partColors = Add(new CheckBox { Text = "부품별 색", Bounds = new Rectangle(704, 16, 90, 24) });
             partColors.CheckedChanged += (o, e) => { view.PartColors = partColors.Checked; Swatches(); view.Invalidate(); };
-            Add(new Label { Text = "분해", Bounds = new Rectangle(806, 19, 36, 20) });
-            var explode = Add(new TrackBar { Bounds = new Rectangle(842, 12, 180, 34), AutoSize = false, Maximum = 100, TickStyle = TickStyle.None });
-            explode.ValueChanged += (o, e) => view.Explode = explode.Value / 50.0;
+            Add(new Label { Text = "수직 분해", Bounds = new Rectangle(800, 19, 62, 20) });
+            var explode = Add(new TrackBar { Bounds = new Rectangle(862, 12, 180, 34), AutoSize = false, Maximum = 100, TickStyle = TickStyle.None });
+            explode.ValueChanged += (o, e) => view.Explode = explode.Value / 25.0;
 
             Fill();
             tree.AfterCheck += Checked;
@@ -68,25 +68,62 @@ namespace AssyIdealizer
             return control;
         }
 
+        /// <summary>Placements of the same FEM, or of the same part that is not in the AFM.</summary>
+        class Pack { }
+
         void Fill()
         {
             Swatches();
-            var root = tree.Nodes.Add("", model.Afm, "", "");
-            root.Checked = true;
-            var byId = new Dictionary<int, TreeNode> { { 0, root } };
-            foreach (Place place in model.Places)
+            TreeNode root = AddNode(tree.Nodes, model.Afm, "");
+            AddPacks(root, model.Places.Where(p => p.Mapped), p => p.Fem);
+            root.Expand();
+            var left = model.Places.Where(p => p.Missing || p.State == "억제").ToList();
+            if (left.Count > 0)
             {
-                string text = place.Name + (place.Mapped ? "  →  " + place.Fem : place.State == "하위 조립품" ? "" : "  (" + place.State + ")");
-                string image = place.Shape == null ? "" : place.Fem;
-                TreeNode node = byId[place.Parent].Nodes.Add("", text, image, image);
-                node.Tag = place;
-                node.Checked = true;
-                node.ToolTipText = place.Part + (place.Mapped ? "\n" + place.Fem : "") + (place.State == "" ? "" : "\n" + place.State);
-                node.ForeColor = place.Missing || place.State == "형상 없음" ? Danger : place.State == "억제" ? Muted : tree.ForeColor;
-                byId[place.Id] = nodes[place] = node;
+                TreeNode outside = AddNode(tree.Nodes, "AFM에 없는 부품", "");
+                AddPacks(outside, left, p => (p.Part == "" ? p.Name : p.Part) + "  (" + p.State + ")");
+                outside.Expand();
             }
-            root.ExpandAll();
             root.EnsureVisible();
+        }
+
+        void AddPacks(TreeNode parent, IEnumerable<Place> places, Func<Place, string> title)
+        {
+            foreach (var pack in places.GroupBy(title, StringComparer.OrdinalIgnoreCase))
+            {
+                Place first = pack.First();
+                string image = first.Shape == null ? "" : first.Fem;
+                int count = pack.Count();
+                TreeNode node = AddNode(parent.Nodes, count == 1 ? pack.Key : pack.Key + "  x" + count, image);
+                node.ForeColor = first.Missing || first.State == "형상 없음" ? Danger : first.State == "억제" ? Muted : tree.ForeColor;
+                if (count == 1)
+                {
+                    Bind(node, first);
+                    continue;
+                }
+                node.Tag = new Pack();
+                node.ToolTipText = first.Part;
+                foreach (Place place in pack)
+                {
+                    TreeNode single = AddNode(node.Nodes, model.Location(place), image);
+                    single.ForeColor = node.ForeColor;
+                    Bind(single, place);
+                }
+            }
+        }
+
+        static TreeNode AddNode(TreeNodeCollection nodes, string text, string image)
+        {
+            TreeNode node = nodes.Add("", text, image, image);
+            node.Checked = true;
+            return node;
+        }
+
+        void Bind(TreeNode node, Place place)
+        {
+            node.Tag = place;
+            node.ToolTipText = model.Location(place) + (place.State == "" ? "" : "\n" + place.State);
+            nodes[place] = node;
         }
 
         void Swatches()
@@ -127,8 +164,9 @@ namespace AssyIdealizer
             foreach (TreeNode node in Below(e.Node))
             {
                 node.Checked = e.Node.Checked;
-                if (node.Tag != null)
-                    ((Place)node.Tag).Visible = e.Node.Checked;
+                var place = node.Tag as Place;
+                if (place != null)
+                    place.Visible = e.Node.Checked;
             }
             changing = false;
             view.Invalidate();
@@ -137,24 +175,28 @@ namespace AssyIdealizer
         void Pick(Place place)
         {
             changing = true;
-            tree.SelectedNode = place == null ? null : nodes[place];
+            // A packed node stays packed. Once it is open, the single placement is selected.
+            TreeNode node = place == null ? null : nodes[place];
+            tree.SelectedNode = node != null && node.Parent.Tag is Pack && !node.Parent.IsExpanded ? node.Parent : node;
             changing = false;
             Choose(tree.SelectedNode);
         }
 
-        /// <summary>Highlights the placements below a tree node. The top node and an empty spot clear the highlight.</summary>
+        /// <summary>Highlights the placements of a tree node. The top nodes and an empty spot clear the highlight.</summary>
         void Choose(TreeNode node)
         {
-            var place = node == null ? null : (Place)node.Tag;
-            view.Selected = new HashSet<Place>(place == null ? new Place[0] : Below(node).Select(n => (Place)n.Tag).Where(p => p.Shape != null));
-            if (place == null)
+            var places = node == null || node.Tag == null ? new List<Place>() : Below(node).Select(n => n.Tag).OfType<Place>().ToList();
+            view.Selected = new HashSet<Place>(places.Where(p => p.Shape != null));
+            if (places.Count == 0)
                 chosen.Text = "부품을 누르면 강조합니다. 체크를 끄면 숨깁니다. 색은 FEM 메시에 넣은 CAD 색입니다.";
-            else if (!place.Mapped)
-                chosen.Text = place.Name + "\n" + (place.State == "하위 조립품" ? "하위 조립품, FEM 배치 " + Below(node).Count(n => ((Place)n.Tag).Mapped) + "개" : place.State);
             else
-                chosen.Text = place.Part + "  →  " + place.Fem + "\n같은 FEM 배치 " +
-                              model.Places.Count(p => StringComparer.OrdinalIgnoreCase.Equals(p.Fem, place.Fem)) + "개" +
-                              (place.Center == null ? "\n" + place.State : "\n중심 " + String.Join(", ", place.Center.Select(v => v.ToString("0.0"))) + " mm");
+            {
+                Place place = places[0];
+                chosen.Text = place.Part + (place.Mapped ? "  →  " + place.Fem : "") + "\n" +
+                              (places.Count > 1 ? "배치 " + places.Count + "개" : model.Location(place)) +
+                              (place.State != "" ? "\n" + place.State : places.Count > 1 ? "" :
+                               "\n중심 " + String.Join(", ", place.Center.Select(v => v.ToString("0.0"))) + " mm");
+            }
             view.Invalidate();
         }
     }

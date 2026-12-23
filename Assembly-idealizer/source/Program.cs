@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
 
 namespace AssyIdealizer
 {

@@ -28,7 +28,7 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화·FEM·AFM 1.3.0";
+            Text = "조립품 일괄 이상화·FEM·AFM 1.3.1";
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
@@ -268,6 +268,9 @@ namespace AssyIdealizer
                 Say((good ? "완료. " : status == "stopped" ? "" : status == "error" ? "실패. " : "확인 필요. ") + engine.Result.message + FollowUpText(), !good);
             }
             RefreshState();
+            // Without view data the summary above already says why.
+            if (engine.Afm != "" && AfmModel.Exists(ResultFolder()))
+                ShowAfm();
         }
 
         string FollowUpText()
@@ -319,7 +322,13 @@ namespace AssyIdealizer
             string folder = engine != null && engine.Afm != "" ? ResultFolder() : AskFolder("AFM이 있는 결과 폴더 선택");
             if (folder == null)
                 return;
-            try { new AfmWindow(AfmModel.Read(folder)).Show(this); }
+            // Not owned by this window, so either one can be brought to the front.
+            try
+            {
+                var window = new AfmWindow(AfmModel.Read(folder));
+                window.Show();
+                window.Activate();
+            }
             catch (Exception ex)
             {
                 if (!(ex is IOException || ex is UnauthorizedAccessException || ex is FormatException))

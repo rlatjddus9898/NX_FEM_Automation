@@ -68,10 +68,17 @@ namespace AssyIdealizer
         public string Afm;
         public readonly List<Place> Places = new List<Place>();
 
-        public static AfmModel Read(string folder)
+        static string List(string folder)
         {
             string views = Path.Combine(folder, FolderName);
-            string list = Directory.Exists(views) ? Directory.GetFiles(views, "*.afm.tsv").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() : null;
+            return Directory.Exists(views) ? Directory.GetFiles(views, "*.afm.tsv").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault() : null;
+        }
+
+        public static bool Exists(string folder) { return List(folder) != null; }
+
+        public static AfmModel Read(string folder)
+        {
+            string views = Path.Combine(folder, FolderName), list = List(folder);
             if (list == null)
                 throw new FileNotFoundException("이 폴더에는 AFM 3D 보기 정보가 없습니다. 1.3.0 이상에서 AFM을 만든 결과 폴더를 고르세요. " + folder);
             var model = new AfmModel { Afm = Path.GetFileNameWithoutExtension(list) };
@@ -101,6 +108,19 @@ namespace AssyIdealizer
                 place.Center = place.World((shape.Low[0] + shape.High[0]) / 2, (shape.Low[1] + shape.High[1]) / 2, (shape.Low[2] + shape.High[2]) / 2);
             }
             return model;
+        }
+
+        /// <summary>Where the component is in the CAD assembly, such as "PCB_ASSY / FPGA".</summary>
+        public string Location(Place place)
+        {
+            string text = place.Name;
+            // Every parent was written before its children, and the number is the line.
+            while (place.Parent > 0)
+            {
+                place = Places[place.Parent - 1];
+                text = place.Name + " / " + text;
+            }
+            return text;
         }
 
         public string Summary

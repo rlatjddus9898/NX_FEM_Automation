@@ -20,8 +20,8 @@ namespace AssyIdealizer
 
         readonly AfmModel model;
         readonly Font small = new Font("Malgun Gothic", 8.5f);
-        double explode, yaw, elevation, zoom = 1, offsetX, offsetY, radius = 1;
-        readonly double[] center = new double[3], middle = new double[3];
+        double middle, explode, yaw, elevation, zoom = 1, offsetX, offsetY, radius = 1;
+        readonly double[] center = new double[3];
         bool moving, dragged;
         Point start;
         MouseButtons button;
@@ -29,8 +29,8 @@ namespace AssyIdealizer
         int[] pixels, owners;
         int bufferWidth, bufferSamples;
 
-        public bool MeshLines, PartColors;
-        /// <summary>0 is the real position. 1 moves every part by its distance from the middle.</summary>
+        public bool MeshLines = true, PartColors;
+        /// <summary>0 is the real position. Larger values move the parts apart along the AFM's Z axis only.</summary>
         public double Explode
         {
             get { return explode; }
@@ -123,7 +123,7 @@ namespace AssyIdealizer
                                              (corner & 4) == 0 ? s.Low[2] : s.High[2]);
                     for (int i = 0; i < 3; i++)
                     {
-                        double v = p[i] + (place.Center[i] - middle[i]) * spread;
+                        double v = p[i] + (i == 2 ? (place.Center[2] - middle) * spread : 0);
                         low[i] = Math.Min(low[i], v);
                         high[i] = Math.Max(high[i], v);
                     }
@@ -134,10 +134,10 @@ namespace AssyIdealizer
             for (int i = 0; i < 3; i++)
             {
                 center[i] = (low[i] + high[i]) / 2;
-                if (spread == 0)
-                    middle[i] = center[i];
                 sum += (high[i] - low[i]) * (high[i] - low[i]);
             }
+            if (spread == 0)
+                middle = center[2];
             radius = Math.Max(1e-5, Math.Sqrt(sum) / 2);
             offsetX = offsetY = 0;
             zoom = 1;
@@ -204,9 +204,9 @@ namespace AssyIdealizer
                     double x = m[column], y = m[4 + column], z = m[8 + column];
                     if (column == 3)
                     {
-                        x += (place.Center[0] - middle[0]) * Explode - center[0];
-                        y += (place.Center[1] - middle[1]) * Explode - center[1];
-                        z += (place.Center[2] - middle[2]) * Explode - center[2];
+                        x -= center[0];
+                        y -= center[1];
+                        z += (place.Center[2] - middle) * Explode - center[2];
                     }
                     double a = sy * x - cy * y;
                     t[column] = (cy * x + sy * y) * s + (column == 3 ? ox : 0);
