@@ -19,7 +19,7 @@ NX Open Journal : 복사(Radiation) Enclosure 용 그룹 만들기
   1. 재료 안: 그 면 바로 앞의 점이 3D 요소 안이다 - Surface Coating 쉘의 솔리드 쪽 면,
      다른 솔리드와 맞닿은 면. 어느 그룹에도 넣지 않는다.
   2. 맞닿음: 법선 방향 광선이 contact_gap(mm) 안에서 다른 면에 닿는다. 넣지 않는다.
-  2b. 설계 접촉: 구조 설계(.prt)에서 두 부품이 맞닿은 면 (nx_bolt_scan.py 가 찾아
+  2b. 설계 접촉: 구조 설계(.prt)에서 두 부품이 맞닿은 면 (nx_boltscan.py 가 찾아
      nx_bolt_scan_contacts.csv 에 씀) 을 향한 면. 맞닿은 면은 view factor 가 생기지 않고
      복사 열교환도 없다. 넣지 않는다. 요소가 접촉면과 나란하고, 중심이 접촉 영역 안이고,
      그 부품 두께 안(중립면)에 있고, 접촉면 쪽을 보며, 그 사이에 다른 요소가 없을 때.
@@ -63,9 +63,9 @@ NX Open Journal : 복사(Radiation) Enclosure 용 그룹 만들기
 
 쓰는 법
 -------
-.sim 을 열고 File -> Execute -> NX Open... -> journals/nx_radiation_groups.py.
+.sim 을 열고 File -> Execute -> NX Open... -> journal/nx_radiation_groups.py.
 nx_create_couplings.py 가 같은 폴더에 있어야 합니다 (요소 · 그룹 함수를 같이 씁니다).
-설계 접촉을 빼려면 (design_contacts, 기본 켬) nx_bolt_scan.py 도 같은 폴더에 두시고,
+설계 접촉을 빼려면 (design_contacts, 기본 켬) nx_boltscan.py 도 같은 폴더에 두시고,
 구조 설계 어셈블리(.prt)를 형상까지 로드해 두세요 (Thermal Coupling 과 같음).
 설정은 config/radiation_groups.json. Ctrl+Z 한 번으로 되돌립니다.
 """
@@ -290,11 +290,11 @@ DEFAULTS = {
     "contact_near_report": 10.0,
     # 구조 설계에서 맞닿은 부품 면(nx_bolt_scan_contacts.csv)을 향한 요소 면을 뺀다.
     "design_contacts": True,
-    # 먼저 nx_bolt_scan.py 를 돌려 접촉면을 새로 찾는다. false 면 있는 파일을 쓴다.
+    # 먼저 nx_boltscan.py 를 돌려 접촉면을 새로 찾는다. false 면 있는 파일을 쓴다.
     "run_scan": True,
     # 스캔 보고서를 창에 띄우지 않고 요점만 (전체는 nx_bolt_scan_report.txt).
     "quiet_scan": True,
-    # nx_bolt_scan.py 경로 (비우면 이 저널과 같은 폴더)
+    # nx_boltscan.py 경로 (비우면 이 저널과 같은 폴더)
     "scan_path": "",
     # 접촉면 파일 경로 (비우면 조인트 목록과 같은 곳들에서 가장 최근 것)
     "contacts_path": "",
@@ -1252,7 +1252,7 @@ def box_of(points):
 
 
 # --------------------------------------------------------------------------
-# 설계 접촉면 (nx_bolt_scan.py 가 쓴 nx_bolt_scan_contacts.csv)
+# 설계 접촉면 (nx_boltscan.py 가 쓴 nx_bolt_scan_contacts.csv)
 # --------------------------------------------------------------------------
 CONTACTS_FILENAME = "nx_bolt_scan_contacts.csv"
 
@@ -1309,7 +1309,7 @@ def design_shape(config, log):
     module = SCAN_MODULE.get("module")
     if module is None or not hasattr(module, "design_triangles"):
         return None, ("볼트 스캔을 돌리지 않음 (run_scan · design_contacts)"
-                      if module is None else "nx_bolt_scan.py 가 3.20 이전 - 같은 버전으로")
+                      if module is None else "nx_boltscan.py 가 3.20 이전 - 같은 버전으로")
     items = [item for item in (getattr(module, "LAST_RUN", None) or {}).get("items") or []
              if item.get("category") != "superseded" and item.get("bodies")]
     if ("%s" % config.get("design_space_parts", "all")).lower() != "all":
@@ -1372,11 +1372,11 @@ def design_shape(config, log):
 
 
 def run_scan(helpers, config, log):
-    """nx_bolt_scan.py 를 이 자리에서 돌려 설계 접촉면을 새로 찾는다. 성공하면 True."""
+    """nx_boltscan.py 를 이 자리에서 돌려 설계 접촉면을 새로 찾는다. 성공하면 True."""
     SCAN_MODULE["module"] = None
     path = helpers.find_scan(config)
     if path is None:
-        log.w("  [주의] nx_bolt_scan.py 를 찾지 못해 설계 접촉을 빼지 않습니다. 이 저널과")
+        log.w("  [주의] nx_boltscan.py 를 찾지 못해 설계 접촉을 빼지 않습니다. 이 저널과")
         log.w("         같은 폴더에 두시거나 config/%s 의 scan_path 에 경로를 적어"
               " 주세요." % CONFIG_FILENAME)
         return False
@@ -1417,7 +1417,7 @@ def run_scan(helpers, config, log):
 
 
 def accepts_quiet(function):
-    """스캔의 main 이 quiet 를 받는가 (예전 nx_bolt_scan.py 는 못 받는다)."""
+    """스캔의 main 이 quiet 를 받는가 (예전 nx_boltscan.py 는 못 받는다)."""
     try:
         import inspect
         return "quiet" in inspect.signature(function).parameters

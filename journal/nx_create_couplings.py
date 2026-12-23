@@ -4,7 +4,7 @@ NX Open Journal : 조인트 목록으로 Group 과 Thermal Coupling 만들기
 
 무엇을 하는가
 -------------
-nx_bolt_scan.py 가 만든 nx_bolt_scan_joints.csv 를 읽어서, .sim 에
+nx_boltscan.py 가 만든 nx_bolt_scan_joints.csv 를 읽어서, .sim 에
   - 접촉면마다 Group 두 개 (Primary / Secondary)
   - 그 둘을 잇는 Thermal Coupling 하나
 를 만듭니다.
@@ -36,7 +36,7 @@ config/create_couplings.json 에서 "dry_run": false 로 바꾸면 실제로 만
 
 사용법
 ------
-1. nx_bolt_scan.py 를 먼저 돌려 nx_bolt_scan_joints.csv 를 만든다.
+1. nx_boltscan.py 를 먼저 돌려 nx_bolt_scan_joints.csv 를 만든다.
 2. .sim 을 연다.
 3. File -> Execute -> NX Open... 으로 이 파일을 실행한다.
 4. 출력을 확인하고, 괜찮으면 dry_run 을 꺼서 다시 실행한다.
@@ -154,11 +154,11 @@ DEFAULTS = {
     # "#번호" · 버전 꼬리를 떼고 글자가 들어간 첫 단어만 (DCDC_Converter_2850_G#32 -> DCDC).
     # false 면 FEM 이름 전체 (#번호만 뗌).
     "short_names": True,
-    # true 면 먼저 nx_bolt_scan.py 를 실행해 조인트 목록을 새로 만들고 그것으로
+    # true 면 먼저 nx_boltscan.py 를 실행해 조인트 목록을 새로 만들고 그것으로
     # 만듭니다 (이 저널 하나로 끝). 스캔이 실패하면 예전 목록으로 만들지 않고 멈춥니다.
     # false 면 이미 있는 조인트 목록(nx_bolt_scan_joints.csv)을 씁니다.
     "run_scan": True,
-    # nx_bolt_scan.py 경로. 비우면 이 저널과 같은 폴더에서 찾습니다.
+    # nx_boltscan.py 경로. 비우면 이 저널과 같은 폴더에서 찾습니다.
     "scan_path": "",
     # 짝 그룹(Primary/Secondary)은 볼트 축 방향으로 봐서 **서로 겹치는 요소만**.
     # 한쪽이 비게 되면 거르지 않고 알립니다.
@@ -570,7 +570,7 @@ def joints_directories(part, session=None):
     """
     조인트 목록(nx_bolt_scan_joints.csv)을 찾을 폴더들.
 
-    nx_bolt_scan.py 는 결과를 **설정의 output_dir -> 스캔 저널 폴더 -> 설계
+    nx_boltscan.py 는 결과를 **설정의 output_dir -> 스캔 저널 폴더 -> 설계
     .prt 폴더** 에 쓴다. 이 저널과 폴더가 다를 수 있으므로 그곳들을 다 본다:
     .sim 폴더, 이 저널 폴더와 ../config, bolt_scan.json 의 output_dir,
     세션에 열린 part(설계 .prt 등) 의 폴더, 현재 폴더.
@@ -606,11 +606,11 @@ def joints_directories(part, session=None):
     return unique
 
 
-SCAN_FILENAME = "nx_bolt_scan.py"
+SCAN_FILENAME = "nx_boltscan.py"
 
 
 def find_scan(config):
-    """nx_bolt_scan.py 의 경로. 설정의 scan_path, 없으면 이 저널과 같은 폴더."""
+    """nx_boltscan.py 의 경로. 설정의 scan_path, 없으면 이 저널과 같은 폴더."""
     candidates = []
     if config.get("scan_path"):
         candidates.append("%s" % config["scan_path"])
@@ -627,7 +627,7 @@ def find_scan(config):
 
 def run_bolt_scan(config, log):
     """
-    nx_bolt_scan.py 를 이 자리에서 실행해 조인트 목록을 새로 만든다.
+    nx_boltscan.py 를 이 자리에서 실행해 조인트 목록을 새로 만든다.
     성공하면 True. 볼트 스캔의 결과([요약] 포함)도 같은 창에 나온다.
     """
     path = find_scan(config)
@@ -673,7 +673,7 @@ def load_footprints(log):
     path = LAST_JOINTS.get("path") or ""
     faces = os.path.join(os.path.dirname(path), FACES_FILENAME) if path else ""
     if not faces or not os.path.isfile(faces):
-        return None, "파일 없음 (nx_bolt_scan.py 를 새로 받아 주세요)"
+        return None, "파일 없음 (nx_boltscan.py 를 새로 받아 주세요)"
     if os.path.getmtime(faces) < os.path.getmtime(path) - 120.0:
         return None, "조인트 목록보다 오래됨 - 안 씀"
     result = {}
@@ -730,7 +730,7 @@ def load_bond_patches(log):
     path = LAST_JOINTS.get("path") or ""
     contacts = os.path.join(os.path.dirname(path), CONTACTS_FILENAME) if path else ""
     if not contacts or not os.path.isfile(contacts):
-        return {}, "%s 없음 (nx_bolt_scan.py 를 새로 받아 주세요)" % CONTACTS_FILENAME
+        return {}, "%s 없음 (nx_boltscan.py 를 새로 받아 주세요)" % CONTACTS_FILENAME
     if os.path.getmtime(contacts) < os.path.getmtime(path) - 120.0:
         return {}, "%s 가 조인트 목록보다 오래됨 - 안 씀" % CONTACTS_FILENAME
     result = {}
@@ -1112,7 +1112,7 @@ def touches_outline(item, grid):
 
 def load_joints(part, log, config=None, fresh_since=None):
     """
-    nx_bolt_scan.py 가 만든 조인트 목록을 읽는다.
+    nx_boltscan.py 가 만든 조인트 목록을 읽는다.
 
     여러 곳에 있으면 **가장 최근에 만든 것**을 쓰고 그렇다고 알린다.
     못 찾으면 어디를 찾아봤는지 보여 준다. fresh_since 를 주면 그 시각
@@ -1175,8 +1175,8 @@ def load_joints(part, log, config=None, fresh_since=None):
     log.w("  [오류] %s 를 찾지 못했습니다. 찾아본 폴더:" % JOINTS_FILENAME)
     for directory in directories:
         log.w("           %s" % directory)
-    log.w("         처음이면 nx_bolt_scan.py 를 먼저 실행해 주세요. 실행했다면")
-    log.w("         nx_bolt_scan.py 가 [결과 파일] 에 '저장 : ...joints.csv' 로 알려 준")
+    log.w("         처음이면 nx_boltscan.py 를 먼저 실행해 주세요. 실행했다면")
+    log.w("         nx_boltscan.py 가 [결과 파일] 에 '저장 : ...joints.csv' 로 알려 준")
     log.w("         폴더를 config/create_couplings.json 의 joints_path 에 적어 주시거나,")
     log.w("         그 파일을 위 폴더 중 하나(.sim 폴더나 이 저널 폴더)로 옮겨 주세요.")
     return []
