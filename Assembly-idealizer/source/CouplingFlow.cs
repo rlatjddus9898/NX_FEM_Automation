@@ -28,7 +28,7 @@ namespace AssyIdealizer
     // Thermal couplings on the AFM. The journals are Thermo-coupling's, embedded without changes. FEMs and AFM are never touched here.
     public partial class Engine
     {
-        static readonly string[] CouplingFiles = { "nx_create_couplings.py", "nx_boltscan.py", "create_couplings.json", "bolt_scan.json" };
+        static readonly string[] CouplingFiles = { "nx_create_couplings.py", "nx_boltscan.py", "create_couplings.json", "bolt_scan.json", "SimCommon.py" };
 
         static string NewFile(string folder, string stem, string extension)
         {
@@ -59,17 +59,7 @@ namespace AssyIdealizer
             string note;
             try
             {
-                string output = Launch(settings.Runner, journal, () => {
-                    string stage = ReadShared(At("coupling.stage"));
-                    return new Progress { overall = "열 커플링", file = Path.GetFileName(sim), stage = stage == "" ? "NX 시작" : stage, percentage = "" };
-                });
-                if (File.Exists(At("coupling.error")))
-                    throw new Exception("열 커플링 실패. " + File.ReadAllText(At("coupling.error"), Encoding.UTF8));
-                if (!File.Exists(At("coupling.ok")))
-                {
-                    CheckStop();
-                    throw new Exception("NX가 열 커플링 저널을 끝내지 못했습니다.\n" + output.Trim());
-                }
+                RunSimJournal("coupling", "열 커플링", journal, sim, settings.Runner);
                 note = File.ReadAllText(At("coupling.ok"), Encoding.UTF8);
                 found = Coupling.Read(At("coupling.tsv"));
             }

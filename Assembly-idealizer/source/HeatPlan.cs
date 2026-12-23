@@ -1,0 +1,151 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace AssyIdealizer
+{
+    /// <summary>Heat of one placement. OnTimes such as "2000-2400, 3000-3500" lie within one period. Empty means always on.</summary>
+    public class HeatSource
+    {
+        public string Location { get; set; }
+        public string Fem { get; set; }
+        public double On { get; set; }
+        public double Off { get; set; }
+        public string OnTimes { get; set; }
+
+        /// <summary>Start and end in seconds, sorted.</summary>
+        public List<double[]> Intervals(double period)
+        {
+            var list = new List<double[]>();
+            if (String.IsNullOrWhiteSpace(OnTimes))
+                return new List<double[]> { new[] { 0, period } };
+            foreach (string part in OnTimes.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.Trim() == "")
+                    continue;
+                string[] ends = part.Split('-', '~');
+                double from, to;
+                if (ends.Length != 2 || !Read(ends[0], out from) || !Read(ends[1], out to))
+                    throw new Exception("켜지는 구간은 2000-2400처럼 입력하세요. 여러 구간은 쉼표로 나눕니다. \"" + part.Trim() + "\"");
+                if (from < 0 || to > period || !(to > from))
+                    throw new Exception("켜지는 구간은 0~" + HeatPlan.Text(period) + " s 안에서 시작이 끝보다 작아야 합니다. 주기를 넘어가면 두 구간으로 나누세요. \"" + part.Trim() + "\"");
+                list.Add(new[] { from, to });
+            }
+            if (list.Count == 0)
+                throw new Exception("켜지는 구간을 확인하세요. \"" + OnTimes + "\"");
+            list = list.OrderBy(i => i[0]).ToList();
+            for (int i = 1; i < list.Count; i++)
+                if (list[i][0] < list[i - 1][1])
+                    throw new Exception("켜지는 구간이 겹칩니다. \"" + OnTimes + "\"");
+            return list;
+        }
+
+        static bool Read(string text, out double value)
+        {
+            return Double.TryParse(text.Trim().TrimEnd('s', 'S').Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        }
+
+        public double Duty(double period) { return Intervals(period).Sum(i => i[1] - i[0]) / period; }
+        public double Average(double period) { return Off + (On - Off) * Duty(period); }
+        /// <summary>Power just after the time t of the period.</summary>
+        public double At(double t, double period) { return Intervals(period).Any(i => t >= i[0] && t < i[1]) ? On : Off; }
+    }
+
+    /// <summary>The heat table of one AFM. Saved as heat_loads.json beside it.</summary>
+    public class HeatPlan
+    {
+        public const string FileName = "heat_loads.json";
+        /// <summary>table: power over time. average: mean of one period. peak: always on.</summary>
+        public static readonly string[] Modes = { "table", "average", "peak" };
+        public double Period { get; set; }
+        public int Cycles { get; set; }
+        public string Mode { get; set; }
+        public List<HeatSource> Sources { get; set; }
+
+        public HeatPlan()
+        {
+            Period = 5000;
+            Cycles = 1;
+            Mode = Modes[0];
+            Sources = new List<HeatSource>();
+        }
+
+        public static string Text(double value) { return value.ToString("0.######", CultureInfo.InvariantCulture); }
+
+        public static HeatPlan Read(string file)
+        {
+            var plan = new JavaScriptSerializer().Deserialize<HeatPlan>(File.ReadAllText(file, Encoding.UTF8));
+            if (plan == null || plan.Sources == null)
+                throw new InvalidDataException("발열표가 아닙니다. " + file);
+            return plan;
+        }
+
+        public void Save(string file)
+        {
+            File.WriteAllText(file, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false));
+        }
+
+        public void Check()
+        {
+            if (!(Period > 0) || Double.IsInfinity(Period) || Cycles < 1 || !Modes.Contains(Mode))
+                throw new Exception("1주기와 반복 횟수를 0보다 크게 입력하세요.");
+            foreach (HeatSource s in Sources)
+            {
+                foreach (double w in new[] { s.On, s.Off })
+                    if (!(w >= 0) || Double.IsInfinity(w))
+                        throw new Exception("발열량은 0 이상으로 입력하세요. " + s.Location);
+                try { s.Intervals(Period); }
+                catch (Exception ex) { throw new Exception(s.Location + ": " + ex.Message); }
+            }
+        }
+
+        /// <summary>
+        /// Time and power for the whole analysis. A table is linear between its points, so each step becomes a short
+        /// ramp around the switching time. That keeps the energy of every period.
+        /// </summary>
+        public List<double[]> Table(HeatSource source)
+        {
+            double end = Period * Cycles;
+            var intervals = source.Intervals(Period);
+            var changes = new List<double[]>(); // time, power before, power after
+            for (int cycle = 0; cycle < Cycles; cycle++)
+                foreach (double[] i in intervals)
+                {
+                    changes.Add(new[] { cycle * Period + i[0], source.Off, source.On });
+                    changes.Add(new[] { cycle * Period + i[1], source.On, source.Off });
+                }
+            // On until the end of a period and again from its start is no change.
+            var steps = changes.GroupBy(c => c[0]).OrderBy(g => g.Key).Where(g => g.Count() == 1 && g.Key > 0 && g.Key < end).Select(g => g.First()).ToList();
+            double shortest = end, last = 0;
+            foreach (double time in steps.Select(s => s[0]).Concat(new[] { end }))
+            {
+                shortest = Math.Min(shortest, time - last);
+                last = time;
+            }
+            double half = Math.Min(1, shortest / 10) / 2;
+            var points = new List<double[]> { new[] { 0, source.At(0, Period) } };
+            foreach (double[] step in steps)
+            {
+                points.Add(new[] { step[0] - half, step[1] });
+                points.Add(new[] { step[0] + half, step[2] });
+            }
+            points.Add(new[] { end, points[points.Count - 1][1] });
+            return points;
+        }
+
+        /// <summary>Total power over one period, as time and power from there on.</summary>
+        public List<double[]> Total()
+        {
+            var times = new SortedSet<double> { 0 };
+            foreach (HeatSource s in Sources)
+                foreach (double t in s.Intervals(Period).SelectMany(i => i))
+                    if (t < Period)
+                        times.Add(t);
+            return times.Select(t => new[] { t, Sources.Sum(s => s.At(t, Period)) }).ToList();
+        }
+    }
+}

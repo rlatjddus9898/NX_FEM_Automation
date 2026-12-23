@@ -66,7 +66,7 @@ namespace AssyIdealizer
     class AfmModel
     {
         public const string FolderName = "afm_view";
-        public string Afm;
+        public string Afm, Folder;
         /// <summary>The components, then the couplings.</summary>
         public readonly List<Place> Places = new List<Place>();
         public readonly List<Coupling> Couplings = new List<Coupling>();
@@ -84,7 +84,7 @@ namespace AssyIdealizer
             string views = Path.Combine(folder, FolderName), list = List(folder);
             if (list == null)
                 throw new FileNotFoundException("이 폴더에는 AFM 3D 보기 정보가 없습니다. 1.3.0 이상에서 AFM을 만든 결과 폴더를 고르세요. " + folder);
-            var model = new AfmModel { Afm = Path.GetFileNameWithoutExtension(list) };
+            var model = new AfmModel { Afm = Path.GetFileNameWithoutExtension(list), Folder = folder };
             var shapes = new Dictionary<string, Shape>(StringComparer.OrdinalIgnoreCase);
             foreach (string line in File.ReadAllLines(list, Encoding.UTF8))
             {
@@ -133,6 +133,23 @@ namespace AssyIdealizer
             }
         }
 
+        /// <summary>Tells every placement apart, also equal parts with the same location text.</summary>
+        public string Key(Place place)
+        {
+            if (keys == null)
+            {
+                keys = new Dictionary<Place, string>();
+                foreach (var twins in Places.Where(p => p.Mapped).GroupBy(Location))
+                {
+                    int n = 0;
+                    foreach (Place p in twins)
+                        keys[p] = twins.Count() == 1 ? twins.Key : twins.Key + " #" + ++n;
+                }
+            }
+            return keys[place];
+        }
+        Dictionary<Place, string> keys;
+
         /// <summary>Where the component is in the CAD assembly, such as "PCB_ASSY / FPGA".</summary>
         public string Location(Place place)
         {
@@ -161,6 +178,22 @@ namespace AssyIdealizer
 
     static class PlaceMath
     {
+        /// <summary>Exact limits in AFM coordinates: low x, y, z, high x, y, z.</summary>
+        public static double[] Box(this Place p)
+        {
+            var box = new[] { 1e30, 1e30, 1e30, -1e30, -1e30, -1e30 };
+            foreach (var group in p.Shape.Groups)
+                for (int i = 0; i < group.Value.Length; i += 3)
+                {
+                    double[] w = p.World(group.Value[i], group.Value[i + 1], group.Value[i + 2]);
+                    for (int k = 0; k < 3; k++)
+                    {
+                        box[k] = Math.Min(box[k], w[k]);
+                        box[k + 3] = Math.Max(box[k + 3], w[k]);
+                    }
+                }
+            return box;
+        }
         public static void Take(this Place p, Shape s)
         {
             p.Shape = s;

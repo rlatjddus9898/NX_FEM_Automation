@@ -19,7 +19,7 @@ namespace AssyIdealizer
         readonly Label drop, runner, stage, summary;
         readonly NumericUpDown hole, blend, engraving, step, element;
         readonly CheckBox fasteners, fem, afm, coupling;
-        readonly Button browse, chooseRunner, start, stop, openResult, openLog, materials, view;
+        readonly Button browse, chooseRunner, start, stop, openResult, openLog, materials, view, heatLoads;
         readonly ProgressBar meter;
         readonly ListView list;
         string input;
@@ -28,7 +28,7 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화·FEM·AFM 1.4.0";
+            Text = "조립품 일괄 이상화·FEM·AFM 1.5.0";
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
@@ -91,13 +91,14 @@ namespace AssyIdealizer
             list.Columns.Add("이상화 PRT", 150);
             list.Columns.Add("FEM", 220);
             list.Columns.Add("내용", 200);
-            summary = Add(new Label { Bounds = new Rectangle(16, 566, 580, 78), AutoEllipsis = true, UseMnemonic = false,
+            summary = Add(new Label { Bounds = new Rectangle(16, 566, 456, 78), AutoEllipsis = true, UseMnemonic = false,
                                       Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom });
             openLog = AddButton("실행 기록", 608, 570, 112, 34, () => Open(engine.WorkDir));
             openResult = AddButton("결과 폴더", 732, 570, 112, 34, () => Open(ResultFolder()));
             materials = AddButton("FEM 재료 지정", 732, 610, 112, 34, ChooseMaterials);
-            view = AddButton("AFM 3D 보기", 608, 610, 112, 34, ShowAfm);
-            materials.Anchor = view.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+            view = AddButton("AFM 3D 보기", 608, 610, 112, 34, () => ShowAfm(false));
+            heatLoads = AddButton("소자 발열 입력", 484, 610, 112, 34, () => ShowAfm(true));
+            materials.Anchor = view.Anchor = heatLoads.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
             openLog.Anchor = openResult.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
 
             DragEnter += (o, e) => e.Effect = !running && Dropped(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
@@ -273,7 +274,7 @@ namespace AssyIdealizer
             RefreshState();
             // Without view data the summary above already says why.
             if (engine.Afm != "" && AfmModel.Exists(ResultFolder()))
-                ShowAfm();
+                ShowAfm(false);
         }
 
         string FollowUpText()
@@ -325,7 +326,7 @@ namespace AssyIdealizer
         }
 
         /// <summary>Shows the AFM of this run, or of an earlier result folder.</summary>
-        void ShowAfm()
+        void ShowAfm(bool heat)
         {
             string folder = engine != null && engine.Afm != "" ? ResultFolder() : AskFolder("AFM이 있는 결과 폴더 선택");
             if (folder == null)
@@ -333,9 +334,11 @@ namespace AssyIdealizer
             // Not owned by this window, so either one can be brought to the front.
             try
             {
-                var window = new AfmWindow(AfmModel.Read(folder));
+                var window = new AfmWindow(AfmModel.Read(folder), settings);
                 window.Show();
                 window.Activate();
+                if (heat)
+                    window.OpenHeat();
             }
             catch (Exception ex)
             {
@@ -366,7 +369,7 @@ namespace AssyIdealizer
             start.Enabled = !running && input != null;
             start.BackColor = start.Enabled ? Accent : Color.FromArgb(200, 210, 214);
             stop.Enabled = running;
-            materials.Enabled = view.Enabled = !running;
+            materials.Enabled = view.Enabled = heatLoads.Enabled = !running;
             openResult.Enabled = !running && ResultFolder() != null;
             openLog.Enabled = !running && engine != null && engine.WorkDir != null;
         }

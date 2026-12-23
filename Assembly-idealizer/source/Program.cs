@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.5.0.0")]
 
 namespace AssyIdealizer
 {
@@ -21,6 +21,8 @@ namespace AssyIdealizer
                 return RunConsole(args);
             if (args.Length > 0 && args[0] == "--materials")
                 return RunMaterials(args);
+            if (args.Length > 0 && args[0] == "--heat")
+                return RunHeat(args);
             try
             {
                 ShowWindow(args.Length > 0 ? args[0] : null);
@@ -132,6 +134,22 @@ namespace AssyIdealizer
                 foreach (var job in jobs)
                     Console.WriteLine((job.Applied ? "입력됨" : "실패") + "\t" + job.Fem + "\t" + job.Material.Name + "\t" + job.Error);
                 return jobs.All(j => j.Applied) ? 0 : 2;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+        }
+
+        // --heat <result folder> [--nx run_journal.exe]   uses heat_loads.json of that folder
+        static int RunHeat(string[] args)
+        {
+            try
+            {
+                string folder = args[1], runner = args.Length > 3 && args[2] == "--nx" ? Path.GetFullPath(args[3]) : Engine.FindRunner();
+                Console.WriteLine(new Engine().ApplyHeat(folder, HeatPlan.Read(Path.Combine(folder, HeatPlan.FileName)), runner));
+                return 0;
             }
             catch (Exception ex)
             {

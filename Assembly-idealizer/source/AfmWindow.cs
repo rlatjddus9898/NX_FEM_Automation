@@ -17,17 +17,20 @@ namespace AssyIdealizer
         readonly Label chosen;
         readonly CheckBox partColors;
         readonly Dictionary<Place, TreeNode> nodes = new Dictionary<Place, TreeNode>();
+        readonly Settings settings;
+        HeatWindow heat;
         bool changing;
 
-        public AfmWindow(AfmModel model)
+        public AfmWindow(AfmModel model, Settings settings)
         {
+            this.settings = settings;
             this.model = model;
             Text = "AFM 3D 보기 · " + model.Afm;
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
             ClientSize = new Size(1180, 740);
-            MinimumSize = new Size(900, 480);
+            MinimumSize = new Size(1196, 480);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             const AnchorStyles Left = AnchorStyles.Left, Top = AnchorStyles.Top, Right = AnchorStyles.Right, Bottom = AnchorStyles.Bottom;
@@ -55,10 +58,17 @@ namespace AssyIdealizer
             var explode = Add(new TrackBar { Bounds = new Rectangle(862, 12, 180, 34), AutoSize = false, Maximum = 100, TickStyle = TickStyle.None });
             explode.ValueChanged += (o, e) => view.Explode = explode.Value / 25.0;
 
+            var heatButton = Add(new Button { Text = "소자 발열 입력", Bounds = new Rectangle(1044, 12, 120, 30), Anchor = Top | Right });
+            heatButton.Click += (o, e) => OpenHeat();
+
             Fill();
             tree.AfterCheck += Checked;
             tree.AfterSelect += (o, e) => { if (!changing) Choose(e.Node); };
-            view.Picked += Pick;
+            view.Picked += place => {
+                Pick(place);
+                if (place != null && place.Mapped && heat != null && !heat.IsDisposed)
+                    heat.Choose(place);
+            };
             Choose(null);
         }
 
@@ -207,14 +217,31 @@ namespace AssyIdealizer
             Choose(tree.SelectedNode); // a checked coupling is highlighted as well
         }
 
-        void Pick(Place place)
+        void Pick(Place place, bool single = false)
         {
             changing = true;
             // A packed node stays packed. Once it is open, the single placement is selected.
             TreeNode node = place == null ? null : nodes[place];
+            if (single && node != null)
+                node.EnsureVisible();
             tree.SelectedNode = node != null && node.Parent.Tag is Pack && !node.Parent.IsExpanded ? node.Parent : node;
             changing = false;
             Choose(tree.SelectedNode);
+        }
+
+        /// <summary>The heat table. Its current row and the part picked here follow each other.</summary>
+        public void OpenHeat()
+        {
+            if (heat == null || heat.IsDisposed)
+            {
+                heat = new HeatWindow(model.Folder, model, settings);
+                heat.Picked += place => { if (!IsDisposed) Pick(place, true); };
+            }
+            heat.Show();
+            heat.Activate();
+            var chosenPlace = tree.SelectedNode == null ? null : tree.SelectedNode.Tag as Place;
+            if (chosenPlace != null)
+                heat.Choose(chosenPlace);
         }
 
         /// <summary>Highlights the placements of a tree node. The top nodes and an empty spot clear the highlight.</summary>

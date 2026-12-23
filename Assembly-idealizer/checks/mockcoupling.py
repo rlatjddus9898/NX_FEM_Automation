@@ -1,4 +1,4 @@
-"""NXOpen stand-in for Coupling.py. Run by mocknx.py.
+"""NXOpen stand-in for Coupling.py and Heat.py. Run by mocknx.py.
 
 The real nx_create_couplings.py picks the elements and creates groups and couplings. Only the bolt scan is replaced:
 finding bolts and contacts needs real CAD geometry. MOCK_SCAN names a folder with the CSV files it would have written.
@@ -15,10 +15,10 @@ from types import SimpleNamespace as NS
 journal = Path(sys.argv[1])
 scan = journal.parent/'coupling'/'nx_boltscan.py'
 source = os.environ.get('MOCK_SCAN', '')
-if source == 'fail':
-    scan.write_text('def main():\n    raise RuntimeError("scan failed")\n')
-elif source == 'real':
+if journal.name == 'Heat.py':
     pass
+elif source == 'fail':
+    scan.write_text('def main():\n    raise RuntimeError("scan failed")\n')
 else:
     if source:
         for file in Path(source).glob('*.csv'):
@@ -47,7 +47,10 @@ class Occurrence(Thing):
         data = json.loads(Path(fem).read_text(encoding='utf-8'))
         move = lambda p: [sum(at[r*4 + c]*p[c] for c in range(3)) + at[r*4 + 3] for r in range(3)]
         coat, solid = Thing('Surface_Coat_1'), Thing('3d_mesh(1)')
-        self.elements = [element('Tet', [move(p) for p in ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))], solid) for _ in range(3)]
+        self.elements = []
+        for x, y, z, dx, dy, dz in json.loads(Path(data['cad']).read_text(encoding='utf-8')).get('boxes', [[0, 0, 0, 300, 400, 0]]):
+            corner = lambda i: move((x + dx*(i & 1), y + dy*(i >> 1 & 1), z + dz*(i >> 2)))
+            self.elements += [element('Tet', [corner(i) for i in t], solid) for t in ((0, 1, 2, 4), (3, 1, 2, 7), (5, 1, 4, 7), (6, 2, 4, 7), (1, 2, 4, 7))]
         self.elements += [element('Tri', [move(t[i:i + 3]) for i in (0, 3, 6)], coat) for t in data['coat']]
 
     def Find(self, name):
@@ -67,11 +70,15 @@ class Table:
     def SetScalarFieldWrapperPropertyValue(self, name, wrapper): self.value = (name, wrapper)
     def SetTablePropertyWithoutValue(self, name, wrapper=None): pass
     def SetTextPropertyValue(self, name, text): self.text = text
+    names = ['description', 'Distribution', os.environ.get('MOCK_HEAT_NAME', 'Heat Load')]
+    def GetPropertyCount(self): return 3
+    def GetPropertyNameByIndex(self, i): return self.names[i]
+    def GetBasePropertyType(self, name): return 'ScalarFieldWrapper' if name == self.names[2] else 'Integer'
 
 
 class Simulation:
     def __init__(self):
-        self.made, self.ActiveSolution = [], None
+        self.made, self.ActiveSolution, self.Loads = [], None, []
         self.LbcFolders = NS(CreateFolder=lambda name, kind, parent: Thing(name))
 
     def CreateSolution(self, solver, analysis, kind, name, *axisym):
@@ -97,11 +104,45 @@ class Simulation:
         return builder
 
 
+    def CreateBcBuilderForLoadDescriptor(self, descriptor, name):
+        assert descriptor == 'Heat Load'
+        target, table = [], Table()
+
+        def commit():
+            if os.environ.get('MOCK_BC_FAIL', '-') in name:
+                raise RuntimeError('BC refused')
+            (index, kind, group), = target
+            assert (index, kind) == (0, 'Element') and set(e.Shape for e in group.items) == {'Tet'}
+            points = [[n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z] for e in group.items for n in e.GetNodes()]
+            self.Loads.append(Thing(name, data=dict(name=name, value=table.value, text=table.text, count=len(group.items),
+                                                    low=[min(p[k] for p in points) for k in range(3)])))
+            return self.Loads[-1]
+        return NS(PropertyTable=table, TargetSetManager=NS(SetTargetSetGroup=lambda *a: target.append(a)), CommitAddBc=commit, Destroy=lambda: None)
+
+
+class Fields:
+    CreateScalarFieldWrapper = staticmethod(lambda e: e)
+    CreateScalarFieldWrapperWithExpression = staticmethod(lambda e: e)
+    GetNameVariable = staticmethod(lambda name, measure: (name, measure))
+    CreateIndependentVariable = staticmethod(lambda field, name, unit, *limits: name + (unit.TypeName,) if len(limits) == 10 else 1/0)
+    CreateDependentVariable = staticmethod(lambda field, name, unit: name + (unit.TypeName,))
+    CreateFieldTable = staticmethod(lambda name, x, y, values: dict(x=x, y=y, values=values))
+    CreateScalarFieldWrapperWithField = staticmethod(lambda field, scale: field if scale == 1 else 1/0)
+
+
+class Units(list):
+    FindObject = staticmethod(lambda name: name)
+
+
+units = Units([NS(TypeName='MilliMeter', Abbreviation='mm', Measure='Length'), NS(TypeName='Second', Abbreviation='s', Measure='Time'),
+               NS(TypeName='Watt', Abbreviation='W', Measure='Power')])
+
+
 class Sim(Thing):
     def __init__(self, path):
-        super().__init__(FullPath=path, Simulation=None, CaeGroups=Groups(), UnitCollection=NS(FindObject=lambda name: name),
-                         Expressions=NS(CreateSystemExpressionWithUnits=lambda value, unit: (value, unit)),
-                         FieldManager=NS(CreateScalarFieldWrapper=lambda e: e))
+        super().__init__(FullPath=path, Simulation=None, CaeGroups=Groups(), UnitCollection=units,
+                         Expressions=NS(CreateSystemExpressionWithUnits=lambda value, unit: (value, getattr(unit, 'TypeName', unit))),
+                         FieldManager=Fields)
 
     def FinalizeCreation(self, afm, layer, text):
         assert afm is parts.BaseWork and layer == -1
@@ -116,7 +157,8 @@ class Sim(Thing):
     def Save(self, components, close):
         assert (components, close) == ('no', 'no')
         Path(self.FullPath).write_text(json.dumps(dict(afm=self.afm.FullPath, solution=self.Simulation.ActiveSolution and self.Simulation.ActiveSolution.Name,
-                                                       couplings=self.Simulation.made)), encoding='utf-8')
+                                                       couplings=self.Simulation.made,
+                                                       loads=[o.data for o in self.Simulation.Loads], groups=[g.Name for g in self.CaeGroups])), encoding='utf-8')
 
 
 class Parts(list):
@@ -124,6 +166,15 @@ class Parts(list):
     BaseWork = None
 
     def OpenBaseDisplay(self, path):
+        if path.endswith('.sim'):
+            data = json.loads(Path(path).read_text(encoding='utf-8'))
+            part = Sim(path)
+            part.FinalizeCreation(self.BaseWork, -1, [])
+            assert data['afm'] == part.afm.FullPath
+            part.Simulation.made, part.Simulation.ActiveSolution = data['couplings'], data['solution'] and Thing(data['solution'])
+            part.Simulation.Loads = [Thing(o['name'], data=o) for o in data['loads']]
+            part.CaeGroups.extend(Thing(name) for name in data['groups'])
+            return part, None
         part = Thing(FullPath=path)
         if path.endswith('.afm'):
             assert self, 'the assembly is opened before its AFM'
@@ -139,16 +190,26 @@ class Parts(list):
         return Sim(path)
 
 
+def delete(items):
+    sim = parts.BaseWork
+    for owner in (sim.Simulation.Loads, sim.CaeGroups):
+        owner[:] = [o for o in owner if o not in items]
+    return 0
+
+
 parts = Parts()
 listing = NS(Open=lambda: None, WriteLine=print)
-session = NS(Parts=parts, ListingWindow=listing, SetUndoMark=lambda *a: 1)
+session = NS(Parts=parts, ListingWindow=listing, SetUndoMark=lambda *a: 1, DeleteUndoMark=lambda *a: None,
+             UpdateManager=NS(AddObjectsToDeleteList=delete, DoUpdate=lambda mark: 0))
 false = {'FalseValue': 'no'}
 nx = sys.modules['NXOpen'] = types.ModuleType('NXOpen')
-nx.Session = NS(GetSession=lambda: session, MarkVisibility=NS(Visible=1))
+nx.Session = NS(GetSession=lambda: session, MarkVisibility=NS(Visible=1, Invisible=2))
 nx.BasePart = NS(Units=NS(Millimeters='mm'), SaveComponents=NS(**false), CloseAfterSave=NS(**false))
 nx.LoadOptions = NS(LoadMethod=NS(SearchDirectories=1), LoadComponents=NS(All=1), LoadOption=NS(FullyLoad=1))
 nx.CAE = sys.modules['NXOpen.CAE'] = types.ModuleType('NXOpen.CAE')
 nx.CAE.SimSimulation = NS(AxisymAbstractionType=NS(NotSet='NotSet'))
-nx.CAE.CaeSetGroupFilterType = NS(ShellElement='ShellElement')
+nx.CAE.CaeSetGroupFilterType = NS(ShellElement='ShellElement', Element='Element')
 nx.CAE.SimLbcFolder = NS(Type=NS(SimulationObject=1))
+nx.Fields = sys.modules['NXOpen.Fields'] = types.ModuleType('NXOpen.Fields')
+nx.Fields.Field = NS(Null=None)
 runpy.run_path(str(journal), run_name='__main__')

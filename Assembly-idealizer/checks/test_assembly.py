@@ -352,6 +352,63 @@ class AssemblyRun(unittest.TestCase):
         self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개', run.stdout)
         self.assertEqual(len(list(self.cad.glob('top_idealized_parts*/top_i.afm'))), 3)
 
+    # ---- Heat loads ----
+    def heat(self, *sources, **options):
+        out = self.cad/'top_idealized_parts'
+        env = {k: options.pop(k) for k in list(options) if k.isupper()}
+        plan = dict(dict(Period=5000, Cycles=1, Mode='table'), **options)
+        plan['Sources'] = [dict(zip(('Location', 'Fem', 'On', 'Off', 'OnTimes'), s)) for s in sources]
+        (out/'heat_loads.json').write_text(json.dumps(plan), encoding='utf-8')
+        run = subprocess.run(['mono', str(EXE), '--heat', str(out), '--nx', str(self.nx)], env=dict(self.env, **env), capture_output=True, text=True, timeout=60)
+        sims = list(out.glob('*.sim'))
+        return run, json.loads(sims[0].read_text(encoding='utf-8')) if len(sims) == 1 else sims
+
+    @staticmethod
+    def rows(load):
+        name, table = load['value']
+        values = [round(v*load['count'], 6) for v in table['values'][1::2]]
+        return name, table['x'], table['y'], list(zip(table['values'][::2], values))
+
+    def test_heat_table_per_placement(self):
+        self.run_exe(self.stack(), fem=True)
+        # Two placements of the same part with different heat.
+        run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, '2000-2400'), ('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'),
+                             ('board', 'board_i.fem', 3, 1, ''))
+        self.assertEqual((run.returncode, len(sim['loads'])), (0, 3), run.stdout + run.stderr)
+        first, second, steady = sim['loads']
+        self.assertEqual([load['low'] for load in sim['loads']], [[0, 0, 0], [100, 0, 0], [0, 0, 2]])
+        self.assertEqual(self.rows(first), ('Heat Load', [['time', 'Time', 'Second']], [['heat load', 'Power', 'Watt']],
+                                            [(0, 1), (1999.5, 1), (2000.5, 10), (2399.5, 10), (2400.5, 1), (5000, 1)]))
+        self.assertEqual(self.rows(second)[3], [(0, 6), (999.5, 6), (1000.5, 0), (3999.5, 0), (4000.5, 6), (5000, 6)])
+        self.assertEqual(steady['value'][1][1], 'Watt')
+        self.assertAlmostEqual(float(steady['value'][1][0])*steady['count'], 3)
+        # The next run replaces the loads, over several periods and as steady values.
+        run, sim = self.heat(('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
+        self.assertEqual([t for t, _ in self.rows(sim['loads'][0])[3]], [0, 999.5, 1000.5, 3999.5, 4000.5, 5999.5, 6000.5, 8999.5, 9000.5, 10000])
+        for mode, power in (('average', 1.72), ('peak', 10)):
+            run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, '2000-2400'), Mode=mode)
+            load, = sim['loads']
+            self.assertAlmostEqual(float(load['value'][1][0])*load['count'], power)
+            self.assertEqual(len(sim['groups']), 1)
+
+    def test_heat_keeps_couplings_and_restores_sim(self):
+        scan = self.scan(self.BOND, contacts=(self.CONTACT,))
+        self.run_exe(self.stack(), coupling=True, MOCK_SCAN=scan)
+        good = ('plate #1', 'plate_i.fem', 10, 1, '2000-2400')
+        run, sim = self.heat(good)
+        self.assertEqual((run.returncode, len(sim['couplings']), len(sim['loads'])), (0, 1, 1), run.stdout + run.stderr)
+        for options, text in ((dict(MOCK_BC_FAIL='HEAT001'), 'BC refused'), (dict(MOCK_HEAT_NAME='Watts'), 'Distribution, Watts')):
+            run, after = self.heat(good, **options)
+            self.assertEqual((run.returncode, after), (1, sim))
+            self.assertIn(text, run.stderr)
+        self.assertIn('Watts : ScalarFieldWrapper', (self.cad/'top_idealized_parts'/'heat_report.txt').read_text(encoding='utf-8'))
+        for times in ('2400-2000', '2000', '4000-6000', '100-300, 200-400', 'a-b'):
+            run, after = self.heat(good[:4] + (times,))
+            self.assertEqual((run.returncode, after), (1, sim), times)
+            self.assertIn('구간', run.stderr)
+        run, after = self.heat(('gone', 'plate_i.fem', 1, 0, ''))
+        self.assertIn('찾지 못했습니다. gone', run.stderr)
+
     # ---- Materials ----
     def materials(self, *jobs, **env):
         out = self.cad/'top_idealized_parts'
