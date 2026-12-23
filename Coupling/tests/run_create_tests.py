@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""생성 저널의 오프라인 테스트.  실행: python3 tests/run_create_tests.py"""
+"""생성 저널의 오프라인 테스트.  실행: python3 Coupling/tests/run_create_tests.py"""
 from __future__ import print_function
 
 import importlib.util
@@ -15,6 +15,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO = os.path.dirname(ROOT)
 sys.path.insert(0, os.path.join(HERE, "fake_nx"))
 
 import NXOpen                  # noqa: E402
@@ -35,7 +36,7 @@ def check(condition, message):
 
 
 def load_journal():
-    path = os.path.join(ROOT, "journal", "nx_create_couplings.py")
+    path = os.path.join(REPO, "journal", "nx_create_couplings.py")
     spec = importlib.util.spec_from_file_location(
         "create_%d" % len(sys.modules), path)
     module = importlib.util.module_from_spec(spec)
@@ -1243,7 +1244,7 @@ def test_every_journal_is_version_one(workdir):
     import glob
     import re as pattern
     found = {}
-    for path in sorted(glob.glob(os.path.join(ROOT, "journal", "*.py"))):
+    for path in sorted(glob.glob(os.path.join(REPO, "journal", "*.py"))):
         with io.open(path, encoding="utf-8") as fh:
             match = pattern.search(r'^VERSION = "([^"]+)"', fh.read(), pattern.M)
         found[os.path.basename(path)] = match.group(1) if match else None
@@ -1540,7 +1541,7 @@ def test_real_scan_runs_inside(workdir):
     with io.open(os.path.join(workdir, "create_couplings.json"), "w",
                  encoding="utf-8") as fh:
         fh.write(json.dumps({"dry_run": True, "run_scan": True,
-                             "scan_path": os.path.join(ROOT, "journal",
+                             "scan_path": os.path.join(REPO, "journal",
                                                        "nx_boltscan.py")}))
     session, part = harness.make_session(workdir, components)
     load_journal().main()
@@ -1912,7 +1913,7 @@ def test_scan_then_bond_coupling_in_one_go(workdir):
     with io.open(os.path.join(workdir, "create_couplings.json"), "w",
                  encoding="utf-8") as fh:
         fh.write(json.dumps({"dry_run": False, "run_scan": True,
-                             "scan_path": os.path.join(ROOT, "journal",
+                             "scan_path": os.path.join(REPO, "journal",
                                                        "nx_boltscan.py")}))
     lower, label = bond_grid(1, CAE.MeshCollector("A_mid"), (-50.0, 50.0), 1.5,
                                  y_range=(-50.0, 50.0))

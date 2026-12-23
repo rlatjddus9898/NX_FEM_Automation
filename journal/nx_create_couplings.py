@@ -13,7 +13,7 @@ nx_boltscan.py 가 만든 nx_bolt_scan_joints.csv 를 읽어서, .sim 에
   Coupling : [TC001]_A_B_0.52WK
 
 **기본은 dry run 입니다.** 무엇을 만들지 출력만 하고 실제로는 만들지 않습니다.
-config/create_couplings.json 에서 "dry_run": false 로 바꾸면 실제로 만듭니다.
+Coupling/config/create_couplings.json 에서 "dry_run": false 로 바꾸면 실제로 만듭니다.
 
 녹화 저널에서 확인된 호출
 -------------------------
@@ -397,7 +397,8 @@ def search_directories(part):
         dirs.append(os.path.dirname("%s" % path))
     try:
         here = os.path.dirname(os.path.abspath(__file__))
-        dirs.extend([here, os.path.join(os.path.dirname(here), "config")])
+        dirs.extend([here, os.path.join(os.path.dirname(here), "config"),
+                     os.path.join(os.path.dirname(here), "Coupling", "config")])
     except Exception:
         pass
     return [d for d in dirs if d and os.path.isdir(d)]
@@ -572,7 +573,7 @@ def joints_directories(part, session=None):
 
     nx_boltscan.py 는 결과를 **설정의 output_dir -> 스캔 저널 폴더 -> 설계
     .prt 폴더** 에 쓴다. 이 저널과 폴더가 다를 수 있으므로 그곳들을 다 본다:
-    .sim 폴더, 이 저널 폴더와 ../config, bolt_scan.json 의 output_dir,
+    .sim 폴더, 이 저널 폴더와 ../config, ../Coupling/config, bolt_scan.json 의 output_dir,
     세션에 열린 part(설계 .prt 등) 의 폴더, 현재 폴더.
     """
     dirs = list(search_directories(part))
@@ -634,7 +635,7 @@ def run_bolt_scan(config, log):
     if path is None:
         log.w("  [오류] %s 를 찾지 못했습니다. 이 저널과 같은 폴더에 두시거나"
               % SCAN_FILENAME)
-        log.w("         config/%s 의 scan_path 에 경로를 적어 주세요." % CONFIG_FILENAME)
+        log.w("         Coupling/config/%s 의 scan_path 에 경로를 적어 주세요." % CONFIG_FILENAME)
         log.w("         (이미 있는 조인트 목록으로 만들려면 run_scan: false)")
         return False
     log.section("1 단계: 볼트 스캔 - %s" % path)
@@ -1177,7 +1178,7 @@ def load_joints(part, log, config=None, fresh_since=None):
         log.w("           %s" % directory)
     log.w("         처음이면 nx_boltscan.py 를 먼저 실행해 주세요. 실행했다면")
     log.w("         nx_boltscan.py 가 [결과 파일] 에 '저장 : ...joints.csv' 로 알려 준")
-    log.w("         폴더를 config/create_couplings.json 의 joints_path 에 적어 주시거나,")
+    log.w("         폴더를 Coupling/config/create_couplings.json 의 joints_path 에 적어 주시거나,")
     log.w("         그 파일을 위 폴더 중 하나(.sim 폴더나 이 저널 폴더)로 옮겨 주세요.")
     return []
 
@@ -3252,7 +3253,7 @@ def run_main():
     dry_run = bool(config.get("dry_run", True))
     if dry_run:
         log.w("  *** DRY RUN : 계획만 출력하고 만들지 않습니다 ***")
-        log.w("      실제로 만들려면 config/%s 의 dry_run 을 false 로." % CONFIG_FILENAME)
+        log.w("      실제로 만들려면 Coupling/config/%s 의 dry_run 을 false 로." % CONFIG_FILENAME)
     watch = Stopwatch()
 
     # 볼트 스캔부터 - 이 저널 하나로 조인트 목록을 새로 만들고 곧바로 쓴다

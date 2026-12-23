@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""복사 Enclosure 그룹 저널의 오프라인 테스트.  실행: python3 tests/run_radiation_tests.py"""
+"""복사 Enclosure 그룹 저널의 오프라인 테스트.  실행: python3 Coupling/tests/run_radiation_tests.py"""
 from __future__ import print_function
 
 import importlib.util
@@ -16,6 +16,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO = os.path.dirname(ROOT)
 sys.path.insert(0, os.path.join(HERE, "fake_nx"))
 sys.path.insert(0, HERE)
 
@@ -38,7 +39,7 @@ def check(condition, message):
 
 
 def load_journal():
-    path = os.path.join(ROOT, "journal", "nx_radiation_groups.py")
+    path = os.path.join(REPO, "journal", "nx_radiation_groups.py")
     spec = importlib.util.spec_from_file_location(
         "radiation_%d" % len(sys.modules), path)
     module = importlib.util.module_from_spec(spec)
@@ -429,7 +430,7 @@ def run_with_design(workdir, components, model, harness, config=None, occurrence
                  encoding="utf-8") as fh:
         fh.write(json.dumps({"output_dir": workdir, "sweep": False}))
     settings = {"dry_run": False,
-                "scan_path": os.path.join(ROOT, "journal", "nx_boltscan.py"),
+                "scan_path": os.path.join(REPO, "journal", "nx_boltscan.py"),
                 # (3.31) 기본은 끔 - 시험은 FEM 형상과 견준 줄도 본다 (결과는 같음)
                 "space_compare": True}
     settings.update(config or {})
@@ -1896,7 +1897,7 @@ def test_radiation_window_shows_only_the_summary(workdir):
     check(len(members(sim, model, "[RAD]_Internal_01_Bottom")) > 0, "그룹은 그대로 만듦")
     # (3.29) 로그 · 진행 상황 파일은 .sim 폴더가 아니라 저널이 있는 폴더에
     copy = os.path.join(workdir, "my_journals")
-    shutil.copytree(os.path.join(ROOT, "journal"), copy,
+    shutil.copytree(os.path.join(REPO, "journal"), copy,
                     ignore=shutil.ignore_patterns("__pycache__"))
     sim_dir = os.path.join(workdir, "sim")
     os.makedirs(sim_dir)

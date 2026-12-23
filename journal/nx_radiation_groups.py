@@ -67,7 +67,7 @@ NX Open Journal : 복사(Radiation) Enclosure 용 그룹 만들기
 nx_create_couplings.py 가 같은 폴더에 있어야 합니다 (요소 · 그룹 함수를 같이 씁니다).
 설계 접촉을 빼려면 (design_contacts, 기본 켬) nx_boltscan.py 도 같은 폴더에 두시고,
 구조 설계 어셈블리(.prt)를 형상까지 로드해 두세요 (Thermal Coupling 과 같음).
-설정은 config/radiation_groups.json. Ctrl+Z 한 번으로 되돌립니다.
+설정은 Coupling/config/radiation_groups.json. Ctrl+Z 한 번으로 되돌립니다.
 """
 from __future__ import print_function
 
@@ -1377,7 +1377,7 @@ def run_scan(helpers, config, log):
     path = helpers.find_scan(config)
     if path is None:
         log.w("  [주의] nx_boltscan.py 를 찾지 못해 설계 접촉을 빼지 않습니다. 이 저널과")
-        log.w("         같은 폴더에 두시거나 config/%s 의 scan_path 에 경로를 적어"
+        log.w("         같은 폴더에 두시거나 Coupling/config/%s 의 scan_path 에 경로를 적어"
               " 주세요." % CONFIG_FILENAME)
         return False
     log.section("1 단계: 설계 접촉면 - 볼트 스캔 (%s)" % path)
