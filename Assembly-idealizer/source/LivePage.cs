@@ -56,12 +56,12 @@ namespace AssyIdealizer
                                      TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
             bars = Add(new StepBars { Bounds = new Rectangle(16, 62, 1148, 36), Anchor = Left | Top | Right });
             bars.Begin(settings);
-            tabs = Add(new TabControl { Bounds = new Rectangle(16, 110, 400, 592), Anchor = Left | Top | Bottom, ShowToolTips = true });
+            tabs = Add(new TabControl { Bounds = new Rectangle(16, 110, 440, 592), Anchor = Left | Top | Bottom, ShowToolTips = true });
             tabs.TabPages.Add("부품");
             tabs.TabPages.Add("열 커플링");
             tabs.TabPages[0].ToolTipText = "부품을 고르면 그 부품만 봅니다. 체크를 끄면 숨깁니다.";
             tabs.TabPages[1].ToolTipText = "커플링을 고르면 그 접촉면만 표시합니다. 빨강이 Primary, 파랑이 Secondary입니다.";
-            list = AddList(0, Tuple.Create("부품", 160), Tuple.Create("상태", 210));
+            list = AddList(0, Tuple.Create("부품", 220), Tuple.Create("상태", 190));
             list.CheckBoxes = true;
             skip = new Button { Text = "선택한 부품 건너뛰기", Dock = DockStyle.Bottom, Height = 32, Enabled = false };
             skip.Click += (o, e) => { if (Skippable) Skip(Chosen); };
@@ -83,15 +83,15 @@ namespace AssyIdealizer
                 }
                 ShowPlaces();
             };
-            joints = AddList(1, Tuple.Create("번호", 54), Tuple.Create("부품 사이", 160), Tuple.Create("종류", 62), Tuple.Create("상태", 96));
+            joints = AddList(1, Tuple.Create("번호", 54), Tuple.Create("부품 사이", 200), Tuple.Create("종류", 62), Tuple.Create("상태", 96));
             steps = new Label { Dock = DockStyle.Top, Height = 160, Padding = new Padding(6, 8, 6, 4), UseMnemonic = false, BackColor = Color.White };
             tabs.TabPages[1].Controls.Add(steps);
             tabs.TabPages.Add("소요 시간");
             times = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.White };
             tabs.TabPages[2].Padding = new Padding(8);
             tabs.TabPages[2].Controls.Add(times);
-            view = Add(new AfmView(model) { Bounds = new Rectangle(428, 148, 736, 554), Anchor = Left | Top | Right | Bottom });
-            Tools = Add(new ViewTools(view) { Location = new Point(428, 110) });
+            view = Add(new AfmView(model) { Bounds = new Rectangle(468, 148, 696, 554), Anchor = Left | Top | Right | Bottom });
+            Tools = Add(new ViewTools(view) { Location = new Point(468, 110) });
             status = Add(new Label { Bounds = new Rectangle(16, 706, 1148, 26), Anchor = Left | Right | Bottom, AutoEllipsis = true, UseMnemonic = false,
                                      TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
 

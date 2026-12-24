@@ -20,12 +20,9 @@ namespace AssyIdealizer
         readonly Settings settings;
         readonly ContactPlan plan;
         TreeNode all; // of the couplings
-        /// <summary>Below the tree while contacts without bolts are selected there: their kind and values.</summary>
-        readonly Panel entry;
-        readonly ContactForm form;
-        readonly Button apply, materials;
-        readonly Button heatButton;
-        List<Coupling> contacts = new List<Coupling>();
+        readonly SplitContainer split;
+        readonly Button setKinds, materials, heatButton;
+        CouplingWindow kinds;
         bool busy;
         HeatWindow heat;
         bool changing;
@@ -35,39 +32,45 @@ namespace AssyIdealizer
         {
             this.settings = settings;
             this.model = model;
-            plan = new ContactPlan(model.Folder, settings);
+            plan = new ContactPlan(model.Folder, model.Afm, settings);
             Size = new Size(1180, 740);
             BackColor = Color.White;
             const AnchorStyles Left = AnchorStyles.Left, Top = AnchorStyles.Top, Right = AnchorStyles.Right, Bottom = AnchorStyles.Bottom;
 
-            Add(new Label { Text = model.Summary, Bounds = new Rectangle(16, 12, 340, 38), AutoEllipsis = true });
-            tree = Add(new TreeView { Bounds = new Rectangle(16, 54, 340, 590), Anchor = Left | Top | Bottom, CheckBoxes = true, HideSelection = false,
-                                      ShowNodeToolTips = true, ImageList = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(16, 16) } });
-            chosen = Add(new Label { Bounds = new Rectangle(16, 652, 340, 76), Anchor = Left | Bottom, ForeColor = Muted, UseMnemonic = false });
-
-            view = Add(new AfmView(model) { Bounds = new Rectangle(368, 54, 796, 674), Anchor = Left | Top | Right | Bottom });
-            Tools = Add(new ViewTools(view) { Location = new Point(368, 12) });
-            Tools.Recoloured += Swatches;
-
-            heatButton = Add(new Button { Text = "소자 발열 입력", Bounds = new Rectangle(1044, 12, 120, 30), Anchor = Top | Right });
-            heatButton.Click += (o, e) => OpenHeat();
-
-            materials = Add(new Button { Text = "FEM 재료 지정", Bounds = new Rectangle(16, 612, 340, 32), Anchor = Left | Bottom });
+            // The line between both halves can be dragged. Names of couplings are long.
+            Controls.Add(split = new SplitContainer { Size = Size, SplitterWidth = 8, FixedPanel = FixedPanel.Panel1, SplitterDistance = 440 });
+            split.Dock = DockStyle.Fill;
+            Control side = split.Panel1, main = split.Panel2;
+            int width = side.Width - 16;
+            side.Controls.Add(new Label { Text = model.Summary, Bounds = new Rectangle(16, 10, width, 38), Anchor = Left | Top | Right, AutoEllipsis = true });
+            tree = new TreeView { Bounds = new Rectangle(16, 52, width, 528), Anchor = Left | Top | Right | Bottom, CheckBoxes = true, HideSelection = false,
+                                  ShowNodeToolTips = true, ImageList = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(16, 16) } };
+            setKinds = new Button { Text = "Thermal Coupling 설정", Bounds = new Rectangle(16, 588, width, 36), Anchor = Left | Right | Bottom, BackColor = Waits, ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            setKinds.Click += (o, e) => OpenKinds();
+            var row = new TableLayoutPanel { Bounds = new Rectangle(13, 627, width + 6, 38), Anchor = Left | Right | Bottom, ColumnCount = 2, RowCount = 1 };
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            materials = new Button { Text = "FEM 재료 지정", Dock = DockStyle.Fill };
             materials.Click += (o, e) => { if (Materials != null) Materials(); };
-            entry = Add(new Panel { Bounds = new Rectangle(16, 310, 340, 294), Anchor = Left | Bottom, Visible = false });
-            entry.Controls.Add(form = new ContactForm(new Rectangle(0, 0, 340, 256)));
-            var assign = new Button { Text = "지정", Bounds = new Rectangle(0, 262, 82, 32) };
-            assign.Click += (o, e) => Assign();
-            var clear = new Button { Text = "해제", Bounds = new Rectangle(88, 262, 82, 32) };
-            clear.Click += (o, e) => Set(null);
-            apply = new Button { Bounds = new Rectangle(176, 262, 164, 32), BackColor = Waits, ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            apply.Click += (o, e) => ApplyContacts();
-            entry.Controls.AddRange(new Control[] { assign, clear, apply });
-            FitTree();
+            heatButton = new Button { Text = "소자 발열 입력", Dock = DockStyle.Fill };
+            heatButton.Click += (o, e) => OpenHeat();
+            row.Controls.Add(materials, 0, 0);
+            row.Controls.Add(heatButton, 1, 0);
+            chosen = new Label { Bounds = new Rectangle(16, 670, width, 66), Anchor = Left | Right | Bottom, AutoEllipsis = true, ForeColor = Muted, UseMnemonic = false };
+            side.Controls.AddRange(new Control[] { tree, setKinds, row, chosen });
+
+            view = new AfmView(model) { Bounds = new Rectangle(4, 52, main.Width - 20, 676), Anchor = Left | Top | Right | Bottom };
+            Tools = new ViewTools(view) { Location = new Point(4, 12) };
+            Tools.Recoloured += Swatches;
+            main.Controls.AddRange(new Control[] { view, Tools });
 
             Fill();
             tree.AfterCheck += Checked;
             tree.AfterSelect += (o, e) => { if (!changing) Choose(e.Node); };
+            tree.NodeMouseDoubleClick += (o, e) => { if (e.Node.Tag is Coupling && ((Coupling)e.Node.Tag).Drawn) OpenKinds(); };
+            split.SplitterMoved += (o, e) => { if (fitted) SideWidth = split.SplitterDistance; };
+            Layout += (o, e) => FitSide();
+            Disposed += (o, e) => { if (kinds != null) kinds.Dispose(); };
             tree.NodeMouseClick += (o, e) => {
                 if (e.Node.Tag is string)
                     Post(() => MessageBox.Show(this, (string)e.Node.Tag, "열 커플링", MessageBoxButtons.OK, MessageBoxIcon.Information));
@@ -80,10 +83,18 @@ namespace AssyIdealizer
             Choose(null);
         }
 
-        T Add<T>(T control) where T : Control
+        /// <summary>What the user has dragged it to, for the next page. 0: as wide as the longest name needs.</summary>
+        static int SideWidth;
+        bool fitted;
+
+        void FitSide()
         {
-            Controls.Add(control);
-            return control;
+            if (fitted || Parent == null || Width < 900)
+                return;
+            const int Tools = 700;  // the view needs this much for its buttons
+            int widest = tree.Nodes.Cast<TreeNode>().SelectMany(Below).Max(n => TextRenderer.MeasureText(n.Text, tree.Font).Width + 19 * (n.Level + 1) + 40);
+            split.SplitterDistance = Math.Max(300, Math.Min(SideWidth > 0 ? SideWidth : Math.Max(440, widest + 60), Math.Max(Width - Tools, 440)));
+            fitted = true;
         }
 
         /// <summary>Placements of the same FEM, or of the same part that is not in the AFM.</summary>
@@ -168,11 +179,6 @@ namespace AssyIdealizer
         /// <summary>Set by the main window: opens the material window for this result folder.</summary>
         public Action Materials;
 
-        void FitTree()
-        {
-            tree.Height = (entry.Visible ? entry : (Control)materials).Top - 8 - tree.Top;
-        }
-
         /// <summary>Red: no kind chosen, so no heat flows there. Green: chosen, but not yet in the SIM.</summary>
         void MarkContacts()
         {
@@ -188,7 +194,7 @@ namespace AssyIdealizer
             }
             int open = model.Couplings.Count(c => c.Open && !jobs.ContainsKey(c));
             all.Text = "열 커플링  x" + model.Couplings.Count(c => c.Drawn) + (open == 0 ? "" : "  (미지정 " + open + ")");
-            apply.Text = "SIM에 반영" + (jobs.Count == 0 ? "" : " (" + jobs.Count + "곳)");
+            setKinds.Text = "Thermal Coupling 설정" + (open == 0 ? "" : "  (미지정 " + open + ")");
         }
 
         static string Waiting(ContactType type, Coupling c)
@@ -196,90 +202,93 @@ namespace AssyIdealizer
             return "반영 대기: " + (type == null ? "커플링 지우기" : type.Name + (type.Perfect ? "" : ", " + type.Shown(c.Area) + " W/K"));
         }
 
-        void ShowContacts(List<Coupling> wanted)
+        /// <summary>The list of all couplings with their kinds and values. What is selected there is shown here.</summary>
+        void OpenKinds()
         {
-            if (wanted.SequenceEqual(contacts))
-                return;  // Keeps what is being typed.
-            contacts = wanted;
-            entry.Visible = contacts.Count > 0;
-            FitTree();
-            if (contacts.Count == 0)
-                return;
-            ContactType type = null;
-            form.Fill(contacts.Select(c => c.PartPair).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1 && plan.Decided(contacts[0], out type) ? type : null);
-            form.SetAreas(Alike().Select(c => c.Area));
-            if (tree.SelectedNode != null)
-                tree.SelectedNode.EnsureVisible();
+            var c = tree.SelectedNode == null ? null : tree.SelectedNode.Tag as Coupling;
+            if (kinds == null || kinds.IsDisposed)
+            {
+                Adopt(new CouplingWindow(model, plan));
+                kinds.Show(FindForm());
+            }
+            kinds.Activate();
+            if (c != null)
+                kinds.Choose(c);
         }
 
-        /// <summary>All contacts between the selected parts. They get the same kind.</summary>
-        List<Coupling> Alike()
+        void Adopt(CouplingWindow window)
         {
-            var pairs = new HashSet<string>(contacts.Select(c => c.PartPair), StringComparer.OrdinalIgnoreCase);
-            return model.Couplings.Where(c => c.Contact && pairs.Contains(c.PartPair)).ToList();
+            kinds = window;
+            kinds.Picked += PickCouplings;
+            kinds.Changed += MarkContacts;
+            kinds.Apply += ApplyContacts;
         }
 
-        bool Assign()
+        CouplingWindow Release()
         {
-            ContactType type = form.Entered();
-            string problem = type.Problem();
-            if (problem == "")
-                return Set(type);
-            chosen.Text = problem;
-            return false;
+            CouplingWindow window = kinds;
+            kinds = null;
+            if (window == null || window.IsDisposed)
+                return null;
+            window.Picked -= PickCouplings;
+            window.Changed -= MarkContacts;
+            window.Apply -= ApplyContacts;
+            return window;
         }
 
-        bool Set(ContactType type)
+        void PickCouplings(List<Coupling> couplings)
         {
-            var alike = Alike();
-            string problem = plan.Set(alike, type);
-            form.Fill(type);
-            MarkContacts();
-            chosen.Text = (alike.Count > contacts.Count ? "같은 부품끼리 맞닿은 " + alike.Count + "곳에 함께 " : alike.Count + "곳에 ") + (type == null ? "해제" : "지정") +
-                          "했습니다.\n" + (problem != "" ? problem : "[SIM에 반영]을 누르면 NX의 SIM에 들어갑니다. 여러 접촉을 지정한 뒤 한 번에 반영해도 됩니다.");
-            return true;
+            changing = true;
+            tree.SelectedNode = couplings.Count != 1 ? null : tree.Nodes.Cast<TreeNode>().SelectMany(Below).FirstOrDefault(n => n.Tag == couplings[0]);
+            changing = false;
+            Highlight(new List<Place>(), couplings);
+            chosen.Text = couplings.Count == 1 ? Describe(couplings[0]) : "커플링 " + couplings.Count + "개 선택";
         }
 
         void ApplyContacts()
         {
-            // Values that were typed but not assigned are meant too.
-            if (form.Touched && !Assign())
-                return;
             var jobs = plan.Jobs(model.Couplings);
             if (jobs.Count == 0)
             {
-                chosen.Text = "새로 반영할 값이 없습니다. 종류와 값을 넣고 [지정]을 누르세요.";
+                kinds.Say("새로 반영할 값이 없습니다. 종류와 값을 넣고 [지정]을 누르세요.");
                 return;
             }
             if (heat != null && !heat.IsDisposed && heat.Running)
             {
-                chosen.Text = "소자 발열을 저장하는 중입니다. 끝난 뒤 다시 누르세요.";
+                kinds.Say("소자 발열을 저장하는 중입니다. 끝난 뒤 다시 누르세요.");
                 return;
             }
-            string pair = contacts[0].Pair;
             SetBusy(true);
-            chosen.Text = "NX를 시작하는 중입니다.";
-            Working(plan.Apply(jobs, p => Post(() => { chosen.Text = p.overall + "\n" + p.stage; News(p.overall + "   " + p.stage); }), (text, error) => Post(() => {
+            Tell("NX를 시작하는 중입니다.");
+            Working(plan.Apply(jobs, p => Post(() => Tell(p.overall + "   " + p.stage)), (text, error) => Post(() => {
                 SetBusy(false);
-                AfmPage next = error == null ? Reload() : null;
-                (next ?? this).Tell(pair, error ?? text);
-                News(error ?? text);
+                CouplingWindow window = Release();
+                AfmPage next = (error == null ? Reload() : null) ?? this;
+                if (window != null)
+                {
+                    next.Adopt(window);
+                    window.Show(next.model, next.plan);
+                }
+                next.Tell(error ?? text);
                 Working(null);
             })));
         }
 
-        /// <summary>Selects the coupling again after its change.</summary>
-        void Tell(string pair, string text)
+        /// <summary>Here, in the window of the couplings and in the headline.</summary>
+        void Tell(string text)
         {
-            var node = tree.Nodes.Cast<TreeNode>().SelectMany(Below).FirstOrDefault(n => n.Tag is Coupling && ((Coupling)n.Tag).Pair == pair);
-            tree.SelectedNode = node;
             chosen.Text = text;
+            News(text);
+            if (kinds != null && !kinds.IsDisposed)
+                kinds.Say(text);
         }
 
         void SetBusy(bool on)
         {
             busy = on;
-            entry.Enabled = materials.Enabled = heatButton.Enabled = !on;
+            setKinds.Enabled = materials.Enabled = heatButton.Enabled = !on;
+            if (kinds != null && !kinds.IsDisposed)
+                kinds.SetBusy(on);
             if (heat != null && !heat.IsDisposed)
                 heat.Enabled = !on;
         }
@@ -410,11 +419,8 @@ namespace AssyIdealizer
             return plan.Jobs(new[] { c }).TryGetValue(c, out type) ? c.About + "\n" + Waiting(type, c) : c.About;
         }
 
-        /// <summary>Highlights the placements of a tree node. The top nodes and an empty spot clear the highlight.</summary>
-        void Choose(TreeNode node)
+        void Highlight(List<Place> places, List<Coupling> couplings)
         {
-            var places = node == null || node.Tag == null ? new List<Place>() : Below(node).Select(n => n.Tag).OfType<Place>().ToList();
-            var couplings = node == null ? new List<Coupling>() : Below(node).Select(n => n.Tag).OfType<Coupling>().ToList();
             view.Selected = new HashSet<Place>(places.Where(p => p.Shape != null));
             foreach (Place place in model.Places.Where(p => p.Coupling != null))
             {
@@ -422,15 +428,20 @@ namespace AssyIdealizer
                 if (place.Visible)
                     view.Selected.Add(place);
             }
-            // The node of all couplings may hold kinds that are already chosen, so they are not set together.
-            if (!busy)
-                ShowContacts(couplings.Where(c => c.Contact && couplings.Count == 1).ToList());
             view.Invalidate();
+        }
+
+        /// <summary>Highlights the placements of a tree node. The top nodes and an empty spot clear the highlight.</summary>
+        void Choose(TreeNode node)
+        {
+            var places = node == null || node.Tag == null ? new List<Place>() : Below(node).Select(n => n.Tag).OfType<Place>().ToList();
+            var couplings = node == null ? new List<Coupling>() : Below(node).Select(n => n.Tag).OfType<Coupling>().ToList();
+            Highlight(places, couplings);
             if (busy)
                 return;  // The label tells the progress.
             if (couplings.Count > 0)
                 chosen.Text = couplings.Count == 1 ? Describe(couplings[0]) :
-                              node.Text + "\n항목을 눌러 종류와 값을 넣으세요.\n빨간 글자: 미지정, 초록 글자: 반영 대기";
+                              node.Text + "\n[Thermal Coupling 설정]에서 종류와 값을 넣으세요.\n빨간 글자: 미지정, 초록 글자: 반영 대기";
             else if (places.Count == 0)
                 chosen.Text = "부품을 누르면 강조합니다. 체크를 끄면 숨깁니다. 색은 FEM 메시에 넣은 CAD 색입니다.";
             else

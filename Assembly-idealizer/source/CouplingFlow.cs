@@ -113,7 +113,7 @@ namespace AssyIdealizer
 
             Sim = sim;
             int open = found.Count(c => c.Open);
-            SimInfo = "볼트 커플링 " + found.Count(c => c.Made) + "개" + (open == 0 ? "" : ", 종류 미지정 접촉 " + open + "개 (3D 화면 트리의 빨간 항목)");
+            SimInfo = "볼트 커플링 " + found.Count(c => c.Made) + "개" + (open == 0 ? "" : ", 종류 미지정 접촉 " + open + "개 (3D 화면의 Thermal Coupling 설정)");
             foreach (string state in new[] { "합침", "제외", "미생성" })
                 if (found.Any(c => c.Shown == state))
                     SimInfo += ", " + state + " " + found.Count(c => c.Shown == state) + "개";

@@ -139,7 +139,8 @@ namespace AssyIdealizer
             ShowPage(setup);
             RefreshState();
             Rectangle screen = Screen.PrimaryScreen.WorkingArea;
-            Size = new Size(Math.Min(Width, screen.Width), Math.Min(Height, screen.Height));
+            // The tree and the 3D view get as much room as the screen has.
+            Size = new Size(Math.Min(Math.Max(Width, 1600), screen.Width), Math.Min(Math.Max(Height, 960), screen.Height));
             if (file != null)
                 Shown += (o, e) => { if (SelectInput(file)) Start(); };
         }

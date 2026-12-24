@@ -6,23 +6,39 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace AssyIdealizer
 {
-    /// <summary>What the user has chosen for the contacts of one result. The tree shows it.</summary>
+    /// <summary>What the user has chosen for the contacts of one result.</summary>
     class ContactPlan
     {
         public readonly string Folder;
         readonly Settings settings;
-        /// <summary>By pair of parts. Null: the user wants no coupling. Missing: whatever the SIM has. Pairs of other assemblies are kept.</summary>
-        readonly Dictionary<string, ContactType> chosen;
+        /// <summary>By pair of parts, what new results start with. Pairs of other assemblies are kept.</summary>
+        readonly Dictionary<string, ContactType> usual;
+        /// <summary>By number of the coupling, for this result alone. Null: the user wants no coupling. Missing: the usual one.</summary>
+        readonly Dictionary<string, ContactType> own = new Dictionary<string, ContactType>();
+        readonly string file;
 
-        public ContactPlan(string folder, Settings settings)
+        public ContactPlan(string folder, string afm, Settings settings)
         {
             Folder = folder;
             this.settings = settings;
-            chosen = new Dictionary<string, ContactType>(settings.Contacts, StringComparer.OrdinalIgnoreCase);
+            usual = new Dictionary<string, ContactType>(settings.Contacts, StringComparer.OrdinalIgnoreCase);
+            file = Path.Combine(folder, AfmModel.FolderName, afm + ".kinds");
+            try
+            {
+                if (File.Exists(file))
+                    own = new JavaScriptSerializer().Deserialize<Dictionary<string, ContactType>>(File.ReadAllText(file)) ?? own;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+            foreach (string bad in own.Where(c => c.Value != null && c.Value.Problem() != "").Select(c => c.Key).ToList())
+                own.Remove(bad);
         }
 
         static readonly Regex PadName = new Regex(@"THERMAL[ _-]?PAD|GAP[ _-]?PAD|(?<![A-Z])PAD(?![A-Z])", RegexOptions.IgnoreCase);
@@ -33,7 +49,7 @@ namespace AssyIdealizer
         /// </summary>
         public bool Decided(Coupling contact, out ContactType type)
         {
-            if (chosen.TryGetValue(contact.PartPair, out type))
+            if (own.TryGetValue(contact.Pair, out type) || usual.TryGetValue(contact.PartPair, out type))
                 return true;
             if (contact.Size != ContactType.Pad && !(contact.Open && (PadName.IsMatch(contact.Primary) || PadName.IsMatch(contact.Secondary))))
                 return false;
@@ -42,18 +58,36 @@ namespace AssyIdealizer
         }
 
         /// <summary>Returns the problem if the choice could not be stored for the next run. It holds for this one.</summary>
-        public string Set(IEnumerable<Coupling> contacts, ContactType type)
+        public string Set(IEnumerable<Coupling> contacts, ContactType type, IEnumerable<Coupling> all)
         {
+            // Only these couplings change. The others between the same parts keep what they have.
+            foreach (Coupling c in all.Where(c => c.Contact))
+            {
+                ContactType now;
+                if (!own.ContainsKey(c.Pair) && Decided(c, out now))
+                    own[c.Pair] = now;
+            }
             foreach (Coupling c in contacts)
-                chosen[c.PartPair] = type;
+                own[c.Pair] = type;
+            // The next run starts with this where all couplings of two parts are alike.
+            foreach (var pack in contacts.GroupBy(c => c.PartPair, StringComparer.OrdinalIgnoreCase))
+                if (all.Where(c => c.Contact && String.Equals(c.PartPair, pack.Key, StringComparison.OrdinalIgnoreCase)).All(c => own.ContainsKey(c.Pair) && Same(own[c.Pair], type)))
+                    usual[pack.Key] = type;
             try
             {
-                settings.Contacts = chosen.Where(c => c.Value != null).ToDictionary(c => c.Key, c => c.Value);
+                Directory.CreateDirectory(Path.GetDirectoryName(file));
+                File.WriteAllText(file, new JavaScriptSerializer().Serialize(own));
+                settings.Contacts = usual.Where(c => c.Value != null).ToDictionary(c => c.Key, c => c.Value);
                 settings.Save();
                 return "";
             }
             catch (IOException ex) { return "지정 내용을 저장하지 못했습니다. " + ex.Message; }
             catch (UnauthorizedAccessException ex) { return "지정 내용을 저장하지 못했습니다. " + ex.Message; }
+        }
+
+        static bool Same(ContactType a, ContactType b)
+        {
+            return a == b || (a != null && b != null && a.Name == b.Name && a.Values.Count == b.Values.Count && a.Values.All(v => b.Values.ContainsKey(v.Key) && b.Values[v.Key] == v.Value));
         }
 
         /// <summary>The contacts whose coupling in the SIM is not yet what the user has chosen.</summary>
