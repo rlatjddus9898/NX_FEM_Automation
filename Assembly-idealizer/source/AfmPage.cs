@@ -20,6 +20,7 @@ namespace AssyIdealizer
         readonly Settings settings;
         HeatWindow heat;
         bool changing;
+        public string Folder { get { return model.Folder; } }
 
         public AfmPage(AfmModel model, Settings settings)
         {
@@ -40,6 +41,14 @@ namespace AssyIdealizer
 
             var heatButton = Add(new Button { Text = "소자 발열 입력", Bounds = new Rectangle(1044, 12, 120, 30), Anchor = Top | Right });
             heatButton.Click += (o, e) => OpenHeat();
+
+            if (model.Couplings.Any(c => c.Contact))
+            {
+                tree.Height -= 40;
+                int open = model.Couplings.Count(c => c.Open);
+                var contacts = Add(new Button { Text = "접촉 종류 지정" + (open == 0 ? "" : " (미지정 " + open + "개)"), Bounds = new Rectangle(16, 612, 340, 32), Anchor = Left | Bottom });
+                contacts.Click += (o, e) => ChooseContacts();
+            }
 
             Fill();
             tree.AfterCheck += Checked;
@@ -85,12 +94,18 @@ namespace AssyIdealizer
             TreeNode made = AddNode(tree.Nodes, "열 커플링  x" + model.Couplings.Count(c => c.Made), "");
             made.Tag = new Pack();
             made.Checked = false;
-            TreeNode rest = null;
+            TreeNode rest = null, open = null;
             foreach (Coupling coupling in model.Couplings)
             {
-                if (!coupling.Made && rest == null)
-                    rest = AddNode(tree.Nodes, "만들지 않은 접촉  x" + model.Couplings.Count(c => !c.Made), "");
-                TreeNode node = AddNode((coupling.Made ? made : rest).Nodes, coupling.Made ? coupling.Name :
+                if (coupling.Open && open == null)
+                {
+                    open = AddNode(tree.Nodes, "종류 미지정 접촉  x" + model.Couplings.Count(c => c.Open), "");
+                    open.Tag = new Pack();
+                    open.Checked = false;
+                }
+                if (!coupling.Drawn && rest == null)
+                    rest = AddNode(tree.Nodes, "만들지 않은 접촉  x" + model.Couplings.Count(c => !c.Drawn), "");
+                TreeNode node = AddNode((coupling.Made ? made : coupling.Open ? open : rest).Nodes, coupling.Drawn ? coupling.Name :
                                         "[" + coupling.Pair + "] " + coupling.Primary + " / " + coupling.Secondary + "  (" + coupling.Shown + ")", "");
                 node.Checked = false;
                 node.Tag = coupling;
@@ -102,6 +117,23 @@ namespace AssyIdealizer
             if (rest != null)
                 rest.Checked = false;
             made.Expand();
+            if (open != null)
+                open.Expand();
+        }
+
+        /// <summary>Set by the main window: shows the changed result folder again.</summary>
+        public Action Reload;
+
+        void ChooseContacts()
+        {
+            bool applied;
+            using (var window = new ContactWindow(model, settings))
+            {
+                window.ShowDialog(this);
+                applied = window.Applied;
+            }
+            if (applied && Reload != null)
+                Reload();
         }
 
         void AddPacks(TreeNode parent, IEnumerable<Place> places, Func<Place, string> title)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -15,23 +16,49 @@ namespace AssyIdealizer
         public const string NameRule = "이름 규칙: [TC][번호][Primary_2_Secondary]. Primary가 항상 먼저 옵니다.";
         public bool Made { get { return State == "생성"; } }
         /// <summary>The state in the words of the window.</summary>
-        public string Shown { get { return State == "실패" ? "미생성" : State; } }
+        public string Shown { get { return State == "실패" ? "미생성" : Open ? "종류 미지정" : State; } }
+        /// <summary>Touching without bolts.</summary>
         public bool Bond { get { return Kind == "bond"; } }
+        /// <summary>mm2, and the element groups in the SIM. Only for contacts without bolts.</summary>
+        public double Area;
+        public string[] Groups = { "", "" };
+        /// <summary>The user can choose what kind of contact it is.</summary>
+        public bool Contact { get { return Bond && Groups[0] != ""; } }
+        /// <summary>No kind chosen, so there is no coupling in the SIM.</summary>
+        public bool Open { get { return State == "미지정"; } }
+        public bool Drawn { get { return Made || Open; } }
+        /// <summary>The same for every contact between these two parts, whichever is the primary one.</summary>
+        public string PartPair { get { return String.Join("|", new[] { Primary, Secondary }.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)); } }
+        public string KindText { get { return !Bond ? Size + " x " + Count : Made ? Size : "접촉"; } }
+
+        public void Assign(ContactType type)
+        {
+            State = type == null ? "미지정" : "생성";
+            Size = type == null ? "BOND" : type.Name;
+            Value = type == null ? "" : ContactType.Text(type.Conductance(Area));
+        }
+
+        public bool Has(ContactType type) { return Made && Size == type.Name && Value == ContactType.Text(type.Conductance(Area)); }
 
         public Coupling Copy() { return (Coupling)MemberwiseClone(); }
         /// <summary>Both parts, the kind with its value, and the note, one per line.</summary>
         public string About
         {
-            get { return Primary + " / " + Secondary + "\n" + (Bond ? "본딩" : "볼트 " + Size + " x " + Count) + (Value == "" ? "" : ", " + Value + " W/K") + "\n" + Note; }
+            get { return Primary + " / " + Secondary + "\n" + (!Bond ? "볼트 " + Size + " x " + Count : (Made ? Size : "접촉, 종류 미지정") + (Area > 0 ? ", " + ContactType.Text(Area) + " mm²" : "")) + (Value == "" ? "" : ", " + Value + " W/K") + "\n" + Note; }
         }
+
+        /// <summary>As Coupling.py writes it.</summary>
+        public string Line { get { return String.Join("\t", State, Pair, Name, Primary, Secondary, Value, Kind, Size, Count, Note, ContactType.Text(Area), Groups[0], Groups[1]); } }
 
         public static List<Coupling> Read(string file)
         {
             return File.ReadAllLines(file, Encoding.UTF8).Select(line => line.Split('\t')).Select(c => {
-                if (c.Length != 10)
+                if (c.Length != 10 && c.Length != 13) // 10 before 1.10.0
                     throw new InvalidDataException("커플링 목록 형식이 다릅니다. " + file);
                 return new Coupling { State = c[0], Pair = c[1], Name = c[2], Primary = c[3], Secondary = c[4], Value = c[5],
-                                      Kind = c[6], Size = c[7], Count = c[8], Note = c[9] };
+                                      Kind = c[6], Size = c[7], Count = c[8], Note = c[9],
+                                      Area = c.Length == 10 ? 0 : Double.Parse(c[10], CultureInfo.InvariantCulture),
+                                      Groups = c.Length == 10 ? new[] { "", "" } : new[] { c[11], c[12] } };
             }).ToList();
         }
     }
@@ -85,8 +112,8 @@ namespace AssyIdealizer
             finally { KeepReports(folder, scripts); }
 
             Sim = sim;
-            int bolts = found.Count(c => c.Made && !c.Bond), bonds = found.Count(c => c.Made && c.Bond);
-            SimInfo = "열 커플링 " + (bolts + bonds) + "개 (볼트 " + bolts + ", 본딩 " + bonds + ")";
+            int open = found.Count(c => c.Open);
+            SimInfo = "볼트 커플링 " + found.Count(c => c.Made) + "개" + (open == 0 ? "" : ", 종류 미지정 접촉 " + open + "개 ([접촉 종류 지정]에서 지정)");
             foreach (string state in new[] { "합침", "제외", "미생성" })
                 if (found.Any(c => c.Shown == state))
                     SimInfo += ", " + state + " " + found.Count(c => c.Shown == state) + "개";
@@ -96,7 +123,7 @@ namespace AssyIdealizer
                 SimInfo += ", " + note;
             // For the 3D view of the program.
             for (int i = 0; i < found.Count; i++)
-                if (found[i].Made)
+                if (found[i].Drawn)
                     File.Move(At("coupling." + i + ".view"), FreshView(Path.Combine(folder, Path.GetFileName(Afm) + "." + found[i].Pair + ".view")));
             File.Move(At("coupling.tsv"), FreshView(Afm + ".couplings"));
         }
@@ -112,7 +139,7 @@ namespace AssyIdealizer
         {
             if (Live == null)
                 return null;
-            var states = new Dictionary<string, string> { { "pick", "요소 고르는 중" }, { "make", "만드는 중" }, { "made", "생성" }, { "merged", "합침" }, { "failed", "실패" } };
+            var states = new Dictionary<string, string> { { "pick", "요소 고르는 중" }, { "make", "만드는 중" }, { "made", "생성" }, { "open", "미지정" }, { "merged", "합침" }, { "failed", "실패" } };
             var plan = new Dictionary<string, Coupling>();
             int read = 0;
             return () => {
@@ -142,7 +169,7 @@ namespace AssyIdealizer
                             coupling.State = "제외";
                     }
                     Shape shape = null;
-                    if (c[0] == "made")
+                    if (c[0] == "made" || c[0] == "open")
                         try { shape = Shape.Read(At("coupling." + c[1] + ".live")); }
                         catch (Exception) { } // Only the picture is missing.
                     TellCoupling(coupling.Copy(), shape);

@@ -461,7 +461,9 @@ namespace AssyIdealizer
             try
             {
                 var next = new AfmPage(AfmModel.Read(folder), settings);
-                ViewTools before = live == null ? null : live.Tools;
+                next.Reload = () => OpenAfm(folder);
+                var shown = page as AfmPage;
+                ViewTools before = live != null ? live.Tools : shown != null && shown.Folder == next.Folder ? shown.Tools : null;
                 pages.Controls.Add(next); // The camera depends on the size.
                 next.Dock = DockStyle.Fill;
                 if (before != null)

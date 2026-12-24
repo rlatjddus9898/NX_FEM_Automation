@@ -128,7 +128,7 @@ namespace AssyIdealizer
             if (!File.Exists(list))
                 return;
             Couplings.AddRange(Coupling.Read(list));
-            foreach (Coupling coupling in Couplings.Where(c => c.Made))
+            foreach (Coupling coupling in Couplings.Where(c => c.Drawn))
             {
                 string file = Path.Combine(views, Afm + "." + coupling.Pair + ".view");
                 Shape shape = File.Exists(file) ? Shape.Read(file) : null;
@@ -208,7 +208,7 @@ namespace AssyIdealizer
                 return "FEM " + Places.Where(p => p.Mapped).Select(p => p.Fem).Distinct(StringComparer.OrdinalIgnoreCase).Count() + "개, 배치 " +
                        Places.Count(p => p.Mapped) + "개" + (missing == 0 ? "" : ", AFM에 없는 부품 배치 " + missing + "개") +
                        (skipped == 0 ? "" : ", 제외 " + skipped + "개") + (suppressed == 0 ? "" : ", 억제 " + suppressed + "개") +
-                       (Couplings.Count == 0 ? "" : ", 열 커플링 " + Couplings.Count(c => c.Made) + "개");
+                       (Couplings.Count == 0 ? "" : ", 열 커플링 " + Couplings.Count(c => c.Made) + "개" + (Couplings.Any(c => c.Open) ? ", 종류 미지정 접촉 " + Couplings.Count(c => c.Open) + "개" : ""));
             }
         }
     }

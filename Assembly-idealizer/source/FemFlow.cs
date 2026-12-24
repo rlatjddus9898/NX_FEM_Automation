@@ -48,7 +48,7 @@ namespace AssyIdealizer
         void CheckStop()
         {
             lock (gate)
-                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("material.stop")) || File.Exists(At("afm.stop")) || File.Exists(At("view.stop")) || File.Exists(At("coupling.stop")) || File.Exists(At("heat.stop")))
+                if (stopRequested || File.Exists(At("fem.stop")) || File.Exists(At("material.stop")) || File.Exists(At("afm.stop")) || File.Exists(At("view.stop")) || File.Exists(At("coupling.stop")) || File.Exists(At("heat.stop")) || File.Exists(At("contact.stop")))
                     throw new OperationCanceledException("중지했습니다.");
         }
 

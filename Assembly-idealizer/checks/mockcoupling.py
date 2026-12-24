@@ -1,4 +1,4 @@
-"""NXOpen stand-in for Coupling.py and Heat.py. Run by mocknx.py.
+"""NXOpen stand-in for Coupling.py, Contact.py and Heat.py. Run by mocknx.py.
 
 The real nx_create_couplings.py picks the elements and creates groups and couplings. Only the bolt scan is replaced:
 finding bolts and contacts needs real CAD geometry. MOCK_SCAN names a folder with the CSV files it would have written.
@@ -16,7 +16,7 @@ from types import SimpleNamespace as NS
 journal = Path(sys.argv[1])
 scan = journal.parent/'coupling'/'nx_boltscan.py'
 source = os.environ.get('MOCK_SCAN', '')
-if journal.name == 'Heat.py':
+if journal.name != 'Coupling.py':
     pass
 elif source == 'fail':
     scan.write_text('def main():\n    raise RuntimeError("scan failed")\n')
@@ -104,9 +104,15 @@ class Table:
     def GetBasePropertyType(self, name): return 'ScalarFieldWrapper' if name == self.names[2] else 'Integer'
 
 
+def points(elements):
+    return [[[n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z] for n in e.GetNodes()] for e in elements]
+
+
 class Simulation:
+    SimulationObjects = property(lambda self: self.objects)
+
     def __init__(self):
-        self.made, self.ActiveSolution, self.Loads = [], None, []
+        self.objects, self.ActiveSolution, self.Loads = [], None, []
         self.LbcFolders = NS(CreateFolder=lambda name, kind, parent: Thing(name))
 
     def CreateSolution(self, solver, analysis, kind, name, *axisym):
@@ -124,9 +130,10 @@ class Simulation:
             time.sleep(float(os.environ.get('MOCK_DELAY', 0)))
             if os.environ.get('MOCK_BC_FAIL', 'no such name') in name:
                 raise RuntimeError('BC refused')
-            self.made.append(dict(name=name, value=table.value, folder=builder.DestinationFolder.Name,
-                                  sides=[[[[n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z] for n in e.GetNodes()] for e in sides[i].items] for i in (0, 1)]))
-            return Thing(name)
+            self.objects.append(Thing(name, data=dict(name=name, value=table.value, text=getattr(table, 'text', ''),
+                                                      folder=builder.DestinationFolder and builder.DestinationFolder.Name,
+                                                      sides=[points(sides[i].items) for i in (0, 1)])))
+            return self.objects[-1]
 
         builder = NS(PropertyTable=table, TargetSetManager=NS(SetTargetSetGroup=lambda i, kind, group: sides.__setitem__(i, group)),
                      DestinationFolder=None, CommitAddBc=commit, Destroy=lambda: None)
@@ -196,7 +203,8 @@ class Sim(Thing):
     def Save(self, components, close):
         assert (components, close) == ('no', 'no')
         Path(self.FullPath).write_text(json.dumps(dict(afm=self.afm.FullPath, solution=self.Simulation.ActiveSolution and self.Simulation.ActiveSolution.Name,
-                                                       couplings=self.Simulation.made,
+                                                       couplings=[o.data for o in self.Simulation.objects],
+                                                       elements={g.Name: points(g.items) for g in self.CaeGroups},
                                                        loads=[o.data for o in self.Simulation.Loads], fields={f.Name: f.data for f in self.FieldManager.Fields}, groups=[g.Name for g in self.CaeGroups])), encoding='utf-8')
 
 
@@ -210,10 +218,11 @@ class Parts(list):
             part = Sim(path)
             part.FinalizeCreation(self.BaseWork, -1, [])
             assert data['afm'] == part.afm.FullPath
-            part.Simulation.made, part.Simulation.ActiveSolution = data['couplings'], data['solution'] and Thing(data['solution'])
+            part.Simulation.objects = [Thing(o['name'], data=o) for o in data['couplings']]
+            part.Simulation.ActiveSolution = data['solution'] and Thing(data['solution'])
             part.Simulation.Loads = [Thing(o['name'], data=o) for o in data['loads']]
             part.FieldManager.Fields.extend(Field(n, d) for n, d in data['fields'].items())
-            part.CaeGroups.extend(Thing(name) for name in data['groups'])
+            part.CaeGroups.extend(Thing(name, items=[element('Tri', p, None) for p in data['elements'][name]]) for name in data['groups'])
             return part, None
         part = Thing(FullPath=path)
         if path.endswith('.afm'):
@@ -232,7 +241,7 @@ class Parts(list):
 
 def delete(items):
     sim = parts.BaseWork
-    for owner in (sim.Simulation.Loads, sim.CaeGroups):
+    for owner in (sim.Simulation.Loads, sim.Simulation.objects, sim.CaeGroups):
         owner[:] = [o for o in owner if o not in items]
     return 0
 

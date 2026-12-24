@@ -228,12 +228,12 @@ namespace AssyIdealizer
         {
             ListViewItem row = joints.Items.Cast<ListViewItem>().FirstOrDefault(i => ((Coupling)i.Tag).Pair == c.Pair);
             if (row == null)
-                row = joints.Items.Add(new ListViewItem(new[] { c.Pair, c.Primary + " ↔ " + c.Secondary, c.Bond ? "본딩" : c.Size + " x " + c.Count, "" }));
+                row = joints.Items.Add(new ListViewItem(new[] { c.Pair, c.Primary + " ↔ " + c.Secondary, c.KindText, "" }));
             row.Tag = c;
             row.SubItems[1].Text = c.Primary + " ↔ " + c.Secondary;
             row.SubItems[3].Text = c.Shown;
             row.ToolTipText = c.About;
-            row.ForeColor = c.Made ? Good : c.State.EndsWith("중") ? Color.Black : Muted;
+            row.ForeColor = c.Made ? Good : c.Open || c.State.EndsWith("중") ? Color.Black : Muted;
             if (c.State.EndsWith("중") && joints.SelectedItems.Count == 0)
                 row.EnsureVisible();
             if (shape != null && shape.Triangles > 0 && !patches.ContainsKey(c.Pair))
@@ -295,7 +295,7 @@ namespace AssyIdealizer
             int waiting = rows.Values.Count(r => r.SubItems[1].Text != "제외" && r.SubItems[1].Text != "건너뜀" && !(idealized && r.SubItems[1].Text == "대기"));
             tabs.TabPages[0].Text = "부품" + (waiting == 0 ? "" : "  FEM " + made.Count + " / " + waiting);
             if (joints.Items.Count > 0)
-                tabs.TabPages[1].Text = "열 커플링 " + joints.Items.Cast<ListViewItem>().Count(i => ((Coupling)i.Tag).Made) + " / " + joints.Items.Count;
+                tabs.TabPages[1].Text = "열 커플링 " + joints.Items.Cast<ListViewItem>().Count(i => ((Coupling)i.Tag).Drawn) + " / " + joints.Items.Count;
         }
 
         /// <summary>The list of the couplings is only known after the scan, so the steps are shown from the start.</summary>

@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyVersion("1.10.0.0")]
 
 namespace AssyIdealizer
 {
@@ -25,6 +25,8 @@ namespace AssyIdealizer
                 return RunMaterials(args);
             if (args.Length > 0 && args[0] == "--heat")
                 return RunHeat(args);
+            if (args.Length > 0 && args[0] == "--contacts")
+                return RunContacts(args);
             try
             {
                 ShowWindow(args.Length > 0 ? args[0] : null);
@@ -171,6 +173,41 @@ namespace AssyIdealizer
             {
                 string folder = args[1], runner = args.Length > 3 && args[2] == "--nx" ? Path.GetFullPath(args[3]) : Engine.FindRunner();
                 Console.WriteLine(new Engine().ApplyHeat(folder, HeatPlan.Read(Path.Combine(folder, HeatPlan.FileName)), runner));
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+        }
+
+        // --contacts <result folder> [--nx run_journal.exe] "<part>|<part>=<type>:<k>:<t mm>:<h>:<W/K>" ...   nothing after = removes the coupling
+        static int RunContacts(string[] args)
+        {
+            try
+            {
+                string runner = Engine.FindRunner();
+                var all = AfmModel.Read(args[1]).Couplings.Where(c => c.Contact).ToList();
+                var jobs = new Dictionary<Coupling, ContactType>();
+                for (int i = 2; i < args.Length; i++)
+                {
+                    if (args[i] == "--nx")
+                    {
+                        runner = Path.GetFullPath(args[++i]);
+                        continue;
+                    }
+                    int at = args[i].LastIndexOf('=');
+                    string pair = String.Join("|", args[i].Substring(0, at).Split('|').OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+                    string[] v = args[i].Substring(at + 1).Split(':');
+                    var found = all.Where(c => c.PartPair.Equals(pair, StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (found.Count == 0)
+                        throw new Exception("볼트 없이 맞닿은 부품이 아닙니다. " + pair);
+                    var values = v.Skip(1).Select(t => t == "" ? (double?)null : Number(t)).ToList();
+                    foreach (Coupling c in found)
+                        jobs[c] = v[0] == "" ? null : new ContactType { Name = v[0], Conductivity = values[0], Thickness = values[1], PerArea = values[2], Total = values[3] };
+                }
+                Console.WriteLine(new Engine().ApplyContacts(args[1], jobs, runner));
                 return 0;
             }
             catch (Exception ex)

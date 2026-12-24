@@ -1,7 +1,7 @@
 """Stand-in for run_journal.exe. The real 3.7 journal controls the batch. Only NX itself is simulated.
 
 A test PRT is JSON: {"solid": bool, "children": [file names], "suppressed": "a.prt|b.prt", "fail": bool,
-"wait": bool}. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys. The coupling and heat journals run
+"wait": bool}. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys. The coupling, contact and heat journals run
 with mockcoupling.py, the list of the components with mockcad.py.
 """
 import importlib.util
@@ -28,7 +28,7 @@ if not sys.argv[1].endswith('.py'):
                  '-target:exe', '-vbruntime*']
     subprocess.run(build + refs + ['-r:' + shim, '-out:' + program, str(source)], check=True)
     sys.exit(subprocess.run(['mono', program], env=dict(os.environ, MONO_PATH=str(Path(shim).parent))).returncode)
-if Path(sys.argv[1]).name in ('Coupling.py', 'Heat.py'):
+if Path(sys.argv[1]).name in ('Coupling.py', 'Heat.py', 'Contact.py'):
     exec(compile(Path(os.environ['MOCK_COUPLING']).read_text(encoding='utf-8'), 'mockcoupling.py', 'exec'))
     sys.exit()
 if Path(sys.argv[1]).name == 'CadView.py':

@@ -173,7 +173,7 @@ def same_for_same_parts():
             if pair not in moved and kind(pair) not in whole:
                 bond = kept.get(pair)
             elif pair in moved or areas.get(pair) != bond['area']:
-                bond['note'] += ' (근처 볼트는 이 부품을 조이지 않는 것으로 보고 본딩)'
+                bond['note'] += ' (근처 볼트는 이 부품을 조이지 않는 것으로 보고 맞닿은 면으로 처리)'
             if bond:
                 result.append(bond)
         return result

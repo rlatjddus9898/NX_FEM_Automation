@@ -3,6 +3,9 @@
 
 Creates <assembly>_i_sim1.sim for the AFM and runs Thermo-coupling's nx_create_couplings.py on it. That journal
 and nx_boltscan.py lie next to SimCommon.py, without changes. Nothing but the new SIM is saved.
+
+A contact without bolts gets its two element groups, but no coupling and no value: only the user knows whether it is a
+lead, solder or a thermal pad. Contact.py makes the coupling once that is chosen.
 """
 import collections
 import csv
@@ -33,7 +36,7 @@ WHY = re.compile(r'    \[(?:실패|건너뜀)\] (.+)')
 
 
 def tell(*cells):
-    """One line for the live list of the program: plan, pick, make, made, merged or failed, then the pair."""
+    """One line for the live list of the program: plan, pick, make, made, open, merged or failed, then the pair."""
     with io.open(at('live'), 'a', encoding='utf-8') as file:
         # The dot marks a complete line.
         file.write('\t'.join([line(c) for c in cells] + ['.']) + '\n')
@@ -60,7 +63,7 @@ def joint_list():
 
 def watch(module):
     """Records what the journal creates. Its own functions do the work."""
-    members, made, broken = {}, {}, {}
+    members, made, broken, bonds = {}, {}, {}, set()
     names, seen, left = {}, [], set()
     SimCommon.scan_stage[0], SimCommon.scan_brief[0] = stage, job.brief
 
@@ -88,6 +91,9 @@ def watch(module):
         stage('볼트와 접촉면 찾기')
         done = scan(config, log)
         for row in joint_list():
+            if row['kind'] == 'bond':
+                bonds.add(row['pair'])
+                row['value'] = ''
             wanted = row['confidence'] != '낮음'
             if wanted:
                 names[row['pair']] = '%s ↔ %s' % (line(row['primary']), line(row['secondary']))
@@ -144,13 +150,18 @@ def watch(module):
         left.discard(pair)
         stage('커플링 만들기 %d/%d · %s' % (number, max(number, len(names) - len(left - set(broken))), names.get(pair, name)))
         tell('make', pair, '', *ends)
+        if pair in bonds:
+            made[pair] = (name, '', sides, ends, [module.named(g) for g in (primary, secondary)])
+            patch(os.path.join(WORK, 'coupling.%s.live' % pair), sides)
+            tell('open', pair, '', *ends)
+            return primary
         try:
             result = coupling(part, simulation, name, primary, secondary, *rest)
         except Exception as ex:
             broken[pair] = line(ex)
             tell('failed', pair, broken[pair])
             raise
-        made[pair] = (name, rest[0], sides, ends)
+        made[pair] = (name, rest[0], sides, ends, [])
         patch(os.path.join(WORK, 'coupling.%s.live' % pair), made[pair][2])
         tell('made', pair, '', *ends)
         return result
@@ -203,14 +214,19 @@ def results(module, made, broken, skipped):
     reasons, merged = read_log(log)
     with io.open(joints, encoding='utf-8-sig', newline='') as file:
         joint_rows = list(csv.DictReader(file))
+    # The journal puts the elements of merged pairs into one group.
+    areas = collections.Counter()
+    for row in joint_rows:
+        if row['kind'] == 'bond':
+            areas[merged.get(row['pair'], row['pair'])] += float(row['contact_mm2'] or 0)
     rows = []
     for row in joint_rows:
-        pair, name, state, note, value = row['pair'], '', '제외', '', row['value']
+        pair, name, state, note, value, groups = row['pair'], '', '제외', '', '' if row['kind'] == 'bond' else row['value'], []
         ends = [row['primary'], row['secondary']]
         if pair in made:
-            name, value, sides, final = made[pair]
+            name, value, sides, final, groups = made[pair]
             ends = final if all(final) else ends
-            state = '생성'
+            state = '미지정' if groups else '생성'
             note = '%s개 / %s개 요소' % tuple(len(side) for side in sides)
             patch(os.path.join(WORK, 'coupling.%d.view' % len(rows)), sides)
         elif merged.get(pair) in made:
@@ -223,7 +239,8 @@ def results(module, made, broken, skipped):
             state, note = '실패', '만들지 못함. 로그를 확인하세요.'
         if state == '실패' and skipped.intersection((row['primary'].casefold(), row['secondary'].casefold())):
             state, note = '제외', 'FEM을 만들지 않기로 한 부품'
-        rows.append([state, pair, name, ends[0], ends[1], value, row['kind'], row['size'], row['bolt_count'], note])
+        rows.append([state, pair, name, ends[0], ends[1], value, row['kind'], row['size'], row['bolt_count'], note,
+                     '%g' % areas.get(pair, 0)] + (groups or ['', '']))
     write(at('tsv'), ''.join('\t'.join(line(v) for v in row) + '\n' for row in rows))
 
 
@@ -240,6 +257,12 @@ def main():
     with io.open(config, encoding='utf-8') as file:
         values = json.load(file)
     values.update(dry_run=False, run_scan=True, scan_path=os.path.join(HERE, 'ScanSteps.py'), joints_path='', element_label_limit=1000000000)
+    write(config, json.dumps(values, ensure_ascii=False, indent=1))
+    # Without a thickness the scan gives contacts without bolts no conductance.
+    config = os.path.join(HERE, 'bolt_scan.json')
+    with io.open(config, encoding='utf-8') as file:
+        values = json.load(file)
+    values['bond_thickness'] = 0
     write(config, json.dumps(values, ensure_ascii=False, indent=1))
     os.environ['NX_THERMAL_LOG_DIR'] = HERE
     os.environ.pop('NX_THERMAL_INFORMATION', None)  # The log file is only written in the summary mode.

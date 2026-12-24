@@ -30,6 +30,9 @@ namespace AssyIdealizer
         /// <summary>TET edge length. 0 lets NX choose.</summary>
         public double ElementSize { get; set; }
         public List<Material> Materials { get; set; }
+        /// <summary>Contacts without bolts: the kinds, and the kind of every pair of parts ("A|B" to its name).</summary>
+        public List<ContactType> ContactTypes { get; set; }
+        public Dictionary<string, string> ContactPairs { get; set; }
         public string Runner { get; set; }
         /// <summary>Opens the 3D window that shows the FEMs and the couplings during the run.</summary>
         public bool ShowLive { get; set; }
@@ -47,6 +50,8 @@ namespace AssyIdealizer
             ExcludeRules = ExcludeRule.Defaults();
             Runner = "";
             Materials = Material.Defaults();
+            ContactTypes = ContactType.Defaults();
+            ContactPairs = new Dictionary<string, string>();
         }
 
         /// <summary>exclude_text of the journal.</summary>
@@ -198,7 +203,7 @@ namespace AssyIdealizer
 
         void WriteStop()
         {
-            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop", "coupling.stop", "heat.stop", "cad.stop" })
+            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop", "coupling.stop", "heat.stop", "contact.stop", "cad.stop" })
                 File.WriteAllText(Path.Combine(WorkDir, name), "stop");
         }
 
