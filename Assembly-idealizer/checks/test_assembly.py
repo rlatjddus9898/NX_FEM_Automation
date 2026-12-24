@@ -519,14 +519,14 @@ class AssemblyRun(unittest.TestCase):
         name = '[TC][001][plate_2_board]'
         # A missing value is not guessed.
         lead = 'length=2,count=48,'
-        for kind, values, text in (('Thermal pad', 'k=.003', 'Pad 두께'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
+        for kind, values, text in (('Thermal pad', 'h=0', '0보다'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
                                    ('Lead soldering', lead + 'width=.3,height=.2,area=.06', '한 가지'), ('Ball lead', 'count=2.5,radius=.3', '정수'),
                                    ('Ball lead', 'count=100,radius=-1', '0보다'), ('Glue', 'k=1', '종류')):
             run, sim, rows = self.contacts('plate|board::%s::%s' % (kind, values))
             self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (1, [], '미지정', ''), values)
             self.assertIn(text, run.stderr)
-        # The default conductivities are 0.33 and 0.05 W/mmK, the default depth is the radius. The pad covers 900 mm2. The older coupling is replaced.
-        for kind, values, wanted in (('Thermal pad', 'k=.003,thickness=.5', 5.4), ('Lead soldering', lead + 'width=.3,height=.2', .4752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
+        # The default conductivities are 0.33 and 0.05 W/mmK, the default depth is the radius. The pad covers 900 mm2 and is joined with 1 W/mm2K. The older coupling is replaced.
+        for kind, values, wanted in (('Thermal pad', 'h=1', 900), ('Thermal pad', 'h=.1', 90), ('Lead soldering', lead + 'width=.3,height=.2', .4752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
                                      ('Ball lead', 'count=100,radius=.3', 4.71239), ('Ball lead', 'count=100,radius=.3,depth=.6', 2.35619), ('직접 입력', 'total=7', 7)):
             run, sim, rows = self.contacts('board|plate::%s::%s' % (kind, values))
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

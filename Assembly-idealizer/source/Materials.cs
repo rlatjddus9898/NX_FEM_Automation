@@ -9,6 +9,7 @@ namespace AssyIdealizer
     /// <summary>A material category. SI units. A value that is not entered yet stays null and is never guessed.</summary>
     public class Material
     {
+        public const string Pad = "Thermal pad";
         public string Name { get; set; }
         public double? Density { get; set; }
         public double? Heat { get; set; }
@@ -20,7 +21,8 @@ namespace AssyIdealizer
                 new Material { Name = "PCB" },
                 new Material { Name = "General_EEE" },
                 // AL6061-T6, the same values as module/open_box/source/PanelDesk.cs.
-                new Material { Name = "Aluminium", Density = 2700, Heat = 896, Conductivity = 167 }
+                new Material { Name = "Aluminium", Density = 2700, Heat = 896, Conductivity = 167 },
+                new Material { Name = Pad }
             };
         }
 

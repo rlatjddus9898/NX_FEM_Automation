@@ -54,7 +54,10 @@ namespace AssyIdealizer
                     return new[] { new ContactField("count", "Ball 개수", "개"), new ContactField("radius", "Ball 반지름", "mm"),
                                    new ContactField("k", "Solder 전도도", "W/mm·K", .05), new ContactField("depth", "실장깊이", "mm", null, "빈칸이면 Ball 반지름") };
                 case Pad:
-                    return new[] { new ContactField("k", "Pad 전도도", "W/mm·K"), new ContactField("thickness", "Pad 두께", "mm") };
+                    // The pad is a part with its own FEM, which already has its resistance. Its faces are only joined, without a contact resistance.
+                    // 1e6 W/m2K is what Maya advises in place of the Perfect Contact type, which may not converge on meshes that do not match:
+                    // https://help.mayahtt.com/kb/topics/troubleshooting_convergence_issues.html
+                    return new[] { new ContactField("h", "접촉 열전달계수", "W/mm²·K", 1) };
                 case Direct:
                     return new[] { new ContactField("total", "접촉 1곳의 값", "W/K") };
             }
@@ -64,7 +67,7 @@ namespace AssyIdealizer
         public static string Formula(string name)
         {
             return name == Lead ? "G = 개수 × 전도도 × 단면적 ÷ 길이" : name == Ball ? "G = 개수 × 전도도 × π × 반지름² ÷ 실장깊이" :
-                   name == Pad ? "G = 전도도 × 맞닿은 넓이 ÷ 두께" : name == Direct ? "G = 입력한 값" : "";
+                   name == Pad ? "G = 접촉 열전달계수 × 맞닿은 넓이\n접촉저항을 무시하려고 크게 둔 값입니다. 패드 저항은 패드 FEM의 재료 전도도로 계산됩니다." : name == Direct ? "G = 입력한 값" : "";
         }
 
         double? Get(string key)
@@ -106,7 +109,7 @@ namespace AssyIdealizer
             {
                 case Lead: return Values["count"] * Values["k"] * (Get("area") ?? Values["width"] * Values["height"]) / Values["length"];
                 case Ball: return Values["count"] * Values["k"] * Math.PI * Values["radius"] * Values["radius"] / (Get("depth") ?? Values["radius"]);
-                case Pad: return Values["k"] * area / Values["thickness"];
+                case Pad: return Values["h"] * area;
                 default: return Values["total"];
             }
         }

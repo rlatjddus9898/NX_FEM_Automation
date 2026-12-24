@@ -30,6 +30,8 @@ namespace AssyIdealizer
         /// <summary>TET edge length. 0 lets NX choose.</summary>
         public double ElementSize { get; set; }
         public List<Material> Materials { get; set; }
+        /// <summary>The material for thermal pads, new in 1.12.0, was offered once. The user may have deleted it since.</summary>
+        public bool PadMaterial { get; set; }
         /// <summary>Contacts without bolts: the kind and its values for every pair of parts ("A|B").</summary>
         public Dictionary<string, ContactType> Contacts { get; set; }
         public string Runner { get; set; }
@@ -74,6 +76,14 @@ namespace AssyIdealizer
                         saved.ExcludeRules.AddRange(ExcludeRule.Own(own));
                         saved.SkipNames = null;
                     }
+                    if (!saved.PadMaterial)
+                    {
+                        if (!saved.Materials.Any(m => m.Name == Material.Pad))
+                            saved.Materials.Add(new Material { Name = Material.Pad });
+                        saved.PadMaterial = true;
+                    }
+                    // In 1.11.0 a pad contact had the conductivity and the thickness of the pad.
+                    saved.Contacts = saved.Contacts.Where(c => c.Value != null && c.Value.Problem() == "").ToDictionary(c => c.Key, c => c.Value);
                     return saved;
                 }
             }

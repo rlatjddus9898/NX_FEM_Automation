@@ -111,7 +111,8 @@ namespace AssyIdealizer
         static string Suggest(string fem)
         {
             string name = fem.ToUpperInvariant();
-            return name.Contains("PCB") || name.Contains("PWB") ? "PCB" : name.Contains("EEE") ? "General_EEE" : "";
+            return name.Contains("PCB") || name.Contains("PWB") ? "PCB" : name.Contains("EEE") ? "General_EEE" :
+                   System.Text.RegularExpressions.Regex.IsMatch(name, "(^|[^A-Z])PAD([^A-Z]|$)") ? Material.Pad : "";
         }
 
         T Add<T>(T control) where T : Control
