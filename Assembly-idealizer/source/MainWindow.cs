@@ -119,7 +119,7 @@ namespace AssyIdealizer
                                       Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom });
             openLog = AddButton("실행 기록", 608, 598, 112, 34, () => Open(engine.WorkDir));
             openResult = AddButton("결과 폴더", 732, 598, 112, 34, () => Open(ResultFolder()));
-            materials = AddButton("FEM 재료 지정", 732, 638, 112, 34, ChooseMaterials);
+            materials = AddButton("FEM 재료 지정", 732, 638, 112, 34, () => ChooseMaterials(engine != null && engine.Parts.Any(p => p.Fem != "") ? ResultFolder() : AskFolder("FEM이 있는 결과 폴더 선택")));
             view = AddButton("이전 결과 열기", 608, 638, 112, 34, () => OpenAfm(AskFolder("AFM이 있는 결과 폴더 선택")));
             heatLoads = AddButton("소자 발열 입력", 484, 638, 112, 34, EnterHeat);
             materials.Anchor = view.Anchor = heatLoads.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
@@ -421,12 +421,9 @@ namespace AssyIdealizer
         }
 
         /// <summary>Uses the FEMs of this run, or lets the user pick the result folder of an earlier one.</summary>
-        void ChooseMaterials()
+        void ChooseMaterials(string folder)
         {
-            if (!Engine.IsRunner(settings.Runner) && !ChooseRunner())
-                return;
-            string folder = engine != null && engine.Parts.Any(p => p.Fem != "") ? ResultFolder() : AskFolder("FEM이 있는 결과 폴더 선택");
-            if (folder == null)
+            if (folder == null || (!Engine.IsRunner(settings.Runner) && !ChooseRunner()))
                 return;
             if (Directory.GetFiles(folder, "*_i*.fem").Length == 0)
             {
@@ -462,6 +459,7 @@ namespace AssyIdealizer
             {
                 var next = new AfmPage(AfmModel.Read(folder), settings);
                 next.Reload = () => OpenAfm(folder);
+                next.Materials = () => ChooseMaterials(folder);
                 var shown = page as AfmPage;
                 ViewTools before = live != null ? live.Tools : shown != null && shown.Folder == next.Folder ? shown.Tools : null;
                 pages.Controls.Add(next); // The camera depends on the size.

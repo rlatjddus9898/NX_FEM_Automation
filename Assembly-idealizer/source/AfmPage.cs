@@ -42,11 +42,13 @@ namespace AssyIdealizer
             var heatButton = Add(new Button { Text = "소자 발열 입력", Bounds = new Rectangle(1044, 12, 120, 30), Anchor = Top | Right });
             heatButton.Click += (o, e) => OpenHeat();
 
+            tree.Height -= 40;
+            var materials = Add(new Button { Text = "FEM 재료 지정", Bounds = new Rectangle(16, 612, 116, 32), Anchor = Left | Bottom });
+            materials.Click += (o, e) => { if (Materials != null) Materials(); };
             if (model.Couplings.Any(c => c.Contact))
             {
-                tree.Height -= 40;
                 int open = model.Couplings.Count(c => c.Open);
-                var contacts = Add(new Button { Text = "접촉 종류 지정" + (open == 0 ? "" : " (미지정 " + open + "개)"), Bounds = new Rectangle(16, 612, 340, 32), Anchor = Left | Bottom });
+                var contacts = Add(new Button { Text = "접촉 종류 지정" + (open == 0 ? "" : " (미지정 " + open + "개)"), Bounds = new Rectangle(140, 612, 216, 32), Anchor = Left | Bottom });
                 contacts.Click += (o, e) => ChooseContacts();
             }
 
@@ -123,6 +125,8 @@ namespace AssyIdealizer
 
         /// <summary>Set by the main window: shows the changed result folder again.</summary>
         public Action Reload;
+        /// <summary>Set by the main window: opens the material window for this result folder.</summary>
+        public Action Materials;
 
         void ChooseContacts()
         {
