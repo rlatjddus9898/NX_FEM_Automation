@@ -1,4 +1,4 @@
-# 조립품 일괄 이상화·FEM·AFM 1.18.2
+# 조립품 일괄 이상화·FEM·AFM 1.18.3
 
 [AssyIdealizer.exe 다운로드](dist/AssyIdealizer.exe?raw=true) · [ZIP 다운로드](dist/AssyIdealizer.zip?raw=true)
 
@@ -171,7 +171,7 @@
 |---|---|---|
 | Lead soldering | 길이, 단면 가로와 세로 또는 1개 단면적, 개수, Lead 선 전도도 (0.033) | G = 개수 × 전도도 × 단면적 ÷ 길이 |
 | Ball lead | 개수, 반지름, Solder 전도도 (0.05), 실장깊이 (Ball 반지름) | G = 개수 × 전도도 × π × 반지름² ÷ 실장깊이 |
-| Perfect contact | 없음 | NX의 Perfect Contact. 접촉저항 없음 |
+| Perfect contact | 없음 | G = 1 W/mm²·K × 맞닿은 넓이. 접촉저항이 거의 없음 |
 | Thermal pad (모델링 안 함) | 전도도, 가로, 세로, 두께 | G = 전도도 × 가로 × 세로 ÷ 두께 |
 | 직접 입력 | W/K | 입력한 값 |
 
@@ -179,8 +179,7 @@
 
 - **부품으로 모델링한 Thermal pad는 Perfect contact로 지정합니다.** 패드 저항은 패드 FEM이 재료 전도도와 두께로 계산하므로 커플링에는 넣지 않습니다. 소자↔패드와 패드↔구조물 두 접촉에 모두 Perfect contact를 지정하고, 패드 FEM에는 [FEM 재료 지정]에서 패드 전도도를 넣으세요. 패드 두께는 눌린 뒤의 두께로 모델링하고 양쪽 면이 맞닿게 둡니다.
 - **모델링하지 않은 패드는 Thermal pad (모델링 안 함)로 지정합니다.** 패드 양쪽의 두 부품을 직접 잇고, 패드 저항은 입력한 전도도와 치수로 계산합니다. 패드에 FEM이 있으면 쓰지 마세요. 저항이 두 번 들어갑니다.
-- Perfect Contact는 Primary 요소마다 가장 가까운 Secondary 요소를 저항 없이 잇습니다. 패드와 맞닿는 부품의 요소 크기를 비슷하게 두세요. [Maya 설명](https://help.mayahtt.com/kb/topics/thermal_coupling_types.html)에 따르면 메시가 맞지 않으면 수렴 문제가 생길 수 있습니다. 1.17.0까지 있던 종류 Perfect contact (값)은 없앴고, 그렇게 지정한 접촉은 Perfect contact로 바뀝니다.
-- Perfect Contact의 NX Open 이름은 공개 문서에 없습니다. 프로그램은 SIM에 이미 있는 Perfect Contact에서 이름을 읽거나 후보를 차례로 시도합니다. 찾지 못하면 다른 접촉만 반영하고 알려 줍니다. SIM에 Perfect Contact를 손으로 하나 만들고 저장한 뒤 다시 반영하면 그 이름을 읽어 다음에도 씁니다. 손으로 만든 것은 지우세요. 1.17.0까지 이름을 찾다가 SIM에 남던 `Perfect Contact test`는 더 만들지 않고, 남은 것은 다음 **SIM에 반영** 때 지웁니다.
+- **Perfect contact는 저항이 거의 없는 큰 값의 커플링입니다(1.18.3부터).** 두께 0.5 mm, 전도도 0.003 W/mm·K인 패드는 면적당 0.006 W/mm²·K이므로, 커플링의 1 W/mm²·K는 저항을 1 % 미만으로 더합니다. NX의 Perfect Contact 종류는 SIM에는 들어가지만 Solve에서 `selection 2 unsupported solid elements found`로 거부되어 쓰지 않습니다. 1.18.2까지 만든 Perfect Contact는 결과 폴더를 다시 열면 **반영 대기**로 나오고, **SIM에 반영**을 누르면 값이 있는 커플링으로 바뀝니다.
 - 개수는 소자 하나의 Lead나 Ball 개수입니다. 커플링은 맞닿은 면 전체의 요소에 겁니다.
 - 원본 CAD에서 0.1 mm 넘게 5 mm까지 떨어져 마주 보는 면은 **떨어져 있음**(회색)으로 목록에 나옵니다. 종류를 지정하지 않으면 커플링을 만들지 않습니다. 이미 맞닿은 두 부품이나 사이에 FEM이 있는 부품이 끼어 있는 면은 나오지 않습니다.
 - 지정한 값은 결과 폴더에 커플링마다 저장됩니다. 같은 두 부품의 커플링이 모두 같은 값이면 부품 이름별로도 저장되어 다음 실행에서 채워집니다. 새 SIM에는 **SIM에 반영**을 한 번 눌러야 들어갑니다. 1.14.0까지의 종류 Thermal pad는 Perfect contact로 이어지고, 저장된 Lead 전도도 0.33(이전 기본값)은 1.15.0에서 0.033으로 한 번 바뀝니다. 1.10.0에서 지정한 값과 1.11.0의 Thermal pad 값은 이어지지 않습니다.

@@ -156,7 +156,7 @@ class Simulation:
         return Thing(name)
 
     def CreateBcBuilderForSimulationObjectDescriptor(self, descriptor, name, kind):
-        if descriptor not in ('Contact Thermal Coupling', os.environ.get('MOCK_PERFECT', 'Perfect Contact')) or kind != 35:
+        if descriptor != 'Contact Thermal Coupling' or kind != 35:
             raise RuntimeError('invalid descriptor')
         sides = {}
         table = Table()

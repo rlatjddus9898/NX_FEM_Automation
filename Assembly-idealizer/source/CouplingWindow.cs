@@ -116,7 +116,7 @@ namespace AssyIdealizer
                 bool waits = jobs.TryGetValue(c, out type);
                 bool digits = c.Value != "" && Char.IsDigit(c.Value[0]);
                 item.SubItems[3].Text = !c.Bond ? "볼트 " + c.Size + " x " + c.Count : waits ? (type == null ? "지우기" : type.Name) : c.Made ? c.Size : c.Near ? "떨어져 있음" : "미지정";
-                item.SubItems[4].Text = waits ? (type == null || type.Perfect ? "" : type.Shown) : digits ? c.Value : "";
+                item.SubItems[4].Text = waits ? (type == null ? "" : type.Shown(c.Area)) : digits ? c.Value : "";
                 item.SubItems[5].Text = waits ? "반영 대기" : c.Open ? "미지정" : c.Apart ? "커플링 없음" : "반영됨";
                 item.ForeColor = waits ? Accent : c.Open ? Unset : c.Apart ? Muted : list.ForeColor;
                 item.ToolTipText = c.Name + "\n" + c.About;

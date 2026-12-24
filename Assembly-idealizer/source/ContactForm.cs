@@ -211,7 +211,7 @@ namespace AssyIdealizer
             if (problem != "")
                 text += "\n" + problem;
             else if (!type.Perfect)
-                text += "\n접촉 1곳당 " + type.Conductance().ToString("G4", CultureInfo.InvariantCulture) + " W/K";
+                text += "\n접촉 1곳당 " + type.Conductance(0).ToString("G4", CultureInfo.InvariantCulture) + " W/K";
             result.Text = text;
         }
     }

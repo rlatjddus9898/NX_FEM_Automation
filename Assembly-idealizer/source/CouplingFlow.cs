@@ -39,10 +39,11 @@ namespace AssyIdealizer
         {
             State = type == null ? "미지정" : "생성";
             Size = type == null ? "BOND" : type.Name;
-            Value = type == null ? "" : type.Shown;
+            Value = type == null ? "" : type.Shown(Area);
         }
 
-        public bool Has(ContactType type) { return Made && Size == type.Name && Value == type.Shown; }
+        /// <summary>False for a Perfect Contact of 1.13.0 to 1.18.2, which has no value, so that it is replaced.</summary>
+        public bool Has(ContactType type) { return Made && Size == type.Name && Value == type.Shown(Area); }
 
         public Coupling Copy() { return (Coupling)MemberwiseClone(); }
         /// <summary>Both parts, the kind with its value, and the note, one per line.</summary>

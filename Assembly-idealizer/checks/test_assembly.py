@@ -619,23 +619,25 @@ class AssemblyRun(unittest.TestCase):
         run, after, rows = self.contacts('plate|board::직접 입력::total=5', MOCK_BC_FAIL='[TC]')
         self.assertEqual((run.returncode, after, rows[0][7]), (1, sim, '직접 입력'))
         self.assertIn('커플링 커밋 실패', run.stderr)
-        # The pad gets the Perfect Contact type, without a value. If this NX uses an unknown name, nothing changes until the SIM has one.
-        run, after, rows = self.contacts('plate|board::Perfect contact', MOCK_PERFECT='Ideal Perfect 1')
-        self.assertEqual((run.returncode, after, rows[0][7]), (0, sim, '직접 입력'), run.stderr)
-        self.assertIn('Perfect Contact 1개는 만들지 못했습니다', run.stdout)
-        out = self.cad/'top_idealized_parts'
-        self.assertIn('%s : Contact Thermal Coupling' % name, (out/'contact_report.txt').read_text(encoding='utf-8'))
-        by_hand = dict(sim, couplings=sim['couplings'] + [dict(sim['couplings'][0], name='mine', descriptor='Ideal Perfect 1')])
-        (out/'top_i_sim1.sim').write_text(json.dumps(by_hand), encoding='utf-8')
-        run, sim, rows = self.contacts('plate|board::Perfect contact', MOCK_PERFECT='Ideal Perfect 1')
-        self.assertEqual([(c['name'], c['descriptor'], c['value'] is None) for c in sim['couplings']], [('mine', 'Ideal Perfect 1', False), (name, 'Ideal Perfect 1', True)], run.stderr)
-        self.assertEqual(rows[0][:1] + rows[0][5:8:2], ['생성', 'Perfect Contact', 'Perfect contact'])
-        (out/'top_i_sim1.sim').write_text(json.dumps(dict(sim, couplings=[])), encoding='utf-8')
-        # The name is kept for the next SIM.
-        run, sim, rows = self.contacts('plate|board::Perfect contact', MOCK_PERFECT='Ideal Perfect 1')
-        self.assertEqual([c['descriptor'] for c in sim['couplings']], ['Ideal Perfect 1'], run.stderr)
+        # 1 W/mm2K times the area of the contact. A Perfect Contact of 1.18.2, which the solver refuses, waits to be replaced.
         run, sim, rows = self.contacts('plate|board::Perfect contact')
-        self.assertEqual([c['descriptor'] for c in sim['couplings']], ['Perfect Contact'], run.stderr)
+        self.assertEqual((run.returncode, rows[0][0], rows[0][5], rows[0][7]), (0, '생성', rows[0][10], 'Perfect contact'), run.stderr)
+        self.assertEqual([(c['descriptor'], float(c['value'][1][0])) for c in sim['couplings']], [('Contact Thermal Coupling', float(rows[0][10]))])
+        self.assertGreater(float(rows[0][10]), 0)
+        self.assertIn('Perfect contact, 1 W/mm²K, 맞닿은 넓이 ', sim['couplings'][0]['text'][0])
+        out = self.cad/'top_idealized_parts'
+        listed = out/'afm_view'/'top_i.afm.couplings'
+        listed.write_text('\t'.join(rows[0][:5] + ['Perfect Contact'] + rows[0][6:]) + '\n', encoding='utf-8')
+        old = dict(sim['couplings'][0], descriptor='Perfect Contact', value=None)
+        (out/'top_i_sim1.sim').write_text(json.dumps(dict(sim, couplings=[old])), encoding='utf-8')
+        run, again, new = self.contacts('plate|board::Perfect contact')
+        self.assertEqual((again, new), (sim, rows), run.stderr)
+        # Without the area there is no value.
+        listed.write_text('\t'.join(rows[0][:10] + ['0'] + rows[0][11:]) + '\n', encoding='utf-8')
+        run, again, new = self.contacts('plate|board::Perfect contact')
+        self.assertEqual((run.returncode, again), (1, sim))
+        self.assertIn('넓이를 몰라', run.stderr)
+        listed.write_text('\t'.join(rows[0]) + '\n', encoding='utf-8')
         # A coupling with the name of an older version is replaced, and NX does not decide the name.
         old = dict(sim['couplings'][0], name='[TC001]_plate_board_1.3WK')
         (out/'top_i_sim1.sim').write_text(json.dumps(dict(sim, couplings=[old])), encoding='utf-8')
@@ -673,7 +675,7 @@ class AssemblyRun(unittest.TestCase):
         file = self.cad/'top_idealized_parts'/'afm_view'/'top_i.afm.couplings'
         file.write_text(file.read_text(encoding='utf-8').replace('직접 입력', 'Perfect contact (값)'), encoding='utf-8')
         run, sim, rows = self.contacts('plate|board::Perfect contact (값)')
-        self.assertEqual(([c['descriptor'] for c in sim['couplings']], rows[0][5], rows[0][7]), (['Perfect Contact'], 'Perfect Contact', 'Perfect contact'), run.stderr)
+        self.assertEqual(([c['descriptor'] for c in sim['couplings']], rows[0][5], rows[0][7]), (['Contact Thermal Coupling'], rows[0][10], 'Perfect contact'), run.stderr)
 
     def test_the_test_object_of_older_versions_is_removed(self):
         self.run_exe(self.stack(), coupling=True, MOCK_SCAN=self.scan(self.BOND, contacts=(self.CONTACT,)))

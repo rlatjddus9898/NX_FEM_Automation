@@ -207,7 +207,7 @@ namespace AssyIdealizer
 
         static string Waiting(ContactType type, Coupling c)
         {
-            return "반영 대기: " + (type == null ? "커플링 지우기" : type.Name + (type.Perfect ? "" : ", " + type.Shown + " W/K"));
+            return "반영 대기: " + (type == null ? "커플링 지우기" : type.Name + ", " + type.Shown(c.Area) + " W/K");
         }
 
         /// <summary>The list of all couplings with their kinds and values. What is selected there is shown here.</summary>
