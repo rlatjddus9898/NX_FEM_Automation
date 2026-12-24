@@ -26,7 +26,7 @@ namespace AssyIdealizer
             }
         }
 
-        static readonly Color Danger = Color.FromArgb(178, 44, 44), Muted = Color.FromArgb(94, 110, 128), Accent = Color.FromArgb(0, 122, 112);
+        static readonly Color Trouble = Color.FromArgb(60, 72, 88), Muted = Color.FromArgb(94, 110, 128), Accent = Color.FromArgb(0, 122, 112);
         readonly string folder;
         readonly Settings settings;
         readonly Record record;
@@ -179,10 +179,10 @@ namespace AssyIdealizer
                 Material material = materials.FirstOrDefault(m => m.Name == assigned);
                 bool bad = errors.TryGetValue(item.Text, out error);
                 item.SubItems[1].Text = assigned;
-                item.SubItems[2].Text = bad ? "실패. " + error
+                item.SubItems[2].Text = bad ? "미입력. " + error
                     : applied != null && (material == null || applied != material.Values) ? "이전 입력: " + applied.Split('\t')[0] + (assigned == "" ? "" : ", 다시 입력 필요")
                     : applied != null ? "입력됨" : assigned == "" ? "지정 안 함" : material == null ? "표에 없는 재료" : material.Problem() != "" ? "물성값 필요" : "입력 대기";
-                item.ForeColor = bad || assigned != "" && (material == null || material.Problem() != "") ? Danger : assigned == "" ? Muted : ForeColor;
+                item.ForeColor = bad || assigned != "" && (material == null || material.Problem() != "") ? Trouble : assigned == "" ? Muted : ForeColor;
                 item.ToolTipText = item.SubItems[2].Text;
             }
         }
@@ -278,7 +278,7 @@ namespace AssyIdealizer
         void Say(string text, bool problem)
         {
             status.Text = text;
-            status.ForeColor = problem ? Danger : ForeColor;
+            status.ForeColor = problem ? Trouble : ForeColor;
         }
 
         void CloseSafely(object sender, FormClosingEventArgs e)

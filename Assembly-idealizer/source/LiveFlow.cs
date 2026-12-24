@@ -79,13 +79,13 @@ namespace AssyIdealizer
             string name = Path.GetFileName(part.Source);
             if (c[1] != "OK")
             {
-                Tell("part", name, "FEM 실패. " + c[5], true);
+                Tell("part", name, "FEM 미생성", true);
                 return;
             }
             Shape shape = null;
             try { shape = Shape.Read(view); }
             catch (Exception ex) { Tell("note", name, "FEM 형상을 읽지 못함 (" + ex.Message + ")", true); }
-            Tell("fem", name, "FEM 완료, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개", false, shape);
+            Tell("fem", name, "FEM 생성, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개", false, shape);
         }
     }
 }

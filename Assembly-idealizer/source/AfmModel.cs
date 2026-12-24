@@ -58,6 +58,8 @@ namespace AssyIdealizer
         public bool Visible = true;
         public double[] Center;
         public bool Mapped { get { return Fem != ""; } }
+        /// <summary>The FEM name, also while there is no AFM yet.</summary>
+        public string ColorKey { get { return Mapped ? Fem : Path.GetFileNameWithoutExtension(Part) + "_i.fem"; } }
 
         /// <summary>One line of a placement list: id, parent id, name, PRT, FEM, state, then the matrix if there is a shape.</summary>
         public static Place Parse(string line)

@@ -15,7 +15,7 @@ namespace AssyIdealizer
     {
         const int Part = 0, Where = 1, On = 2, Off = 3, Times = 4, Duty = 5, Mean = 6, Face = 7;
         const string Auto = "자동";
-        static readonly Color Danger = Color.FromArgb(178, 44, 44), Muted = Color.FromArgb(94, 110, 128), Accent = Color.FromArgb(0, 122, 112);
+        static readonly Color Trouble = Color.FromArgb(60, 72, 88), Muted = Color.FromArgb(94, 110, 128), Accent = Color.FromArgb(0, 122, 112);
         readonly string folder;
         readonly Settings settings;
         readonly DataGridView grid;
@@ -206,7 +206,7 @@ namespace AssyIdealizer
                 row.Cells[Mean].Value = mean;
                 filling = false;
                 row.ErrorText = error;
-                row.DefaultCellStyle.BackColor = error != "" ? Color.FromArgb(255, 226, 226) : Used(row) ? Color.FromArgb(255, 247, 224) : Color.White;
+                row.DefaultCellStyle.BackColor = error != "" ? Color.FromArgb(224, 229, 235) : Used(row) ? Color.FromArgb(255, 247, 224) : Color.White;
             }
             return plan;
         }
@@ -386,7 +386,7 @@ namespace AssyIdealizer
         void Say(string text, bool problem)
         {
             status.Text = text;
-            status.ForeColor = problem ? Danger : ForeColor;
+            status.ForeColor = problem ? Trouble : ForeColor;
         }
 
         void CloseSafely(object sender, FormClosingEventArgs e)

@@ -12,6 +12,8 @@ namespace AssyIdealizer
     {
         public string State, Pair, Name, Primary, Secondary, Value, Kind, Size, Count, Note;
         public bool Made { get { return State == "생성"; } }
+        /// <summary>The state in the words of the window.</summary>
+        public string Shown { get { return State == "실패" ? "미생성" : State; } }
         public bool Bond { get { return Kind == "bond"; } }
 
         public Coupling Copy() { return (Coupling)MemberwiseClone(); }
@@ -83,9 +85,9 @@ namespace AssyIdealizer
             Sim = sim;
             int bolts = found.Count(c => c.Made && !c.Bond), bonds = found.Count(c => c.Made && c.Bond);
             SimInfo = "열 커플링 " + (bolts + bonds) + "개 (볼트 " + bolts + ", 본딩 " + bonds + ")";
-            foreach (string state in new[] { "합침", "제외", "실패" })
-                if (found.Any(c => c.State == state))
-                    SimInfo += ", " + state + " " + found.Count(c => c.State == state) + "개";
+            foreach (string state in new[] { "합침", "제외", "미생성" })
+                if (found.Any(c => c.Shown == state))
+                    SimInfo += ", " + state + " " + found.Count(c => c.Shown == state) + "개";
             if (found.Count == 0)
                 SimInfo += ", 볼트로 체결되거나 맞닿은 부품을 찾지 못함";
             if (note != "")

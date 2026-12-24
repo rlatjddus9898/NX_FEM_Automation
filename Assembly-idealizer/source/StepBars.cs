@@ -50,14 +50,14 @@ namespace AssyIdealizer
         /// <summary>The steps of the couplings as the user sees them, and the percentage where each one starts.</summary>
         public static readonly string[] CouplingSteps = { "AFM 열기", "볼트 찾기", "접촉면 찾기", "2D 요소 읽기", "커플링 만들기", "SIM 저장" };
         static readonly int[] CouplingStarts = { 0, 14, 36, 45, 58, 96 };
-        static readonly Color Accent = Color.FromArgb(0, 122, 112), Muted = Color.FromArgb(94, 110, 128), Danger = Color.FromArgb(178, 44, 44),
+        static readonly Color Accent = Color.FromArgb(0, 122, 112), Muted = Color.FromArgb(94, 110, 128),
                               Track = Color.FromArgb(226, 233, 238), Ink = Color.FromArgb(24, 34, 48);
 
         class Step
         {
             public int Percent;
             public string Text = "";
-            public bool Active, Problem;
+            public bool Active;
         }
 
         readonly Step[] steps = Titles.Select(t => new Step()).ToArray();
@@ -77,7 +77,7 @@ namespace AssyIdealizer
         {
             bool[] wanted = { true, settings.MakeFem, settings.MakeFem && settings.MakeAfm, settings.MakeFem && settings.MakeAfm && settings.MakeCoupling };
             for (int i = 0; i < steps.Length; i++)
-                Set(i, 0, wanted[i] ? "대기" : "사용 안 함", false, false);
+                Set(i, 0, wanted[i] ? "대기" : "사용 안 함", false);
         }
 
         /// <summary>Which bar a message belongs to.</summary>
@@ -121,8 +121,8 @@ namespace AssyIdealizer
             percent = Math.Max(steps[step].Percent, Math.Min(99, percent));
             for (int i = 0; i < step; i++)
                 if (steps[i].Active)
-                    Set(i, 100, "완료", false, false);
-            Set(step, percent, overall == "배치 읽기" ? text : text + percent + "%", true, false);
+                    Set(i, 100, "완료", false);
+            Set(step, percent, overall == "배치 읽기" ? text : text + percent + "%", true);
         }
 
         /// <summary>Index into CouplingSteps.</summary>
@@ -142,34 +142,33 @@ namespace AssyIdealizer
         public void Finish(Engine engine, string error)
         {
             bool stopped = engine.Result != null && engine.Result.status == "stopped";
-            int saved = engine.Parts.Count(p => p.Saved), bad = engine.Parts.Count(p => p.Problem && !p.Saved), left = engine.Parts.Count(p => p.Problem && p.Saved);
-            End(0, error == null && !stopped && saved > 0, saved + "개 저장" + (left > 0 ? ", " + left + "개 확인" : ""), bad, stopped, true);
-            int fems = engine.Parts.Count(p => p.Fem != ""), failed = engine.Parts.Count(p => p.FemError != "");
-            End(1, engine.FemError == "" && fems > 0, fems + "개 완료", failed, stopped, engine.FemError != "" || failed > 0);
-            End(2, engine.Afm != "", "완료", 0, stopped, engine.AfmError != "");
-            End(3, engine.Sim != "", "완료", 0, stopped, engine.SimError != "");
+            int saved = engine.Parts.Count(p => p.Saved);
+            End(0, error == null && !stopped && saved > 0, saved + "개 저장", stopped, true);
+            int fems = engine.Parts.Count(p => p.Fem != ""), without = engine.Parts.Count(p => p.FemState == "미생성");
+            End(1, engine.FemError == "" && fems > 0, fems + "개 생성" + (without > 0 ? ", " + without + "개 미생성" : ""), stopped, engine.FemError != "" || without > 0);
+            End(2, engine.Afm != "", "완료", stopped, engine.AfmError != "");
+            End(3, engine.Sim != "", "완료", stopped, engine.SimError != "");
         }
 
-        void End(int step, bool done, string text, int bad, bool stopped, bool failed)
+        void End(int step, bool done, string text, bool stopped, bool failed)
         {
             Step s = steps[step];
             if (s.Text == "사용 안 함")
                 return;
             if (done)
-                Set(step, 100, text + (bad > 0 ? ", " + bad + "개 실패" : ""), false, bad > 0);
+                Set(step, 100, text, false);
             else
-                Set(step, s.Percent, stopped ? "중지" : failed ? "실패" : "건너뜀", false, failed && !stopped);
+                Set(step, s.Percent, stopped ? "중지" : failed ? "미생성" : "건너뜀", false);
         }
 
-        void Set(int step, int percent, string text, bool active, bool problem)
+        void Set(int step, int percent, string text, bool active)
         {
             Step s = steps[step];
-            if (s.Percent == percent && s.Text == text && s.Active == active && s.Problem == problem)
+            if (s.Percent == percent && s.Text == text && s.Active == active)
                 return;
             s.Percent = percent;
             s.Text = text;
             s.Active = active;
-            s.Problem = problem;
             Invalidate();
         }
 
@@ -187,7 +186,7 @@ namespace AssyIdealizer
                 Step s = steps[i];
                 var line = new Rectangle(i * (width + gap), 0, width, Height - bar - 3);
                 var track = new Rectangle(line.X, Height - bar, width, bar);
-                Color color = s.Problem ? Danger : s.Active || s.Percent == 100 ? Accent : Muted;
+                Color color = s.Active || s.Percent == 100 ? Accent : Muted;
                 TextRenderer.DrawText(e.Graphics, Titles[i], Font, line, s.Active || s.Percent == 100 ? Ink : Muted, TextFormatFlags.Left | TextFormatFlags.Bottom | TextFormatFlags.NoPadding);
                 TextRenderer.DrawText(e.Graphics, s.Text, Font, line, color, TextFormatFlags.Right | TextFormatFlags.Bottom | TextFormatFlags.NoPadding);
                 using (var brush = new SolidBrush(Track))

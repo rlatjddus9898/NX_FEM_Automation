@@ -113,6 +113,14 @@ namespace AssyIdealizer
         public string Source, Status, Output, Detail;
         public string Fem = "", FemInfo = "", FemError = "";
         public bool Saved { get { return Output != ""; } }
+        /// <summary>
+        /// What the window says about the part. 성연 only wants to see whether there is a FEM, without failures or reasons.
+        /// Those are in parts.txt of the run.
+        /// </summary>
+        public string FemState
+        {
+            get { return Fem != "" ? "생성" : Status == "제외" ? "제외" : Status == "하위 부품만 처리" || Status == "솔리드 없음" || Status == "순환 참조" ? "해당 없음" : "미생성"; }
+        }
         public bool Problem
         {
             get { return Status == "실패" || Status == "참조 미해결" || Status == Partly || Status == Unsure || Status == "중지" || Status == "미실행"; }
@@ -232,9 +240,10 @@ namespace AssyIdealizer
             Result = new JavaScriptSerializer().Deserialize<Reply>(File.ReadAllText(reply, Encoding.UTF8));
             ReadParts(input);
             foreach (PartRow part in Parts)
-                Tell("part", Path.GetFileName(part.Source), part.Saved && !part.Problem ? "이상화 완료" : part.Status, part.Problem);
+                Tell("part", Path.GetFileName(part.Source), part.Saved ? "이상화 완료" : part.Problem ? "FEM 미생성" : part.Status, part.Problem && !part.Saved);
             KeepReports();
-            FollowUp(input, settings);
+            try { FollowUp(input, settings); }
+            finally { KeepReasons(); }
         }
 
         /// <summary>
@@ -251,6 +260,13 @@ namespace AssyIdealizer
                 try { File.Move(file, Path.Combine(folder, Path.GetFileName(file))); }
                 catch (IOException) { }  // Open in Excel, or a second part of the same name.
                 catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>Every detail that the window leaves out.</summary>
+        void KeepReasons()
+        {
+            File.WriteAllLines(At("parts.txt"), Parts.Select(p => p.Source + "\r\n  FEM: " + p.FemState + (p.FemInfo + p.FemError == "" ? "" : ". " + p.FemInfo + p.FemError) +
+                                                             "\r\n  이상화: " + p.Status + ". " + p.Detail + "\r\n"), Utf);
         }
 
         void NewRun()

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -11,7 +12,7 @@ namespace AssyIdealizer
     class MainWindow : Form
     {
         static readonly Color Ink = Color.FromArgb(28, 46, 66), Muted = Color.FromArgb(94, 110, 128),
-                              Accent = Color.FromArgb(0, 122, 112), Danger = Color.FromArgb(178, 44, 44);
+                              Accent = Color.FromArgb(0, 122, 112), Trouble = Color.FromArgb(60, 72, 88);
         const AnchorStyles Wide = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         const AnchorStyles TopRight = AnchorStyles.Top | AnchorStyles.Right;
 
@@ -19,8 +20,12 @@ namespace AssyIdealizer
         readonly Label excluded, drop, runner, stage, summary;
         readonly NumericUpDown hole, blend, engraving, step, element;
         readonly CheckBox showLive;
-        LiveWindow live;
-        AfmWindow result;
+        /// <summary>The settings with the list of the parts, and the 3D page: LivePage during a run, then AfmPage.</summary>
+        readonly Panel setup, pages;
+        readonly Button showSetup, show3D;
+        readonly Label news;
+        LivePage live;
+        Control page;
         StageClock clock;
         readonly CheckBox exclude, fem, afm, coupling;
         readonly Button excludeList, browse, chooseRunner, start, stop, openResult, openLog, materials, view, heatLoads;
@@ -36,12 +41,25 @@ namespace AssyIdealizer
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
-            ClientSize = new Size(860, 688);
-            MinimumSize = new Size(760, 520);
+            ClientSize = new Size(1180, 740);
+            MinimumSize = new Size(1196, 600);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             ForeColor = Ink;
             AllowDrop = true;
+
+            // Everything happens in this one window. The bar at the top stays, the page below it changes.
+            const int Bar = 44;
+            pages = new Panel { Bounds = new Rectangle(0, Bar, 1180, 696), Anchor = Wide | AnchorStyles.Bottom };
+            setup = new Panel { Size = new Size(860, 688) };
+            var bar = new Panel { Bounds = new Rectangle(0, 0, 1180, Bar), Anchor = Wide, BackColor = Color.FromArgb(236, 244, 246) };
+            Controls.AddRange(new Control[] { pages, bar });
+            showSetup = Tab(bar, "설정과 목록", 16, () => ShowPage(setup));
+            show3D = Tab(bar, "3D 화면", 142, () => ShowPage(page));
+            news = new Label { Bounds = new Rectangle(276, 8, 776, 28), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted };
+            stop = new Button { Text = "중지", Bounds = new Rectangle(1060, 7, 104, 30), Anchor = TopRight };
+            stop.Click += (o, e) => Stop();
+            bar.Controls.AddRange(new Control[] { news, stop });
 
             drop = Add(new Label { Bounds = new Rectangle(16, 16, 712, 64), Anchor = Wide, BackColor = Color.FromArgb(236, 244, 246),
                                    TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true, UseMnemonic = false,
@@ -54,7 +72,7 @@ namespace AssyIdealizer
             engraving = AddLimit("음각 최대 깊이", 276, settings.Engraving);
             step = AddLimit("단차 최대 높이", 406, settings.Step);
             Add(new Label { Text = "단위 mm, 0은 제거 안 함", Bounds = new Rectangle(536, 119, 170, 22), ForeColor = Muted });
-            showLive = Add(new CheckBox { Text = "실시간 3D 창", Bounds = new Rectangle(712, 116, 134, 24), Checked = settings.ShowLive });
+            showLive = Add(new CheckBox { Text = "실행 중 3D 표시", Bounds = new Rectangle(712, 116, 134, 24), Checked = settings.ShowLive });
             exclude = Add(new CheckBox { Text = "체결류 제외 (M3~M12, Washer + 다음 규칙)", Bounds = new Rectangle(16, 150, 286, 24), Checked = settings.Exclude });
             excludeList = AddButton("제외 목록", 304, 148, 92, 28, ChooseExcluded);
             excluded = Add(new Label { Bounds = new Rectangle(404, 150, 440, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
@@ -78,14 +96,12 @@ namespace AssyIdealizer
             chooseRunner = AddButton("NX 경로", 740, 218, 104, 28, () => ChooseRunner());
             chooseRunner.Anchor = TopRight;
 
-            start = AddButton("실행", 16, 256, 712, 40, Start);
+            start = AddButton("실행", 16, 256, 828, 40, Start);
             start.Anchor = Wide;
             start.BackColor = Accent;
             start.ForeColor = Color.White;
             start.FlatStyle = FlatStyle.Flat;
             start.Font = new Font(Font.FontFamily, 11f, FontStyle.Bold);
-            stop = AddButton("중지", 740, 256, 104, 40, Stop);
-            stop.Anchor = TopRight;
 
             meter = Add(new StepBars { Bounds = new Rectangle(16, 304, 828, 36), Anchor = Wide });
             stage = Add(new Label { Bounds = new Rectangle(16, 344, 828, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
@@ -94,18 +110,17 @@ namespace AssyIdealizer
             list = Add(new ListView { Bounds = new Rectangle(16, 372, 828, 190), View = View.Details, FullRowSelect = true,
                                       ShowItemToolTips = true,
                                       Anchor = Wide | AnchorStyles.Bottom });
-            list.Columns.Add("이상화", 116);
-            list.Columns.Add("부품", 140);
-            list.Columns.Add("_i.prt", 144);
-            list.Columns.Add("FEM", 220);
-            list.Columns.Add("이상화 내용", 420);
+            list.Columns.Add("FEM", 80);
+            list.Columns.Add("부품", 260);
+            list.Columns.Add("_i.prt", 260);
+            list.Columns.Add("메시", 240);
             summary = Add(new Label { Bounds = new Rectangle(16, 570, 456, 110), AutoEllipsis = true, UseMnemonic = false,
                                       Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom });
             openLog = AddButton("실행 기록", 608, 598, 112, 34, () => Open(engine.WorkDir));
             openResult = AddButton("결과 폴더", 732, 598, 112, 34, () => Open(ResultFolder()));
             materials = AddButton("FEM 재료 지정", 732, 638, 112, 34, ChooseMaterials);
-            view = AddButton("AFM 3D 보기", 608, 638, 112, 34, () => ShowAfm(false));
-            heatLoads = AddButton("소자 발열 입력", 484, 638, 112, 34, () => ShowAfm(true));
+            view = AddButton("이전 결과 열기", 608, 638, 112, 34, () => OpenAfm(AskFolder("AFM이 있는 결과 폴더 선택")));
+            heatLoads = AddButton("소자 발열 입력", 484, 638, 112, 34, EnterHeat);
             materials.Anchor = view.Anchor = heatLoads.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
             openLog.Anchor = openResult.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
 
@@ -113,15 +128,62 @@ namespace AssyIdealizer
             DragDrop += (o, e) => { if (!running && Dropped(e) != null) SelectInput(Dropped(e)); };
             FormClosing += CloseSafely;
             meter.Begin(settings);
+            pages.Controls.Add(setup);
+            setup.Dock = DockStyle.Fill;
+            ShowPage(setup);
             RefreshState();
+            Rectangle screen = Screen.PrimaryScreen.WorkingArea;
+            Size = new Size(Math.Min(Width, screen.Width), Math.Min(Height, screen.Height));
             if (file != null)
                 Shown += (o, e) => { if (SelectInput(file)) Start(); };
         }
 
         T Add<T>(T control) where T : Control
         {
-            Controls.Add(control);
+            setup.Controls.Add(control);
             return control;
+        }
+
+        static Button Tab(Control bar, string text, int x, Action click)
+        {
+            var button = new Button { Text = text, Bounds = new Rectangle(x, 7, 120, 30), FlatStyle = FlatStyle.Flat };
+            button.FlatAppearance.BorderColor = Accent;
+            button.Click += (o, e) => click();
+            bar.Controls.Add(button);
+            return button;
+        }
+
+        void ShowPage(Control wanted)
+        {
+            wanted.Visible = true;
+            wanted.BringToFront();
+            news.Visible = !(wanted is LivePage); // It has its own headline.
+            foreach (Control other in pages.Controls)
+                if (other != wanted)
+                    other.Visible = false;
+            foreach (Button button in new[] { showSetup, show3D })
+            {
+                bool here = (button == showSetup) == (wanted == setup);
+                button.BackColor = here ? Accent : Color.White;
+                button.ForeColor = here ? Color.White : Ink;
+            }
+        }
+
+        /// <summary>Puts a new 3D page in the place of the old one.</summary>
+        void Replace(Control next)
+        {
+            Control old = page;
+            page = next;
+            if (next != null)
+            {
+                pages.Controls.Add(next);
+                next.Dock = DockStyle.Fill;
+                ShowPage(next);
+            }
+            else
+                ShowPage(setup);
+            if (old != null)
+                old.Dispose();
         }
 
         Button AddButton(string text, int x, int y, int w, int h, Action click)
@@ -219,29 +281,13 @@ namespace AssyIdealizer
             clock = new StageClock();
             var job = engine = new Engine();
             job.Update = p => Post(() => ShowProgress(p));
-            if (live != null)
-                live.Close();
             live = null;
-            // One 3D window at a time.
-            Point? place = null;
-            if (result != null)
-            {
-                place = result.Location;
-                result.Close();
-            }
             if (settings.ShowLive && settings.MakeFem)
             {
-                // Closing it does not stop the run.
-                var window = live = new LiveWindow(input, settings);
-                window.FormClosed += (o, e) => { if (live == window) live = null; };
-                job.Live = e => Post(() => { if (live == window) window.Receive(e); });
-                if (place != null)
-                {
-                    window.StartPosition = FormStartPosition.Manual;
-                    window.Location = place.Value;
-                }
-                window.Show();
+                var view = live = new LivePage(settings);
+                job.Live = e => Post(() => { if (live == view) view.Receive(e); });
             }
+            Replace(live);
             running = true;
             RefreshState();
             string file = input;
@@ -280,6 +326,7 @@ namespace AssyIdealizer
             if (live != null)
                 live.ShowProgress(p);
             stage.Text = p.overall + "   |   " + p.stage + "   |   " + clock.Tell(p) + "   |   " + p.file;
+            news.Text = p.overall + "   " + p.stage;
         }
 
         void Finish(string error)
@@ -292,38 +339,28 @@ namespace AssyIdealizer
             }
             stage.Text = "";
             meter.Finish(engine, error);
-            foreach (var part in engine.Parts.OrderByDescending(p => p.Problem || p.FemError != ""))
+            foreach (var part in engine.Parts.OrderBy(p => Array.IndexOf(new[] { "미생성", "생성", "제외", "해당 없음" }, settings.MakeFem ? p.FemState : "")))
             {
-                var row = new ListViewItem(new[] { part.Status, Path.GetFileName(part.Source),
-                                                   part.Saved ? Path.GetFileName(part.Output) : "",
-                                                   part.FemError != "" ? "실패. " + part.FemError : part.FemInfo, part.Detail });
-                row.ToolTipText = part.Source + "\n" + part.Detail + "\n" + part.FemInfo + part.FemError;
-                if (part.Problem || part.FemError != "")
-                    row.ForeColor = Danger;
-                else if (!part.Saved)
-                    row.ForeColor = Muted;
-                list.Items.Add(row);
+                string made = settings.MakeFem ? part.FemState : "사용 안 함", mesh = part.Fem == "" ? "" : Regex.Match(part.FemInfo, @"^.*?요소 [\d,]+개").Value;
+                list.Items.Add(new ListViewItem(new[] { made, Path.GetFileName(part.Source), part.Saved ? Path.GetFileName(part.Output) : "", mesh }) {
+                    ToolTipText = part.Source, ForeColor = made == "생성" ? Accent : made == "미생성" ? Ink : Muted });
             }
             if (error != null)
                 Say(error, true);
             else
-            {
-                string status = engine.Result.status;
-                bool good = (status == "ok" || status == "unchanged") && engine.Parts.Any(p => p.Saved) && !engine.FollowUpProblem;
-                Say((good ? "완료. " : status == "stopped" ? "" : status == "error" ? "실패. " : "확인 필요. ") + "이상화: " + engine.Result.message + FollowUpText(), !good);
-            }
+                Say((engine.Result.status == "stopped" ? "중지했습니다. " : engine.Parts.Any(p => p.Saved) ? "완료. " : engine.Result.message + " ") + FollowUpText(), engine.FollowUpProblem);
             if (live != null)
-                live.Finish(engine, error, summary.Text, summary.ForeColor == Danger);
+                live.Finish(engine, error, summary.Text, summary.ForeColor == Trouble);
             RefreshState();
             // Without view data the summary above already says why.
             if (engine.Afm != "" && AfmModel.Exists(ResultFolder()))
-                ShowAfm(false);
+                OpenAfm(ResultFolder());
         }
 
         string FollowUpText()
         {
-            int made = engine.Parts.Count(p => p.Fem != ""), failed = engine.Parts.Count(p => p.FemError != "");
-            string text = made + failed == 0 ? "" : "\nFEM " + made + "개 생성" + (failed == 0 ? "" : ", " + failed + "개 실패");
+            int made = engine.Parts.Count(p => p.Fem != ""), without = engine.Parts.Count(p => p.FemState == "미생성");
+            string text = !settings.MakeFem ? "_i.prt " + engine.Parts.Count(p => p.Saved) + "개 저장" : "FEM " + made + "개 생성" + (without == 0 ? "" : ", " + without + "개 미생성");
             if (engine.Doubtful != "")
                 text += "\n" + engine.Doubtful;
             if (engine.FemError != "")
@@ -370,49 +407,39 @@ namespace AssyIdealizer
                 return dialog.ShowDialog(this) == DialogResult.OK ? dialog.SelectedPath : null;
         }
 
-        /// <summary>Shows the AFM of this run, or of an earlier result folder.</summary>
-        void ShowAfm(bool heat)
+        /// <summary>Uses the AFM on the 3D page, or lets the user pick an earlier result.</summary>
+        void EnterHeat()
         {
-            // The window of this run is still open, maybe with an unfinished heat table.
-            if (result != null && engine != null && engine.Afm != "" && result.From == engine)
-            {
-                result.Activate();
-                if (heat)
-                    result.OpenHeat();
+            if (page is AfmPage)
+                ShowPage(page);
+            else if (!OpenAfm(AskFolder("AFM이 있는 결과 폴더 선택")))
                 return;
-            }
-            string folder = engine != null && engine.Afm != "" ? ResultFolder() : AskFolder("AFM이 있는 결과 폴더 선택");
+            ((AfmPage)page).OpenHeat();
+        }
+
+        bool OpenAfm(string folder)
+        {
             if (folder == null)
-                return;
-            // Not owned by this window, so either one can be brought to the front.
+                return false;
             try
             {
-                var window = new AfmWindow(AfmModel.Read(folder), settings) { From = engine };
-                // It takes the place of the window that showed the run, or of the last result.
-                Form before = live != null ? (Form)live : result;
+                var next = new AfmPage(AfmModel.Read(folder), settings);
+                ViewTools before = live == null ? null : live.Tools;
+                pages.Controls.Add(next); // The camera depends on the size.
+                next.Dock = DockStyle.Fill;
                 if (before != null)
-                {
-                    window.StartPosition = FormStartPosition.Manual;
-                    window.Bounds = before.WindowState == FormWindowState.Normal ? before.Bounds : before.RestoreBounds;
-                }
-                window.FormClosed += (o, e) => { if (result == window) result = null; };
-                window.Show();
-                if (before != null)
-                {
-                    if (before.WindowState == FormWindowState.Maximized)
-                        window.WindowState = FormWindowState.Maximized;
-                    before.Close();
-                }
-                result = window;
-                window.Activate();
-                if (heat)
-                    window.OpenHeat();
+                    next.Tools.TakeOver(before);
+                live = null;
+                Replace(next);
+                RefreshState();
+                return true;
             }
             catch (Exception ex)
             {
                 if (!(ex is IOException || ex is UnauthorizedAccessException || ex is FormatException))
                     throw;
                 Say(ex.Message, true);
+                return false;
             }
         }
 
@@ -423,8 +450,11 @@ namespace AssyIdealizer
 
         void Say(string text, bool problem)
         {
+            text = text.Replace("실패", "미완료");
             summary.Text = text;
-            summary.ForeColor = problem ? Danger : Ink;
+            summary.ForeColor = problem ? Trouble : Ink;
+            news.Text = text.Split('\n')[0];
+            news.ForeColor = problem ? Trouble : Muted;
         }
 
         void RefreshState()
@@ -441,6 +471,7 @@ namespace AssyIdealizer
             start.Enabled = !running && input != null;
             start.BackColor = start.Enabled ? Accent : Color.FromArgb(200, 210, 214);
             stop.Enabled = running;
+            show3D.Enabled = page != null;
             materials.Enabled = view.Enabled = heatLoads.Enabled = !running;
             openResult.Enabled = !running && ResultFolder() != null;
             openLog.Enabled = !running && engine != null && engine.WorkDir != null;

@@ -180,8 +180,8 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual(live[-1][0], 'afm')
         self.assertLess(kinds.index('part'), kinds.index('fem'))
         self.assertIn(['part', 'V3004.prt', '제외', '0'], live)
-        self.assertEqual([e[1:] for e in live if e[0] == 'fem'], [[n, 'FEM 완료, 요소 162개', '108'] for n in ('plate.prt', 'board.prt')])
-        self.assertTrue(any(e[:2] == ['part', 'inch.prt'] and 'FEM 실패' in e[2] for e in live))
+        self.assertEqual([e[1:] for e in live if e[0] == 'fem'], [[n, 'FEM 생성, 요소 162개', '108'] for n in ('plate.prt', 'board.prt')])
+        self.assertTrue(any(e[:2] == ['part', 'inch.prt'] and e[2] == 'FEM 미생성' for e in live))
         places, = (self.base/'home').glob('AssyIdealizer/runs/*/cad.places')
         deep = places.read_text(encoding='utf-8').splitlines()[5].split('\t')
         self.assertEqual((deep[2:4], [float(v) for v in deep[6:]]), (['plate', 'plate.prt'], [0, -1, 0, 5, 1, 0, 0, 0, 0, 0, 1, 107]))
@@ -206,6 +206,10 @@ class AssemblyRun(unittest.TestCase):
         # Both still get their FEM, and nothing points to a CSV that is not there.
         self.assertIn('FEM 2개, 배치 2개', run.stdout)
         self.assertNotIn('CSV 확인', run.stdout)
+        # The window only says whether there is a FEM. The reasons are in the folder of the run.
+        notes, = (self.base/'home').glob('AssyIdealizer/runs/*/parts.txt')
+        self.assertIn('FEM: 생성', notes.read_text(encoding='utf-8'))
+        self.assertIn('지우지 못한 형상: 블렌드 R2', notes.read_text(encoding='utf-8'))
         self.assertEqual(run.returncode, 2)
         single = self.run_exe(self.cad/'rail.prt')
         self.assertIn('이상화 일부 남음\t', single.stdout)
@@ -479,11 +483,11 @@ class AssemblyRun(unittest.TestCase):
         self.assertIn('scan failed', run.stdout)
         run = self.run_exe(self.cad/'top.prt', '--live', coupling=True, MOCK_SCAN=scan, MOCK_BC_FAIL='TC001', MOCK_NO_SOLUTION='1')
         self.assertIn('LIVE\tcoupling\tTC001\t실패', run.stdout)
-        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개, 솔루션은 만들지 못함', run.stdout)
+        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 미생성 1개, 솔루션은 만들지 못함', run.stdout)
         self.part('plate.prt', nocoat=True, boxes=[[0, 0, 0, 30, 30, 2]])
         run = self.run_exe(self.cad/'top.prt', coupling=True, MOCK_SCAN=scan)
         self.assertIn('커플링용 2D 요소 생성 실패', run.stdout)
-        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개', run.stdout)
+        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 미생성 1개', run.stdout)
         self.assertEqual(len(list(self.cad.glob('top_idealized_parts*/top_i.afm'))), 3)
 
     def test_pending_fem_update_is_settled(self):

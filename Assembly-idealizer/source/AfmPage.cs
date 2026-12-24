@@ -8,57 +8,35 @@ using System.Windows.Forms;
 namespace AssyIdealizer
 {
     /// <summary>Left: the tree of the AFM, equal FEMs packed as in NX ("x7"). Right: the same placements in 3D.</summary>
-    class AfmWindow : Form
+    class AfmPage : UserControl
     {
-        static readonly Color Muted = Color.FromArgb(94, 110, 128), Danger = Color.FromArgb(178, 44, 44);
+        static readonly Color Muted = Color.FromArgb(94, 110, 128);
         readonly AfmModel model;
         readonly AfmView view;
         readonly TreeView tree;
         readonly Label chosen;
-        readonly CheckBox partColors;
+        public readonly ViewTools Tools;
         readonly Dictionary<Place, TreeNode> nodes = new Dictionary<Place, TreeNode>();
         readonly Settings settings;
         HeatWindow heat;
         bool changing;
-        /// <summary>The run whose AFM it shows.</summary>
-        public Engine From;
 
-        public AfmWindow(AfmModel model, Settings settings)
+        public AfmPage(AfmModel model, Settings settings)
         {
             this.settings = settings;
             this.model = model;
-            Text = "AFM 3D 보기 · " + model.Afm;
-            Font = new Font("Malgun Gothic", 9f);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96, 96);
-            ClientSize = new Size(1180, 740);
-            MinimumSize = new Size(1196, 480);
-            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(1180, 740);
             BackColor = Color.White;
             const AnchorStyles Left = AnchorStyles.Left, Top = AnchorStyles.Top, Right = AnchorStyles.Right, Bottom = AnchorStyles.Bottom;
 
-            Add(new Label { Text = model.Summary, Bounds = new Rectangle(16, 12, 340, 38), AutoEllipsis = true,
-                            ForeColor = model.Places.Any(p => p.Missing) ? Danger : ForeColor });
+            Add(new Label { Text = model.Summary, Bounds = new Rectangle(16, 12, 340, 38), AutoEllipsis = true });
             tree = Add(new TreeView { Bounds = new Rectangle(16, 54, 340, 590), Anchor = Left | Top | Bottom, CheckBoxes = true, HideSelection = false,
                                       ShowNodeToolTips = true, ImageList = new ImageList { ColorDepth = ColorDepth.Depth32Bit, ImageSize = new Size(16, 16) } });
             chosen = Add(new Label { Bounds = new Rectangle(16, 652, 340, 76), Anchor = Left | Bottom, ForeColor = Muted, UseMnemonic = false });
 
             view = Add(new AfmView(model) { Bounds = new Rectangle(368, 54, 796, 674), Anchor = Left | Top | Right | Bottom });
-            int x = 368;
-            foreach (var look in new[] { Tuple.Create("등각", .505, .85), Tuple.Create("위", 0.0, Math.PI / 2), Tuple.Create("앞", 0.0, 0.0),
-                                         Tuple.Create("옆", Math.PI / 2, 0.0) })
-            {
-                var button = Add(new Button { Text = look.Item1, Bounds = new Rectangle(x, 12, 54, 30) });
-                button.Click += (o, e) => view.Look(look.Item2, look.Item3);
-                x += 60;
-            }
-            var lines = Add(new CheckBox { Text = "메시 선", Checked = view.MeshLines, Bounds = new Rectangle(620, 16, 78, 24) });
-            lines.CheckedChanged += (o, e) => { view.MeshLines = lines.Checked; view.Invalidate(); };
-            partColors = Add(new CheckBox { Text = "부품별 색", Bounds = new Rectangle(704, 16, 90, 24) });
-            partColors.CheckedChanged += (o, e) => { view.PartColors = partColors.Checked; Swatches(); view.Invalidate(); };
-            Add(new Label { Text = "수직 분해", Bounds = new Rectangle(800, 19, 62, 20) });
-            var explode = Add(new TrackBar { Bounds = new Rectangle(862, 12, 180, 34), AutoSize = false, Maximum = 100, TickStyle = TickStyle.None });
-            explode.ValueChanged += (o, e) => view.Explode = explode.Value / 25.0;
+            Tools = Add(new ViewTools(view) { Location = new Point(368, 12) });
+            Tools.Recoloured += Swatches;
 
             var heatButton = Add(new Button { Text = "소자 발열 입력", Bounds = new Rectangle(1044, 12, 120, 30), Anchor = Top | Right });
             heatButton.Click += (o, e) => OpenHeat();
@@ -113,12 +91,10 @@ namespace AssyIdealizer
                 if (!coupling.Made && rest == null)
                     rest = AddNode(tree.Nodes, "만들지 않은 접촉  x" + model.Couplings.Count(c => !c.Made), "");
                 TreeNode node = AddNode((coupling.Made ? made : rest).Nodes, coupling.Made ? coupling.Name :
-                                        "[" + coupling.Pair + "] " + coupling.Primary + " / " + coupling.Secondary + "  (" + coupling.State + ")", "");
+                                        "[" + coupling.Pair + "] " + coupling.Primary + " / " + coupling.Secondary + "  (" + coupling.Shown + ")", "");
                 node.Checked = false;
                 node.Tag = coupling;
                 node.ToolTipText = coupling.About;
-                if (coupling.State == "실패")
-                    node.ForeColor = Danger;
                 Place place;
                 if (places.TryGetValue(coupling, out place))
                     nodes[place] = node;
@@ -136,7 +112,7 @@ namespace AssyIdealizer
                 string image = first.Shape == null ? "" : first.Fem;
                 int count = pack.Count();
                 TreeNode node = AddNode(parent.Nodes, count == 1 ? pack.Key : pack.Key + "  x" + count, image);
-                node.ForeColor = first.Missing || first.State == "형상 없음" ? Danger : first.State == "억제" || first.State == "제외" ? Muted : tree.ForeColor;
+                node.ForeColor = first.State == "억제" || first.State == "제외" ? Muted : tree.ForeColor;
                 if (count == 1)
                 {
                     Bind(node, first);
@@ -172,7 +148,7 @@ namespace AssyIdealizer
             ImageList images = tree.ImageList;
             var colors = new Dictionary<string, int> { { "", -1 } };
             foreach (Place place in model.Places.Where(p => p.Shape != null))
-                colors[place.Fem] = partColors != null && partColors.Checked ? AfmView.PartColor(place.Fem) : place.Shape.Color;
+                colors[place.Fem] = view.PartColors ? AfmView.PartColor(place.Fem) : place.Shape.Color;
             foreach (var item in colors)
             {
                 var square = new Bitmap(16, 16);

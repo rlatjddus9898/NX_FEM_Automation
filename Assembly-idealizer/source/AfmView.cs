@@ -170,6 +170,23 @@ namespace AssyIdealizer
                 Fit();
         }
 
+        /// <summary>Takes over the direction of another view of the same assembly, and the rest too if the user has moved or zoomed.</summary>
+        public void Follow(AfmView other)
+        {
+            for (int i = 0; i < 3; i++)
+                other.turn[i].CopyTo(turn[i], 0);
+            Fit();
+            if (other.zoom == 1 && other.offsetX == 0 && other.offsetY == 0)
+                return;
+            other.center.CopyTo(center, 0);
+            middle = other.middle;
+            radius = other.radius;
+            zoom = other.zoom;
+            offsetX = other.offsetX;
+            offsetY = other.offsetY;
+            Invalidate();
+        }
+
         bool Extent(double spread)
         {
             double[] low = { 1e30, 1e30, 1e30 }, high = { -1e30, -1e30, -1e30 };
@@ -277,7 +294,7 @@ namespace AssyIdealizer
                     t[11] += 8 * radius * s;
                 foreach (var group in place.Shape.Groups)
                 {
-                    int color = PartColors && place.Coupling == null ? PartColor(place.Fem) : group.Key;
+                    int color = PartColors && place.Coupling == null ? PartColor(place.ColorKey) : group.Key;
                     Fill(group.Value, t, pale ? Pale(color) : color, index, w, h, MeshLines && !moving ? .6 * samples : 0);
                 }
             }

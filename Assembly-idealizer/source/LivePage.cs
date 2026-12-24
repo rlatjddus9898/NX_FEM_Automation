@@ -8,18 +8,19 @@ using System.Windows.Forms;
 namespace AssyIdealizer
 {
     /// <summary>
-    /// The one 3D window of a run. Every FEM appears as soon as NX has made it, then the contacts of the couplings.
-    /// When the AFM is ready the main window puts the AFM window in its place.
+    /// The 3D page of a run. Every FEM appears as soon as NX has made it, then the contacts of the couplings.
+    /// When the AFM is ready the main window puts the AFM page in its place.
     /// </summary>
-    class LiveWindow : Form
+    class LivePage : UserControl
     {
         const string All = "전체 조립품";
-        static readonly Color Muted = Color.FromArgb(94, 110, 128), Danger = Color.FromArgb(178, 44, 44), Good = Color.FromArgb(0, 122, 112);
+        static readonly Color Muted = Color.FromArgb(94, 110, 128), Trouble = Color.FromArgb(60, 72, 88), Good = Color.FromArgb(0, 122, 112);
         static readonly double[] Origin = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
         /// <summary>Keeps the parts pale while no contact is ready.</summary>
         static readonly Place Nothing = new Place();
         readonly AfmModel model = new AfmModel();
         readonly AfmView view;
+        public readonly ViewTools Tools;
         readonly ListView list, joints;
         readonly StepBars bars;
         readonly TabControl tabs;
@@ -32,17 +33,12 @@ namespace AssyIdealizer
         int couplingStep = -1;
         /// <summary>Without placements the FEMs are shown one at a time.</summary>
         bool placed;
-        bool finished, idealized;
+        bool finished, idealized, checking;
 
-        public LiveWindow(string input, Settings settings)
+        public LivePage(Settings settings)
         {
-            Text = "3D 보기 · " + Path.GetFileName(input) + " · " + Program.Version;
             Font = new Font("Malgun Gothic", 9f);
-            AutoScaleMode = AutoScaleMode.Dpi;
-            AutoScaleDimensions = new SizeF(96, 96);
-            ClientSize = new Size(1180, 740);
-            MinimumSize = new Size(900, 480);
-            StartPosition = FormStartPosition.CenterScreen;
+            Size = new Size(1180, 740);
             BackColor = Color.White;
             const AnchorStyles Left = AnchorStyles.Left, Top = AnchorStyles.Top, Right = AnchorStyles.Right, Bottom = AnchorStyles.Bottom;
 
@@ -55,14 +51,28 @@ namespace AssyIdealizer
             tabs = Add(new TabControl { Bounds = new Rectangle(16, 110, 400, 592), Anchor = Left | Top | Bottom, ShowToolTips = true });
             tabs.TabPages.Add("부품");
             tabs.TabPages.Add("열 커플링");
-            tabs.TabPages[0].ToolTipText = "부품을 고르면 그 부품만 봅니다.";
+            tabs.TabPages[0].ToolTipText = "부품을 고르면 그 부품만 봅니다. 체크를 끄면 숨깁니다.";
             tabs.TabPages[1].ToolTipText = "커플링을 고르면 그 접촉면만 표시합니다. 빨강이 Primary, 파랑이 Secondary입니다.";
             list = AddList(0, Tuple.Create("부품", 160), Tuple.Create("상태", 210));
-            list.Items.Add(new ListViewItem(new[] { All, "" }));
+            list.CheckBoxes = true;
+            list.Items.Add(new ListViewItem(new[] { All, "" }) { Checked = true });
+            list.ItemChecked += (o, e) => {
+                if (checking)
+                    return;
+                if (e.Item == list.Items[0])
+                {
+                    checking = true;
+                    foreach (ListViewItem row in rows.Values)
+                        row.Checked = e.Item.Checked;
+                    checking = false;
+                }
+                ShowPlaces();
+            };
             joints = AddList(1, Tuple.Create("번호", 54), Tuple.Create("부품 사이", 160), Tuple.Create("종류", 62), Tuple.Create("상태", 96));
             steps = new Label { Dock = DockStyle.Top, Height = 124, Padding = new Padding(6, 8, 6, 4), UseMnemonic = false, BackColor = Color.White };
             tabs.TabPages[1].Controls.Add(steps);
-            view = Add(new AfmView(model) { Bounds = new Rectangle(428, 110, 736, 592), Anchor = Left | Top | Right | Bottom });
+            view = Add(new AfmView(model) { Bounds = new Rectangle(428, 148, 736, 554), Anchor = Left | Top | Right | Bottom });
+            Tools = Add(new ViewTools(view) { Location = new Point(428, 110) });
             status = Add(new Label { Bounds = new Rectangle(16, 706, 1148, 26), Anchor = Left | Right | Bottom, AutoEllipsis = true, UseMnemonic = false,
                                      TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
 
@@ -102,7 +112,7 @@ namespace AssyIdealizer
             if (!rows.TryGetValue(part, out row))
             {
                 int count = model.Places.Count(p => Same(p, part));
-                row = new ListViewItem(new[] { Path.GetFileNameWithoutExtension(part) + (count > 1 ? "  x" + count : ""), "대기" }) { Tag = part, ForeColor = Muted };
+                row = new ListViewItem(new[] { Path.GetFileNameWithoutExtension(part) + (count > 1 ? "  x" + count : ""), "대기" }) { Tag = part, ForeColor = Muted, Checked = list.Items[0].Checked };
                 rows[part] = row;
                 list.Items.Add(row);
             }
@@ -139,7 +149,7 @@ namespace AssyIdealizer
                 idealized = true;
                 // An assembly without solids of its own gets no FEM.
                 if (e.Problem || e.Text != "하위 부품만 처리")
-                    State(e.Part, e.Text, e.Problem ? Danger : Muted);
+                    State(e.Part, e.Text, e.Problem ? Trouble : Muted);
             }
             if (e.Kind == "note")
             {
@@ -184,9 +194,9 @@ namespace AssyIdealizer
             if (row == null)
                 row = joints.Items.Add(new ListViewItem(new[] { c.Pair, c.Primary + " ↔ " + c.Secondary, c.Bond ? "본딩" : c.Size + " x " + c.Count, "" }));
             row.Tag = c;
-            row.SubItems[3].Text = c.State;
+            row.SubItems[3].Text = c.Shown;
             row.ToolTipText = c.About;
-            row.ForeColor = c.Made ? Good : c.State == "실패" ? Danger : c.State.EndsWith("중") ? Color.Black : Muted;
+            row.ForeColor = c.Made ? Good : c.State.EndsWith("중") ? Color.Black : Muted;
             if (c.State.EndsWith("중") && joints.SelectedItems.Count == 0)
                 row.EnsureVisible();
             if (shape != null && shape.Triangles > 0 && !patches.ContainsKey(c.Pair))
@@ -210,12 +220,13 @@ namespace AssyIdealizer
             string part = Chosen;
             Place first = part == null ? null : model.Places.FirstOrDefault(p => p.Shape != null && Same(p, part));
             string chosen = joints.SelectedItems.Count == 0 ? null : ((Coupling)joints.SelectedItems[0].Tag).Pair;
+            var hidden = new HashSet<string>(rows.Where(r => !r.Value.Checked).Select(r => r.Key), StringComparer.OrdinalIgnoreCase);
             view.Selected.Clear();
             if (Joints)
                 view.Selected.Add(Nothing);
             foreach (Place place in model.Places)
                 if (place.Coupling == null)
-                    place.Visible = part == null || place == first; // Equal parts look the same.
+                    place.Visible = part == null ? !hidden.Contains(place.Part) : place == first; // Equal parts look the same.
                 else
                 {
                     place.Visible = Joints && (chosen == null || place.Coupling.Pair == chosen);
@@ -292,7 +303,7 @@ namespace AssyIdealizer
             if (meshing && stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
                 stem = stem.Substring(0, stem.Length - 2);
             ListViewItem row;
-            if (p.overall == "배치 읽기" || (idealized && !meshing) || !rows.TryGetValue(stem + ".prt", out row) || made.Contains(stem + ".prt") || row.ForeColor == Danger)
+            if (p.overall == "배치 읽기" || (idealized && !meshing) || !rows.TryGetValue(stem + ".prt", out row) || made.Contains(stem + ".prt") || row.ForeColor == Trouble)
                 return;
             foreach (ListViewItem other in rows.Values.Where(r => r != row && r.ForeColor == Color.Black))
             {
@@ -314,14 +325,14 @@ namespace AssyIdealizer
             {
                 row.ForeColor = Muted;
                 // Parts below an excluded assembly are never reported.
-                row.SubItems[1].Text = idealized && row.SubItems[1].Text == "대기" ? "제외" : "FEM 없음";
+                row.SubItems[1].Text = idealized && row.SubItems[1].Text == "대기" ? "제외" : "FEM 미생성";
             }
             ShowSteps();
             ShowPlaces();
             Titles();
             string[] lines = text.Split('\n');
             now.Text = lines[0];
-            now.ForeColor = problem ? Danger : Good;
+            now.ForeColor = problem ? Trouble : Good;
             detail.Text = String.Join("   ", lines.Skip(1));
             Say("", false);
         }
@@ -329,7 +340,7 @@ namespace AssyIdealizer
         void Say(string text, bool problem)
         {
             status.Text = text;
-            status.ForeColor = problem ? Danger : Muted;
+            status.ForeColor = problem ? Trouble : Muted;
         }
     }
 }
