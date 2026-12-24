@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.17.0.0")]
+[assembly: AssemblyVersion("1.18.0.0")]
 
 namespace AssyIdealizer
 {
@@ -221,7 +221,7 @@ namespace AssyIdealizer
                     string pair = String.Join("|", v[0].Split('|').OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
                     var found = all.Where(c => c.PartPair.Equals(pair, StringComparison.OrdinalIgnoreCase)).ToList();
                     if (found.Count == 0)
-                        throw new Exception("볼트 없이 맞닿은 부품이 아닙니다. " + pair);
+                        throw new Exception("볼트 없이 맞닿거나 마주 보는 부품이 아닙니다. " + pair);
                     var type = v.Length == 1 ? null : new ContactType { Name = v[1], Values = ContactType.Fields(v[1]).Where(f => f.Default != null).ToDictionary(f => f.Key, f => f.Default.Value) };
                     foreach (string value in v.Skip(2).Where(t => t != "").SelectMany(t => t.Split(',')))
                         type.Values[value.Split('=')[0]] = Number(value.Split('=')[1]);

@@ -138,7 +138,7 @@ namespace AssyIdealizer
                 var bonds = Couplings.Where(c => c.Bond).ToList();
                 if (bonds.Any(c => c.Made))
                     return "이 결과는 1.9.0 이하에서 만들어 접촉 종류를 지정할 수 없습니다." + Again;
-                const string Gap = "\n\n원본 CAD에서 소자와 PCB가 0.1 mm 넘게 떨어져 있으면 맞닿은 면으로 찾지 못합니다. 결과 폴더의 coupling_report에 기록이 있습니다.";
+                const string Gap = "\n\n원본 CAD에서 5 mm 넘게 떨어져 있거나 마주 보는 면이 나란하지 않으면 찾지 못합니다. 결과 폴더의 coupling_report에 기록이 있습니다.";
                 if (bonds.Count == 0)
                     return "볼트 없이 맞닿은 면을 찾지 못했습니다. 찾은 접촉은 볼트 " + Couplings.Count + "곳입니다." + Gap;
                 return "볼트 없이 맞닿은 면 " + bonds.Count + "곳을 찾았지만 SIM에 요소 그룹을 만들지 못했습니다.\n" +

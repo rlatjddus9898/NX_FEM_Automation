@@ -41,7 +41,7 @@ namespace AssyIdealizer
             const AnchorStyles Left = AnchorStyles.Left, Top = AnchorStyles.Top, Right = AnchorStyles.Right, Bottom = AnchorStyles.Bottom;
 
             Add(new Label { Text = "1. 커플링 선택 (Ctrl, Shift로 여러 개)", Bounds = new Rectangle(16, 14, 440, 22) });
-            Add(new Label { Text = "빨간색은 미지정, 초록색은 반영 대기입니다.", Bounds = new Rectangle(456, 14, 300, 22), Anchor = Top | Right, ForeColor = Muted, TextAlign = ContentAlignment.TopRight });
+            Add(new Label { Text = "빨강: 미지정, 초록: 반영 대기, 회색: 떨어져 있음", Bounds = new Rectangle(456, 14, 300, 22), Anchor = Top | Right, ForeColor = Muted, TextAlign = ContentAlignment.TopRight });
             list = Add(new ListView { Bounds = new Rectangle(16, 40, 740, 466), Anchor = Left | Top | Right | Bottom, View = View.Details, FullRowSelect = true,
                                       HideSelection = false, ShowItemToolTips = true });
             foreach (var column in new[] { Tuple.Create("번호", 60), Tuple.Create("Primary", 190), Tuple.Create("Secondary", 190), Tuple.Create("종류", 130), Tuple.Create("W/K", 72), Tuple.Create("상태", 76) })
@@ -115,10 +115,10 @@ namespace AssyIdealizer
                 ContactType type;
                 bool waits = jobs.TryGetValue(c, out type);
                 bool digits = c.Value != "" && Char.IsDigit(c.Value[0]);
-                item.SubItems[3].Text = !c.Bond ? "볼트 " + c.Size + " x " + c.Count : waits ? (type == null ? "지우기" : type.Name) : c.Made ? c.Size : "미지정";
-                item.SubItems[4].Text = waits ? (type == null || type.Perfect ? "" : type.Shown(c.Area)) : digits ? c.Value : "";
-                item.SubItems[5].Text = waits ? "반영 대기" : c.Open ? "미지정" : "반영됨";
-                item.ForeColor = waits ? Accent : c.Open ? Unset : list.ForeColor;
+                item.SubItems[3].Text = !c.Bond ? "볼트 " + c.Size + " x " + c.Count : waits ? (type == null ? "지우기" : type.Name) : c.Made ? c.Size : c.Near ? "떨어져 있음" : "미지정";
+                item.SubItems[4].Text = waits ? (type == null || type.Perfect ? "" : type.Shown) : digits ? c.Value : "";
+                item.SubItems[5].Text = waits ? "반영 대기" : c.Open ? "미지정" : c.Apart ? "커플링 없음" : "반영됨";
+                item.ForeColor = waits ? Accent : c.Open ? Unset : c.Apart ? Muted : list.ForeColor;
                 item.ToolTipText = c.Name + "\n" + c.About;
             }
             apply.Text = "3. SIM에 반영" + (jobs.Count == 0 ? "" : " (" + jobs.Count + "곳)");
@@ -132,13 +132,13 @@ namespace AssyIdealizer
             if (contacts.Count == 1)
                 plan.Decided(contacts[0], out type);
             form.Fill(type);
-            form.SetAreas(contacts.Select(c => c.Area));
             form.Enabled = assign.Enabled = clear.Enabled = contacts.Count > 0;
             alike.Enabled = selected.Count > 0;
             if (selected.Count > 0 && contacts.Count == 0)
                 Say(selected[0].Bond ? "이 접촉은 종류를 바꿀 수 없습니다. 1.10.0 이후 버전으로 다시 실행하세요." : "볼트 커플링입니다. 값은 볼트 규격과 개수로 정하므로 여기서 바꾸지 않습니다.");
             else if (selected.Count > 0)
-                Say(selected.Count == 1 ? selected[0].Name + (selected[0].Area > 0 ? ", 맞닿은 넓이 " + ContactType.Text(selected[0].Area) + " mm²" : "")
+                Say(selected.Count == 1 ? selected[0].Name + (selected[0].Area > 0 ? (selected[0].Near ? ", 마주 보는 넓이 " : ", 맞닿은 넓이 ") + ContactType.Text(selected[0].Area) + " mm²" : "") +
+                                          (selected[0].Apart ? "\n" + selected[0].Note + ". 모델링하지 않은 Thermal pad 같은 연결이 있으면 종류를 지정하세요. 그대로 두면 커플링을 만들지 않습니다." : "")
                                         : selected.Count + "개 선택" + (contacts.Count < selected.Count ? ", 볼트 커플링 " + (selected.Count - contacts.Count) + "개는 바뀌지 않습니다." : ""));
             Picked(selected);
         }
@@ -187,7 +187,7 @@ namespace AssyIdealizer
             form.Fill(type);
             Mark();
             Changed();
-            Say(contacts.Count + "곳" + (type == null ? "의 지정을 해제" : "에 " + type.Name + (type.Name.EndsWith("ing") ? "을" : "를") + " 지정") + "했습니다. " +
+            Say(contacts.Count + "곳" + (type == null ? "의 지정을 해제" : "에 " + type.Name + (type.Name.EndsWith("ing") || type.Name == ContactType.Unmodelled ? "을" : "를") + " 지정") + "했습니다. " +
                 (problem != "" ? problem : "[SIM에 반영]을 누르면 NX의 SIM에 들어갑니다. 여러 곳을 지정한 뒤 한 번에 반영해도 됩니다."));
             return true;
         }

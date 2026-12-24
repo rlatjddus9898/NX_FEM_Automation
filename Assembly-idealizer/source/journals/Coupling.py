@@ -28,6 +28,8 @@ job = Job(WORK, 'coupling')
 at, stage = job.at, job.stage
 # Same colours as in the 3D view of the program.
 PRIMARY, SECONDARY = 0xe0402e, 0x1f6fd6
+# mm. Two faces up to this far apart are offered for a thermal pad that is not modelled.
+GAP = 5
 
 
 HEAD = re.compile(r'\[(TC\d+)\] .+ <-> ')
@@ -48,6 +50,11 @@ def part_name(elements):
     name = files.most_common(1)[0][0] if files else ''
     # Teamcenter files are read as @DB/item/revision.
     return re.sub(r'_i(_fem\d+)?$', '', name.split('/')[1] if name.startswith('@DB/') else name)
+
+
+def kind_of(row):
+    """bolt, bond or near: two faces with a gap, as ScanSteps.py notes them."""
+    return 'near' if row['kind'] == 'bond' and '떨어져 마주' in (row.get('note') or '') else row['kind']
 
 
 def joint_list():
@@ -145,7 +152,7 @@ def watch(module):
             wanted = row['confidence'] != '낮음'
             if wanted:
                 names[row['pair']] = '%s ↔ %s' % (line(row['primary']), line(row['secondary']))
-            tell('plan', row['pair'], row['primary'], row['secondary'], row['value'], row['kind'], row['size'], row['bolt_count'],
+            tell('plan', row['pair'], row['primary'], row['secondary'], row['value'], kind_of(row), row['size'], row['bolt_count'],
                  '' if wanted else '신뢰도 낮음, ' + (row['why'] or '이유 없음'))
         follow(log)
         return done
@@ -326,6 +333,8 @@ def results(module, made, broken, renamed, skipped):
             ends = final if all(final) else ends
             state = '미지정' if groups else '생성'
             note = '%s개 / %s개 요소' % tuple(len(side) for side in sides)
+            if kind_of(row) == 'near':
+                note = row['note'] + ', ' + note
             if pair in renamed:
                 note += ', NX에는 다른 이름으로 저장됨: ' + renamed[pair]
             patch(os.path.join(WORK, 'coupling.%d.view' % len(rows)), sides)
@@ -339,7 +348,7 @@ def results(module, made, broken, renamed, skipped):
             state, note = '실패', '만들지 못함. 로그를 확인하세요.'
         if state == '실패' and skipped.intersection((row['primary'].casefold(), row['secondary'].casefold())):
             state, note = '제외', 'FEM을 만들지 않기로 한 부품'
-        rows.append([state, pair, name, ends[0], ends[1], value, row['kind'], row['size'], row['bolt_count'], note,
+        rows.append([state, pair, name, ends[0], ends[1], value, kind_of(row), row['size'], row['bolt_count'], note,
                      '%g' % areas.get(pair, 0)] + (groups or ['', '']))
     write(at('tsv'), ''.join('\t'.join(line(v) for v in row) + '\n' for row in rows))
 
@@ -363,6 +372,9 @@ def main():
     with io.open(config, encoding='utf-8') as file:
         values = json.load(file)
     values['bond_thickness'] = 0
+    values['contact_near_gap'] = GAP
+    # These only fill reports about other settings, which nobody reads here.
+    values.update(sweep=False, snapshot=False)
     write(config, json.dumps(values, ensure_ascii=False, indent=1))
     os.environ['NX_THERMAL_LOG_DIR'] = HERE
     os.environ.pop('NX_THERMAL_INFORMATION', None)  # The log file is only written in the summary mode.

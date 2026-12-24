@@ -138,6 +138,184 @@ def wrong_joint(joint, bonded_elsewhere, repeated):
     return False
 
 
+GAP_AREA = 10.  # mm2. Two faces with a gap between them that overlap less are no place for a thermal pad.
+
+
+class Corner(object):
+    """A vertex of NX with its coordinates read once."""
+    __slots__ = 'X', 'Y', 'Z'
+
+    def __init__(self, point):
+        self.X, self.Y, self.Z = point
+
+
+def read_once():
+    """The scan asks NX for the same edges and vertices in every step. Nothing changes while it runs, so once is enough."""
+    known, plain, get = {}, module.call, module.get_attr
+
+    def call(fn, *args):
+        name = '' if args else getattr(fn, '__name__', '')
+        tag = get(getattr(fn, '__self__', None), 'Tag') if name in ('GetEdges', 'GetVertices') else None
+        if tag is None:
+            return plain(fn, *args)
+        if (name, tag) not in known:
+            ok, found = plain(fn)
+            if not ok or not found:
+                return ok, found
+            found = list(found)
+            if name == 'GetVertices':
+                points = [(get(v, 'X'), get(v, 'Y'), get(v, 'Z')) for v in found]
+                found = found if any(None in p for p in points) else [Corner(p) for p in points]
+            known[name, tag] = found
+        return True, list(known[name, tag])
+
+    def once(name):
+        plain, answers = getattr(module, name), {}
+
+        def told(edge, *rest):
+            tag = get(edge, 'Tag')
+            if tag is None:
+                return plain(edge, *rest)
+            if (tag, rest) not in answers:
+                answers[tag, rest] = plain(edge, *rest)
+            return answers[tag, rest]
+        setattr(module, name, told)
+    module.call = call
+    once('arc_center')
+    once('sample_edge')
+
+
+def patch_rows(faces, left, bottom, cell, columns, count):
+    """Gives what the function of the scan gives. That one tries every edge at every line, this one only where the edge is."""
+    right, rows = left + columns * cell, [[] for _ in range(count)]
+    for segments in faces:
+        crossed = {}
+        for (x0, y0), (x1, y1) in segments:
+            low, high = min(y0, y1), max(y0, y1)
+            for index in range(max(0, int((low - bottom) / cell - .5) - 1), min(count, int((high - bottom) / cell - .5) + 3)):
+                y = bottom + (index + 0.5) * cell
+                if (y0 > y) != (y1 > y):
+                    crossed.setdefault(index, []).append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+        for index, xs in crossed.items():
+            xs.sort()
+            for low, high in zip(xs[0::2], xs[1::2]):
+                low, high = max(low, left), min(high, right)
+                if high > low:
+                    rows[index].append((low - left, high - left))
+    return [module.merge_intervals(row, 1e-9) for row in rows]
+
+
+def flat_segments(lines, point, u, v):
+    """The same as in the scan, written out for speed. A board has thousands of points."""
+    (px, py, pz), (ux, uy, uz), (vx, vy, vz) = point, u, v
+    segments = []
+    for line in lines:
+        flat = [((x - px) * ux + (y - py) * uy + (z - pz) * uz, (x - px) * vx + (y - py) * vy + (z - pz) * vz) for x, y, z in line]
+        segments.extend(zip(flat, flat[1:]))
+    return segments
+
+
+def only_parts_with_fem():
+    """A contact only becomes a coupling between two parts with a FEM, so the other ones are not worked out. Connectors have
+    hundreds of pins. Faces that lie a little apart are kept for the list, if their parts do not touch."""
+    everything, near, touching = [False], [False], {}
+    contacts, close, patch, cylinders, side = (module.design_contacts, module.near_contacts, module.contact_patch, module.cylinder_faces,
+                                               module.part_side)
+
+    def left_out(part):
+        return part.get('category') != 'structure' and not everything[0]
+
+    def design_contacts(parts, config):
+        # The faces of a TEC are bonded to whatever is nearest, so there every part counts.
+        everything[0] = any(module.is_tec(part, config) for part in parts)
+        near[0] = False
+        touching.clear()
+        found = contacts(parts, config)
+        config['_near_contacts'] = [p for p in config.get('_near_contacts') or [] if not filled(p, parts) and not side_by_side(p)]
+        return found
+
+    def side_by_side(gap):
+        """Two components next to each other on one board. No pad goes between their walls."""
+        def standing_on(name):
+            return set(other for pair, normals in touching.items() if name in pair for other in pair - {name}
+                       if all(abs(sum(a * b for a, b in zip(normal, gap['normal']))) < .1 for normal in normals))
+        return standing_on(gap['first']) & standing_on(gap['second'])
+
+    def near_contacts(*args):
+        near[0] = True
+        try:
+            return close(*args)
+        finally:
+            near[0] = False
+
+    def cylinder_faces(part, config):
+        return [] if left_out(part) else cylinders(part, config)
+
+    def part_side(part, point, normal):
+        found = side(part, point, normal)
+        if found or not near[0]:
+            return found
+        below, above = [module.ray_inside(part, tuple(p + s * n for p, n in zip(point, normal)), normal, 12, ()) for s in (-.05, .05)]
+        return 0 if None in (below, above) or below == above else -1 if below else 1
+
+    def contact_patch(first, second, mine, theirs, *rest):
+        pair = frozenset((first['name'], second['name']))
+        if left_out(first) or left_out(second) or near[0] and (pair in touching or 'structure' != first['category'] or 'structure' != second['category']):
+            return None
+        compare(first, second)
+        found = patch(first, second, mine, theirs, *rest)
+        if found is None:
+            return None
+        if not near[0]:
+            touching.setdefault(pair, []).append(found['normal'])
+            return found
+        # first is now the part below the gap. Parts that run into each other have no gap.
+        heights = [sum(sum(o * d for o, d in zip(entry[2]['origin'], entry[3])) for entry in side) / len(side) for side in (mine, theirs)]
+        gap = (heights[1] - heights[0]) * (1 if found['first'] == first['name'] else -1)
+        if gap <= 0 or found['area'] < GAP_AREA:
+            return None
+        # The elements are looked for from the middle of the gap on.
+        found['thickness'] = [depth and depth + gap / 2 for depth in found['thickness']]
+        return found
+    module.design_contacts, module.near_contacts, module.contact_patch = design_contacts, near_contacts, contact_patch
+    module.cylinder_faces, module.part_side = cylinder_faces, part_side
+    module.patch_rows, module.flat_segments = patch_rows, flat_segments
+
+
+def filled(patch, parts):
+    """Whether a part with a FEM lies between the two faces, such as a modelled pad."""
+    point, n = module.patch_center(patch), patch['normal']
+    for part in parts:
+        box = part.get('box')
+        if part['category'] != 'structure' or part['name'] in (patch['first'], patch['second']) or not box:
+            continue
+        if all(box[k] <= point[k] <= box[k + 3] for k in range(3)):
+            inside = module.inside_part(part, point)
+            if module.ray_inside(part, point, n, 12, ()) if inside is None else inside:
+                return True
+    return False
+
+
+def gaps_as_contacts(plain, joints, contacts, bonds, entries, config):
+    """The pairs that face each other with a gap and have no contact. Only 성연 knows whether a pad belongs there."""
+    done = set(frozenset((bond['first'], bond['second'])) for bond in bonds)
+    areas = collections.Counter()
+    for patch in config.get('_near_contacts') or []:
+        areas[frozenset((patch['first'], patch['second'])), round(patch['gap'], 1)] += patch['area']
+    # A pad has one thickness: that of the gap with the largest faces.
+    best = {}
+    for (pair, gap), area in sorted(areas.items(), key=lambda item: (item[1], -item[0][1])):
+        best[pair] = gap
+    near = config['_near_contacts'] = [p for p in config.get('_near_contacts') or []
+                                       if best[frozenset((p['first'], p['second']))] == round(p['gap'], 1)]
+    found = [bond for bond in plain(joints, near, entries, config) if frozenset((bond['first'], bond['second'])) not in done]
+    for bond in found:
+        # The scan writes the near ones behind the contacts, in one list.
+        bond['patches'] = [number + len(contacts) for number in bond['patches']]
+        bond['note'] = '%.2f mm 떨어져 마주 보는 면' % bond['gap']
+    return found
+
+
 def same_for_same_parts():
     """Two placements of one part get the same bonded contact, whichever screws of the board end near one of them."""
     plain = getattr(module, 'bond_joints', None)
@@ -176,7 +354,7 @@ def same_for_same_parts():
                 bond['note'] += ' (근처 볼트는 이 부품을 조이지 않는 것으로 보고 맞닿은 면으로 처리)'
             if bond:
                 result.append(bond)
-        return result
+        return result + gaps_as_contacts(plain, joints, contacts, result, entries, config)
     module.bond_joints = told
 
 
@@ -187,10 +365,14 @@ announce('probe_axes', '볼트 축 맞추기')
 count_methods()
 wrap('detect_joints', judge)
 wrap('cached_hole_walls', hole)
+if all(hasattr(module, name) for name in ('call', 'sample_edge', 'ray_inside', 'near_contacts', 'cylinder_faces')):
+    only_parts_with_fem()
+    read_once()
+else:
+    wrap('contact_patch', compare)
 wrap('design_contacts', start_contacts('맞닿은 면 찾기'))
 wrap('near_contacts', start_contacts('떨어져 마주 본 면 찾기'))
 wrap('tec_contacts', start_contacts('TEC 양면 찾기'))
-wrap('contact_patch', compare)
 only_bolts_through_the_contact()
 same_for_same_parts()
 announce('export', '스캔 결과 저장')

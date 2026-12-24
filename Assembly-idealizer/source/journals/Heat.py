@@ -16,10 +16,10 @@ import NXOpen.Fields
 WORK = __WORK__
 HERE = os.path.join(WORK, 'heat')
 sys.path.insert(0, HERE)
-from SimCommon import Job, line, load_journal, new_sim, open_afm, save, show  # noqa: E402
+from SimCommon import Job, line, load_journal, new_sim, open_afm, save, show, write  # noqa: E402
 
 job = Job(WORK, 'heat')
-SUFFIX = ' Bottom'  # of the element group of a load
+SUFFIX = ' Bottom'  # of the element groups made before 1.18.0
 
 
 class Log(list):
@@ -189,17 +189,89 @@ def remove_unused_fields(sim, names, used):
             log.w('Field 삭제 ' + name)
 
 
-def add_load(cc, sim, source, elements, watt, second, notes):
-    group = source['name'] + SUFFIX
-    cc.create_group(sim, group, None, [{'element': e} for e in elements], log, notes)
-    group = cc.find_group(sim, group)
-    if group is None:
-        raise RuntimeError('요소 그룹을 만들지 못했습니다. ' + source['location'])
+def tag(item):
+    return getattr(item, 'Tag', None) or id(item)
+
+
+def new_group(sim, name, label, elements):
+    """As NX records it. Its errors are not hidden."""
+    builder = sim.CaeGroups.CreateGroupBuilder(null(getattr(NXOpen.CAE, 'CaeGroup', None)))
+    try:
+        if label is not None:
+            builder.Label = label
+        builder.Name = name
+        builder.Selection.Add(elements)
+        return builder.Commit()
+    finally:
+        builder.Destroy()
+
+
+def make_group(cc, sim, name, elements):
+    """The new element group, whatever NX makes of its name, or None with the errors of NX."""
+    labels = [n for n in (cc.get_attr(g, 'Label') for g in sim.CaeGroups) if isinstance(n, int)]
+    before, reasons = set(tag(g) for g in sim.CaeGroups), []
+    # With a number like the groups of the couplings, and without one if NX does not take it.
+    for label in (max(labels or [len(before)]) + 1, None):
+        made = None
+        try:
+            made = new_group(sim, name, label, elements)
+        except Exception as error:
+            if line(error) not in reasons:
+                reasons.append(line(error))
+        # NX may return nothing, or report an error and still make the group.
+        fresh = [g for g in sim.CaeGroups if tag(g) not in before] or [g for g in [made] if cc.get_attr(g, 'Tag')]
+        if fresh:
+            group = fresh[-1]
+            if cc.named(group) != name:
+                cc.call(cc.get_attr(group, 'SetName'), name)
+            if cc.named(group) != name:
+                log.w('NX가 그룹 이름을 바꿈: %s -> %s' % (name, cc.named(group)))
+            return group, ''
+    return None, ' / '.join(reasons) or 'NX가 오류 없이 그룹을 만들지 않음'
+
+
+def bottom_groups(cc, sim, sources, found):
+    """The element group of every component as (group, reason). They are made before the first load."""
+    groups = []
+    for source, elements in zip(sources, found):
+        job.stage('바닥면 그룹 만들기 ' + source['location'])
+        groups.append(make_group(cc, sim, source['group'], elements))
+        if groups[-1][0] is not None:
+            log.w('그룹 %s : 요소 %d개' % (cc.named(groups[-1][0]), len(elements)))
+    return groups
+
+
+def set_target(builder, source, made, elements):
+    """The load uses the group. Without one it holds the elements itself, as when they are picked by hand."""
     kinds = NXOpen.CAE.CaeSetGroupFilterType
+    kind = getattr(kinds, 'ShellElement', None) or kinds.Element
+    group, why = made
+    if group is not None:
+        try:
+            builder.TargetSetManager.SetTargetSetGroup(0, kind, group)
+            return True
+        except Exception as error:
+            why = '그룹 지정: ' + line(error)
+    log.w('그룹 없이 요소를 직접 지정함: ' + why)
+    try:
+        objects = []
+        for element in elements:
+            item = NXOpen.CAE.SetObject()
+            item.Obj, item.SubType, item.SubId = element, getattr(NXOpen.CAE.CaeSetObjectSubType, 'None'), 0
+            objects.append(item)
+        builder.TargetSetManager.SetTargetSetMembers(0, objects)
+    except Exception as error:
+        raise RuntimeError('바닥면 요소를 지정하지 못했습니다. 그룹 %s. NX 오류: %s / 직접 지정: %s' % (source['group'], why, line(error)))
+    return False
+
+
+def add_load(cc, sim, source, group, elements, watt, second, notes):
+    """The load, its field or None, and whether it uses the group."""
+    field = None
     builder = sim.Simulation.CreateBcBuilderForLoadDescriptor('Heat Load', source['name'])
     try:
         builder.BcName = source['name']
-        builder.TargetSetManager.SetTargetSetGroup(0, getattr(kinds, 'ShellElement', None) or kinds.Element, group)
+        grouped = set_target(builder, source, group, elements)
         table = builder.PropertyTable
         name, share = power_property(table), 1.0/len(elements)
         if source['points']:
@@ -212,11 +284,13 @@ def add_load(cc, sim, source, elements, watt, second, notes):
             text = '%s, %g W' % (source['location'], source['power'])
         table.SetScalarFieldWrapperPropertyValue(name, wrapper)
         cc.set_description(table, text + ' / %d bottom elements' % len(elements), notes)
-        if builder.CommitAddBc() is None:
+        load = builder.CommitAddBc()
+        if load is None:
             raise RuntimeError('열하중을 만들지 못했습니다. ' + source['location'])
     finally:
         builder.Destroy()
     log.w('%s : %s, 요소 %d개, 요소당 1/%d' % (source['name'], text, len(elements), len(elements)))
+    return load, field, grouped
 
 
 def main():
@@ -233,23 +307,32 @@ def main():
         job.stage('SIM 만들기')
         sim, note = new_sim(session, afm, paths['sim'])
     log.w('SIM : ' + paths['sim'])
-    sources, notes = paths['sources'], set()
+    sources, notes, made = paths['sources'], set(), []
     found = match(cc, sim, sources)
-    current = {s['name'].upper() for s in sources}
-    names = current | {n.upper() for n in paths['old']}
+    names = {n.upper() for s in sources for n in (s['name'], s['group'])} | {n.upper() for n in paths['old']}
     remove_old(session, sim, names)
     watt, second = find_unit(sim, 'Watt', 'W'), find_unit(sim, 'Second', 'Sec', 's')
-    for source, elements in zip(sources, found):
+    groups = bottom_groups(cc, sim, sources, found)
+    for source, group, elements in zip(sources, groups, found):
         job.stage('발열 입력 ' + source['location'])
-        add_load(cc, sim, source, elements, watt, second, notes)
-    used = {s['name'].upper() for s in sources if s['points']}
-    remove_unused_fields(sim, names, used)
-    missing = used - set(fields_by_name(sim))
-    if missing:
-        raise RuntimeError('SIM에서 발열 Field를 찾지 못했습니다. ' + ', '.join(sorted(missing)))
-    made = sum(1 for load in sim.Simulation.Loads if (load.Name or '').upper() in current)
-    if made != len(sources):
-        raise RuntimeError('SIM의 발열 하중 수가 다릅니다. %d / %d' % (made, len(sources)))
+        try:
+            made.append(add_load(cc, sim, source, group, elements, watt, second, notes))
+        except Exception as error:
+            raise RuntimeError('%s : %s' % (source['name'], line(error)))
+    fields = [field for _, field, _ in made if field is not None]
+    remove_unused_fields(sim, names, {(field.Name or '').upper() for field in fields})
+    # NX may write a name in its own way, so what was made is counted and not looked up by name.
+    there = {tag(load) for load in sim.Simulation.Loads}
+    lost = [s['location'] for s, (load, _, _) in zip(sources, made) if tag(load) not in there]
+    if lost:
+        raise RuntimeError('SIM에서 방금 만든 발열 하중을 찾지 못했습니다. ' + ', '.join(lost))
+    # The next run replaces the objects with these names.
+    kept = [load for load, _, _ in made] + fields + [group for group, _ in groups if group is not None]
+    write(job.at('names'), '\n'.join(sorted({item.Name for item in kept if item.Name})))
+    direct = [s['group'] for s, (_, _, grouped) in zip(sources, made) if not grouped]
+    if direct:
+        reason = next((why for group, why in groups if why), '하중이 그룹을 받지 않음')
+        note += (', ' if note else '') + '그룹 없이 바닥면 요소에 직접 건 하중 %d개 (%s)' % (len(direct), reason)
     job.stage('SIM 저장')
     save(sim)
     return note

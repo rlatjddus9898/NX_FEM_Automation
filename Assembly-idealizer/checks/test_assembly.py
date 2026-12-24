@@ -599,14 +599,14 @@ class AssemblyRun(unittest.TestCase):
         name = '[TC][001][plate_2_board]'
         # A missing value is not guessed.
         lead = 'length=2,count=48,'
-        for kind, values, text in (('Perfect contact (값)', 'h=0', '0보다'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
+        for kind, values, text in (('Thermal pad (모델링 안 함)', 'k=.003,width=20,height=10', 'Pad 두께'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
                                    ('Lead soldering', lead + 'width=.3,height=.2,area=.06', '한 가지'), ('Ball lead', 'count=2.5,radius=.3', '정수'),
                                    ('Ball lead', 'count=100,radius=-1', '0보다'), ('Glue', 'k=1', '종류')):
             run, sim, rows = self.contacts('plate|board::%s::%s' % (kind, values))
             self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (1, [], '미지정', ''), values)
             self.assertIn(text, run.stderr)
-        # The default conductivities are 0.033 and 0.05 W/mmK, the default depth is the radius. The pad covers 900 mm2 and is joined with 1 W/mm2K. The older coupling is replaced.
-        for kind, values, wanted in (('Perfect contact (값)', 'h=1', 900), ('Perfect contact (값)', 'h=.1', 90), ('Lead soldering', lead + 'width=.3,height=.2', .04752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
+        # The default conductivities are 0.033 and 0.05 W/mmK, the default depth is the radius. The older coupling is replaced.
+        for kind, values, wanted in (('Thermal pad (모델링 안 함)', 'k=.003,width=20,height=10,thickness=.5', 1.2), ('Lead soldering', lead + 'width=.3,height=.2', .04752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
                                      ('Ball lead', 'count=100,radius=.3', 4.71239), ('Ball lead', 'count=100,radius=.3,depth=.6', 2.35619), ('직접 입력', 'total=7', 7)):
             run, sim, rows = self.contacts('board|plate::%s::%s' % (kind, values))
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -643,6 +643,48 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual([c['name'] for c in sim['couplings']], [name], run.stderr)
         run, sim, rows = self.contacts('plate|board')
         self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (0, [], '미지정', ''), run.stderr)
+
+    def test_faces_with_a_gap_are_offered_for_a_pad_that_is_not_modelled(self):
+        self.part('chip.prt', boxes=[[0, 0, 0, 30, 30, 2]])
+        self.part('lid.prt', boxes=[[0, 0, 0, 30, 30, 2]])
+        top = self.part('top.prt', solid=False, children=['chip.prt', 'lid.prt'], at=[[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z] for z in (0, 5)])
+        near = self.BOND.replace('plate,board', 'chip,lid').replace('k 0.29', '3.00 mm 떨어져 마주 보는 면')
+        gap = 'chip,lid,-1,1,3.5,3.5,"0,0,3.5","0,0,1","1,0,0",10,30,3,900,TC001,plane,,0:300/0:300/0:300,1'
+        run = self.run_exe(top, '--live', coupling=True, MOCK_SCAN=self.scan(near, contacts=(gap,)))
+        self.assertIn('떨어져 마주 보는 면 1곳', run.stdout)
+        self.assertNotIn('미지정 접촉', run.stdout)
+        folder, = (self.base/'home').glob('AssyIdealizer/runs/*/coupling')
+        settings = json.loads((folder/'bolt_scan.json').read_text(encoding='utf-8'))
+        self.assertEqual([settings[k] for k in ('contact_near_gap', 'sweep', 'snapshot')], [5, False, False])
+        run, sim, rows = self.contacts('chip|lid::Thermal pad (모델링 안 함)::k=.003,width=20,height=10,thickness=3')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        coupling, = sim['couplings']
+        self.assertAlmostEqual(float(coupling['value'][1][0]), .2, 6)
+        # The faces on both sides of the gap, not those behind them.
+        self.assertEqual([{p[2] for e in side for p in e} for side in coupling['sides']], [{2.0}, {5.0}])
+        self.assertEqual((rows[0][0], rows[0][6]), ('생성', 'near'))
+        self.assertIn('3.00 mm 떨어져', rows[0][9])
+        run, sim, rows = self.contacts('chip|lid')
+        self.assertEqual((sim['couplings'], rows[0][0]), ([], '미지정'))
+
+    def test_a_contact_with_the_dropped_kind_becomes_a_perfect_contact(self):
+        self.run_exe(self.stack(), coupling=True, MOCK_SCAN=self.scan(self.BOND, contacts=(self.CONTACT,)))
+        self.contacts('plate|board::직접 입력::total=900')
+        file = self.cad/'top_idealized_parts'/'afm_view'/'top_i.afm.couplings'
+        file.write_text(file.read_text(encoding='utf-8').replace('직접 입력', 'Perfect contact (값)'), encoding='utf-8')
+        run, sim, rows = self.contacts('plate|board::Perfect contact (값)')
+        self.assertEqual(([c['descriptor'] for c in sim['couplings']], rows[0][5], rows[0][7]), (['Perfect Contact'], 'Perfect Contact', 'Perfect contact'), run.stderr)
+
+    def test_the_test_object_of_older_versions_is_removed(self):
+        self.run_exe(self.stack(), coupling=True, MOCK_SCAN=self.scan(self.BOND, contacts=(self.CONTACT,)))
+        run, sim, rows = self.contacts('plate|board::Perfect contact')
+        name = '[TC][001][plate_2_board]'
+        self.assertEqual([c['name'] for c in sim['couplings']], [name], run.stderr)
+        left = [dict(sim['couplings'][0], name=n, sides=[[], []]) for n in ('Perfect Contact test', 'PERFECT CONTACT TEST(1)')]
+        file = self.cad/'top_idealized_parts'/'top_i_sim1.sim'
+        file.write_text(json.dumps(dict(sim, couplings=sim['couplings'] + left)), encoding='utf-8')
+        run, sim, rows = self.contacts('plate|board::직접 입력::total=5')
+        self.assertEqual([(c['name'], c['descriptor']) for c in sim['couplings']], [(name, 'Contact Thermal Coupling')], run.stderr)
 
     def test_the_primary_part_comes_first_in_the_name(self):
         converter, board = '3_3V_DC-DC-Converter', 'ICU_ICP_M_Board'
@@ -828,14 +870,15 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         self.assertEqual([(load['box'], load['count']) for load in sim['loads']],
                          [([0, 0, 2, 30, 30, 2], 18), ([100, 0, 0, 130, 30, 0], 18), ([0, 0, 2, 30, 30, 2], 18)])
         self.assertEqual(self.rows(sim), ('Heat Load', [['time', 'Time', 'Second']], [['heat load', 'Power', 'Watt']],
-                                            [(0, 1), (1999.9, 1), (2000, 10), (2400, 10), (2401, 1), (5000, 1)]))
+                                            [(0, 0), (1999.9, 0), (2000, 10), (2400, 10), (2401, 0), (5000, 0)]))
         self.assertEqual(self.rows(sim, 1)[3], [(0, 6), (1000, 6), (1001, 0), (3999.9, 0), (4000, 6), (5000, 6)])
         self.assertEqual(self.rows(sim, 2)[3], [(0, 3), (5000, 3)])
-        self.assertEqual(list(sim['fields']), ['[Heatload][plate1][10[W]]', '[Heatload][plate2][6[W]]', '[Heatload][board1][3[W]]'])
+        self.assertEqual(list(sim['fields']), ['[TL][plate1][10W][2000-2400]', '[TL][plate2][6W][0-1000_4000-5000]', '[TL][board1][3W][ON]'])
+        self.assertEqual((sim['groups'], [load['group'] for load in sim['loads']]), (['[TL][plate1]', '[TL][plate2]', '[TL][board1]'],)*2)
         self.assertIn('바닥면을 가정함: plate2 -Z', run.stdout)
         # The next run updates the field and removes the others, over several periods and as steady values.
         run, sim = self.heat(('plate #2', 'plate_i_fem1.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
-        self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'[Heatload][plate2][6[W]]': 1})
+        self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'[TL][plate2][6W][0-1000_4000-5000]': 1})
         self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 1000, 1001, 3999.9, 4000, 6000, 6001, 8999.9, 9000, 10000])
         # The points of one window, a gap of one second, and a window that ends with the period.
         for times, points in (('200-300', [(0, 0), (199.9, 0), (200, 100), (300, 100), (301, 0), (5000, 0)]),
@@ -844,10 +887,11 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
             self.assertEqual(self.rows(sim)[3], points)
         run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 100, 0, '4000-5000'), Cycles=2)
         self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 3999.9, 4000, 5000, 5001, 8999.9, 9000, 10000])
-        for mode, power in (('average', 1.72), ('peak', 10)):
+        for mode, power, name in (('average', .8, '[TL][plate1][0.8W][AVG]'), ('peak', 10, '[TL][plate1][10W][ON]')):
             run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 10, 1, '2000-2400'), Mode=mode)
             load, = sim['loads']
             self.assertAlmostEqual(float(load['value'][1][0])*load['count'], power)
+            self.assertEqual(load['name'], name)
             self.assertEqual((len(sim['groups']), sim['fields']), (1, {}))
 
     def test_heat_keeps_couplings_and_restores_sim(self):
@@ -856,7 +900,7 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         good = ('plate #1', 'plate_i_fem1.fem', 10, 1, '2000-2400')
         run, sim = self.heat(good)
         self.assertEqual((run.returncode, len(sim['couplings']), len(sim['loads'])), (0, 1, 1), run.stdout + run.stderr)
-        for options, text in ((dict(MOCK_BC_FAIL='Heatload'), 'BC refused'), (dict(MOCK_HEAT_NAME='Watts'), 'Distribution, Watts')):
+        for options, text in ((dict(MOCK_BC_FAIL='[TL]'), 'BC refused'), (dict(MOCK_HEAT_NAME='Watts'), 'Distribution, Watts')):
             run, after = self.heat(good, **options)
             self.assertEqual((run.returncode, after), (1, sim))
             self.assertIn(text, run.stderr)
@@ -883,18 +927,48 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         sources = [('FPGA #1', 'FPGA_i_fem1.fem', 10, 0, '200-300'), ('FPGA #2', 'FPGA_i_fem1.fem', 0.5, 0, '200-300'), ('U1', 'U1_i_fem1.fem', 2, 0, '')]
         run, sim = self.heat(*sources)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual([load['name'] for load in sim['loads']], ['[Heatload][FPGA1][10[W]]', '[Heatload][FPGA2][0.5[W]]', '[Heatload][U1][2[W]]'])
+        self.assertEqual([load['name'] for load in sim['loads']], ['[TL][FPGA1][10W][200-300]', '[TL][FPGA2][0.5W][200-300]', '[TL][U1][2W][ON]'])
         self.assertEqual([load['box'][2::3] for load in sim['loads']], [[12, 12], [10, 10], [12.5, 12.5]])
         self.assertNotIn('가정', run.stdout)
         # A side chosen by hand. A new power gives the load and its field a new name.
         path = next((self.cad/'top_idealized_parts').glob('*.sim'))
-        sim['loads'].append(dict(sim['loads'][0], name='[Heatload][FPGA9][1[W]]'))
-        sim['fields']['[Heatload][FPGA9][1[W]]'] = dict(sim['fields']['[Heatload][FPGA1][10[W]]'])
+        sim['loads'].append(dict(sim['loads'][0], name='[TL][FPGA9][1W][ON]'))
+        sim['fields']['[TL][FPGA9][1W][ON]'] = dict(sim['fields']['[TL][FPGA1][10W][200-300]'])
         path.write_text(json.dumps(sim), encoding='utf-8')
         run, sim = self.heat(('FPGA #1', 'FPGA_i_fem1.fem', 12, 0, '200-300', '+Z'))
-        self.assertEqual([load['name'] for load in sim['loads']], ['[Heatload][FPGA9][1[W]]', '[Heatload][FPGA1][12[W]]'], run.stderr)
-        self.assertEqual(sorted(sim['fields']), ['[Heatload][FPGA1][12[W]]', '[Heatload][FPGA9][1[W]]'])
-        self.assertEqual((sim['loads'][1]['box'][2::3], sim['groups']), ([16, 16], ['[Heatload][FPGA1][12[W]] Bottom']))
+        self.assertEqual([load['name'] for load in sim['loads']], ['[TL][FPGA9][1W][ON]', '[TL][FPGA1][12W][200-300]'], run.stderr)
+        self.assertEqual(sorted(sim['fields']), ['[TL][FPGA1][12W][200-300]', '[TL][FPGA9][1W][ON]'])
+        self.assertEqual((sim['loads'][1]['box'][2::3], sim['groups']), ([16, 16], ['[TL][FPGA1]']))
+
+    def test_heat_when_nx_treats_groups_its_own_way(self):
+        self.run_exe(self.stack(), coupling=True)
+        out, good = self.cad/'top_idealized_parts', ('plate #1', 'plate_i_fem1.fem', 10, 0, '2000-2400')
+        # NX writes the group in its own way. The load still uses it, and the next run replaces it.
+        for power in (10, 11):
+            run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', power, 0, '2000-2400'), MOCK_GROUP='capitals')
+            self.assertEqual((run.returncode, sim['groups'], [(o['name'], o['group'], o['count']) for o in sim['loads']]),
+                             (0, ['[TL][PLATE1]'], [('[TL][plate1][%dW][2000-2400]' % power, '[TL][PLATE1]', 18)]), run.stderr)
+        # No group: the elements go into the load, and the reason is on the screen.
+        for mode, reason in (('none', '오류 없이 그룹을 만들지 않음'), ('refuse', 'Invalid group name')):
+            run, sim = self.heat(good, MOCK_GROUP=mode)
+            self.assertEqual((run.returncode, sim['groups'], [(o['group'], o['count']) for o in sim['loads']]), (0, [], [(None, 18)]), run.stderr)
+            self.assertIn(reason, run.stdout)
+        run, after = self.heat(good, MOCK_GROUP='refuse', MOCK_MEMBERS='1')
+        self.assertEqual((run.returncode, after), (1, sim))
+        for text in ('[TL][plate1]', 'Invalid group name', 'Members refused'):
+            self.assertIn(text, run.stderr)
+
+    def test_heat_names_of_older_versions_are_replaced(self):
+        self.run_exe(self.stack(), coupling=True)
+        out, good = self.cad/'top_idealized_parts', ('plate #1', 'plate_i_fem1.fem', 10, 0, '2000-2400')
+        run, sim = self.heat(good)
+        old, new = '[Heatload][plate1][10[W]]', '[TL][plate1][10W][2000-2400]'
+        path = next(out.glob('*.sim'))
+        text = json.dumps(sim).replace(new, old).replace('"[TL][plate1]"', '"' + old + ' Bottom"')
+        path.write_text(text, encoding='utf-8')
+        (out/'heat_made.json').write_text(json.dumps({path.name: [old]}), encoding='utf-8')
+        run, sim = self.heat(good)
+        self.assertEqual(([o['name'] for o in sim['loads']], list(sim['fields']), sim['groups']), ([new], [new], ['[TL][plate1]']), run.stderr)
 
     def test_heat_needs_null_shells(self):
         self.run_exe(self.stack(), fem=True)

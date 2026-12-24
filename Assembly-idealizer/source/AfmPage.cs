@@ -20,6 +20,7 @@ namespace AssyIdealizer
         readonly Settings settings;
         readonly ContactPlan plan;
         TreeNode all; // of the couplings
+        TreeNode apart; // pairs with a gap and no coupling, or null
         readonly SplitContainer split;
         readonly Button setKinds, materials, heatButton;
         CouplingWindow kinds;
@@ -151,11 +152,18 @@ namespace AssyIdealizer
                 none.Checked = false;
             }
             TreeNode rest = null;
+            apart = null;
             foreach (Coupling coupling in model.Couplings)
             {
                 if (!coupling.Drawn && rest == null)
                     rest = AddNode(tree.Nodes, "만들지 않은 접촉  x" + model.Couplings.Count(c => !c.Drawn), "");
-                TreeNode node = AddNode((coupling.Drawn ? all : rest).Nodes, coupling.Drawn ? coupling.Name :
+                if (coupling.Apart && apart == null)
+                {
+                    apart = AddNode(tree.Nodes, "떨어져 마주 보는 면  x" + model.Couplings.Count(c => c.Apart), "");
+                    apart.ToolTipText = "5 mm까지 떨어져 마주 보는 두 부품입니다. 모델링하지 않은 Thermal pad 같은 연결이 있을 때만 종류를 지정하세요.";
+                    apart.Checked = false;
+                }
+                TreeNode node = AddNode((coupling.Apart ? apart : coupling.Drawn ? all : rest).Nodes, coupling.Drawn ? coupling.Name :
                                         "[" + coupling.Pair + "] " + coupling.Primary + " / " + coupling.Secondary + "  (" + coupling.Shown + ")", "");
                 node.Checked = false;
                 node.Tag = coupling;
@@ -193,13 +201,13 @@ namespace AssyIdealizer
                 node.ToolTipText = c.About + (waits ? "\n" + Waiting(jobs[c], c) : "");
             }
             int open = model.Couplings.Count(c => c.Open && !jobs.ContainsKey(c));
-            all.Text = "열 커플링  x" + model.Couplings.Count(c => c.Drawn) + (open == 0 ? "" : "  (미지정 " + open + ")");
+            all.Text = "열 커플링  x" + model.Couplings.Count(c => c.Drawn && !c.Apart) + (open == 0 ? "" : "  (미지정 " + open + ")");
             setKinds.Text = "Thermal Coupling 설정" + (open == 0 ? "" : "  (미지정 " + open + ")");
         }
 
         static string Waiting(ContactType type, Coupling c)
         {
-            return "반영 대기: " + (type == null ? "커플링 지우기" : type.Name + (type.Perfect ? "" : ", " + type.Shown(c.Area) + " W/K"));
+            return "반영 대기: " + (type == null ? "커플링 지우기" : type.Name + (type.Perfect ? "" : ", " + type.Shown + " W/K"));
         }
 
         /// <summary>The list of all couplings with their kinds and values. What is selected there is shown here.</summary>

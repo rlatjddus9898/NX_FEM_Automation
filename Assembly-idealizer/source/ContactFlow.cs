@@ -33,12 +33,15 @@ namespace AssyIdealizer
     /// </summary>
     public class ContactType
     {
-        public const string Lead = "Lead soldering", Ball = "Ball lead", Pad = "Perfect contact", PadValue = "Perfect contact (값)", Direct = "직접 입력";
+        public const string Lead = "Lead soldering", Ball = "Ball lead", Pad = "Perfect contact", Unmodelled = "Thermal pad (모델링 안 함)", Direct = "직접 입력";
         string name;
         public string Name { get { return name; } set { name = Renamed(value); } }
 
-        /// <summary>1.15.0 calls the kind of a thermal pad what it is in NX.</summary>
-        public static string Renamed(string name) { return name == "Thermal pad" ? Pad : name == "Thermal pad (값)" ? PadValue : name; }
+        /// <summary>
+        /// Up to 1.14.0 "Thermal pad" was NX's Perfect Contact. Up to 1.17.0 there also was one with a value, which 성연 dropped. Both are
+        /// the Perfect Contact now, so the kind with the resistance of a pad needs a name of its own.
+        /// </summary>
+        public static string Renamed(string name) { return new[] { "Thermal pad", "Thermal pad (값)", "Perfect contact (값)" }.Contains(name) ? Pad : name; }
 
         public Dictionary<string, double> Values { get; set; }
 
@@ -50,7 +53,7 @@ namespace AssyIdealizer
 
         public ContactType() { Values = new Dictionary<string, double>(); }
 
-        public static readonly string[] Names = { Lead, Ball, Pad, PadValue, Direct };
+        public static readonly string[] Names = { Lead, Ball, Pad, Unmodelled, Direct };
 
         public static ContactField[] Fields(string name)
         {
@@ -64,10 +67,9 @@ namespace AssyIdealizer
                 case Ball:
                     return new[] { new ContactField("count", "Ball 개수", "개"), new ContactField("radius", "Ball 반지름", "mm"),
                                    new ContactField("k", "Solder 전도도", "W/mm·K", .05), new ContactField("depth", "실장깊이", "mm", null, "빈칸은 Ball 반지름") };
-                case PadValue:
-                    // 1e6 W/m2K is what Maya advises where Perfect Contact does not converge:
-                    // https://help.mayahtt.com/kb/topics/troubleshooting_convergence_issues.html
-                    return new[] { new ContactField("h", "접촉 열전달계수", "W/mm²·K", 1) };
+                case Unmodelled:
+                    return new[] { new ContactField("k", "Pad 전도도", "W/mm·K"), new ContactField("width", "Pad 가로", "mm"), new ContactField("height", "Pad 세로", "mm"),
+                                   new ContactField("thickness", "Pad 두께", "mm") };
                 case Direct:
                     return new[] { new ContactField("total", "접촉 1곳의 값", "W/K") };
             }
@@ -78,7 +80,7 @@ namespace AssyIdealizer
         {
             return name == Lead ? "G = 개수 × 전도도 × 단면적 ÷ 길이" : name == Ball ? "G = 개수 × 전도도 × π × 반지름² ÷ 실장깊이" :
                    name == Pad ? "NX의 Perfect Contact로 잇습니다. 접촉저항이 없습니다.\nThermal pad의 저항은 패드 FEM의 재료로 계산됩니다." :
-                   name == PadValue ? "G = 접촉 열전달계수 × 맞닿은 넓이\nPerfect Contact로 수렴하지 않을 때 쓰는, 접촉저항이 거의 없는 값입니다." : name == Direct ? "G = 입력한 값" : "";
+                   name == Unmodelled ? "G = 전도도 × 가로 × 세로 ÷ 두께\nPad에 FEM이 없는 곳에 씁니다. FEM이 있으면 Perfect contact를 쓰세요." : name == Direct ? "G = 입력한 값" : "";
         }
 
         double? Get(string key)
@@ -113,21 +115,21 @@ namespace AssyIdealizer
             return "";
         }
 
-        /// <summary>W/K of one contact. The area (mm2) where the parts touch matters only for a pad.</summary>
-        public double Conductance(double area)
+        /// <summary>W/K of one contact.</summary>
+        public double Conductance()
         {
             switch (Name)
             {
                 case Lead: return Values["count"] * Values["k"] * (Get("area") ?? Values["width"] * Values["height"]) / Values["length"];
                 case Ball: return Values["count"] * Values["k"] * Math.PI * Values["radius"] * Values["radius"] / (Get("depth") ?? Values["radius"]);
                 case Pad: return Double.PositiveInfinity;
-                case PadValue: return Values["h"] * area;
+                case Unmodelled: return Values["k"] * Values["width"] * Values["height"] / Values["thickness"];
                 default: return Values["total"];
             }
         }
 
         /// <summary>The value as the lists show it.</summary>
-        public string Shown(double area) { return Perfect ? "Perfect Contact" : Text(Conductance(area)); }
+        public string Shown { get { return Perfect ? "Perfect Contact" : Text(Conductance()); } }
 
         public string About
         {
@@ -166,7 +168,7 @@ namespace AssyIdealizer
             foreach (var pair in wanted)
             {
                 Coupling own = model.Couplings.FirstOrDefault(c => c.Pair == pair.Key.Pair && c.Contact);
-                if (own == null || (pair.Value != null && pair.Value.Name == ContactType.PadValue && own.Area <= 0))
+                if (own == null)
                     throw new Exception("접촉 정보를 찾지 못했습니다. " + pair.Key.Name);
                 jobs[own] = pair.Value;
             }
@@ -178,8 +180,8 @@ namespace AssyIdealizer
             var json = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
             File.WriteAllText(At("contact.json"), json.Serialize(new { master, afm, sim, perfect = File.Exists(PerfectName) ? File.ReadAllText(PerfectName, Utf) : "", contacts = jobs.Select(j => new {
                 name = j.Key.Name, groups = j.Key.Groups, perfect = j.Value != null && j.Value.Perfect,
-                value = j.Value == null ? (double?)null : j.Value.Perfect ? 0 : j.Value.Conductance(j.Key.Area),
-                text = j.Value == null ? "" : j.Value.Name + ", " + j.Value.About + ", 맞닿은 넓이 " + ContactType.Text(j.Key.Area) + " mm²" }).ToList() }), Utf);
+                value = j.Value == null ? (double?)null : j.Value.Perfect ? 0 : j.Value.Conductance(),
+                text = j.Value == null ? "" : j.Value.Name + ", " + j.Value.About + (j.Key.Near ? ", 마주 보는 넓이 " : ", 맞닿은 넓이 ") + ContactType.Text(j.Key.Area) + " mm²" }).ToList() }), Utf);
             File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("Contact.py")).Replace("__WORK__", json.Serialize(WorkDir)), Utf);
             File.Copy(sim, backup);
             string[] refused = { };

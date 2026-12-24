@@ -16,35 +16,39 @@ namespace AssyIdealizer
         public const string NameRule = "이름 규칙: [TC][번호][Primary_2_Secondary]. Primary가 항상 먼저 옵니다.";
         public bool Made { get { return State == "생성"; } }
         /// <summary>The state in the words of the window.</summary>
-        public string Shown { get { return State == "실패" ? "미생성" : Open ? "종류 미지정" : State; } }
-        /// <summary>Touching without bolts.</summary>
-        public bool Bond { get { return Kind == "bond"; } }
+        public string Shown { get { return State == "실패" ? "미생성" : Apart ? "떨어져 있음" : Open ? "종류 미지정" : State; } }
+        /// <summary>Touching without bolts, or near.</summary>
+        public bool Bond { get { return Kind == "bond" || Near; } }
+        /// <summary>The two faces look at each other across a gap. Only the user knows whether something in it conducts heat.</summary>
+        public bool Near { get { return Kind == "near"; } }
+        /// <summary>Such a pair without a coupling, which is all right.</summary>
+        public bool Apart { get { return Near && State == "미지정"; } }
         /// <summary>mm2, and the element groups in the SIM. Only for contacts without bolts.</summary>
         public double Area;
         public string[] Groups = { "", "" };
         /// <summary>The user can choose what kind of contact it is.</summary>
         public bool Contact { get { return Bond && Groups[0] != ""; } }
-        /// <summary>No kind chosen, so there is no coupling in the SIM.</summary>
-        public bool Open { get { return State == "미지정"; } }
-        public bool Drawn { get { return Made || Open; } }
+        /// <summary>Touching, but no kind chosen, so there is no coupling in the SIM.</summary>
+        public bool Open { get { return State == "미지정" && !Near; } }
+        public bool Drawn { get { return Made || State == "미지정"; } }
         /// <summary>The same for every contact between these two parts, whichever is the primary one.</summary>
         public string PartPair { get { return String.Join("|", new[] { Primary, Secondary }.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)); } }
-        public string KindText { get { return !Bond ? Size + " x " + Count : Made ? Size : "접촉"; } }
+        public string KindText { get { return !Bond ? Size + " x " + Count : Made ? Size : Near ? "떨어짐" : "접촉"; } }
 
         public void Assign(ContactType type)
         {
             State = type == null ? "미지정" : "생성";
             Size = type == null ? "BOND" : type.Name;
-            Value = type == null ? "" : type.Shown(Area);
+            Value = type == null ? "" : type.Shown;
         }
 
-        public bool Has(ContactType type) { return Made && Size == type.Name && Value == type.Shown(Area); }
+        public bool Has(ContactType type) { return Made && Size == type.Name && Value == type.Shown; }
 
         public Coupling Copy() { return (Coupling)MemberwiseClone(); }
         /// <summary>Both parts, the kind with its value, and the note, one per line.</summary>
         public string About
         {
-            get { return Primary + " / " + Secondary + "\n" + (!Bond ? "볼트 " + Size + " x " + Count : (Made ? Size : "접촉, 종류 미지정") + (Area > 0 ? ", " + ContactType.Text(Area) + " mm²" : "")) + (Value == "" || !Char.IsDigit(Value[0]) ? "" : ", " + Value + " W/K") + "\n" + Note; }
+            get { return Primary + " / " + Secondary + "\n" + (!Bond ? "볼트 " + Size + " x " + Count : (Made ? Size : Near ? "떨어져 있음, 커플링 없음" : "접촉, 종류 미지정") + (Area > 0 ? ", " + ContactType.Text(Area) + " mm²" : "")) + (Value == "" || !Char.IsDigit(Value[0]) ? "" : ", " + Value + " W/K") + "\n" + Note; }
         }
 
         /// <summary>As Coupling.py writes it.</summary>
@@ -117,6 +121,8 @@ namespace AssyIdealizer
             foreach (string state in new[] { "합침", "제외", "미생성" })
                 if (found.Any(c => c.Shown == state))
                     SimInfo += ", " + state + " " + found.Count(c => c.Shown == state) + "개";
+            if (found.Any(c => c.Apart))
+                SimInfo += ", 떨어져 마주 보는 면 " + found.Count(c => c.Apart) + "곳 (Thermal pad 후보)";
             string slow = ReadShared(At("coupling.slow"));
             if (slow != "")
                 SimInfo += ", 요소를 모두 읽은 FEM " + slow.Split('\n').Length + "개";

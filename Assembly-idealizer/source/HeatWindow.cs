@@ -10,10 +10,10 @@ using System.Windows.Forms;
 
 namespace AssyIdealizer
 {
-    /// <summary>Heat table of one AFM: every placement with its power, off power and on times within one period.</summary>
+    /// <summary>Heat table of one AFM: every placement with its power and on times within one period. It gives no heat outside them.</summary>
     class HeatWindow : Form
     {
-        const int Part = 0, Where = 1, On = 2, Off = 3, Times = 4, Duty = 5, Mean = 6, Face = 7;
+        const int Part = 0, Where = 1, On = 2, Times = 3, Duty = 4, Mean = 5, Face = 6;
         const string Auto = "자동";
         static readonly Color Trouble = Color.FromArgb(60, 72, 88), Muted = Color.FromArgb(94, 110, 128), Accent = Color.FromArgb(0, 122, 112);
         readonly string folder;
@@ -24,7 +24,7 @@ namespace AssyIdealizer
         readonly CheckBox onlyHeat;
         readonly Panel chart;
         readonly Label status, total;
-        readonly Button apply, stop, fill, load;
+        readonly Button apply, stop, fill;
         Engine engine;
         public bool Running { get { return running; } }
         bool running, filling, changed; // changed: the SIM does not have these values yet
@@ -52,9 +52,8 @@ namespace AssyIdealizer
             Add(new Label { Text = "회", Bounds = new Rectangle(272, 18, 24, 20) });
             modes = new[] { "시간표 (과도해석)", "1주기 평균 (정상상태)", "항상 ON (정상상태 최대)" }.Select((text, i) =>
                 Add(new RadioButton { Text = text, Bounds = new Rectangle(312 + new[] { 0, 142, 306 }[i], 15, new[] { 138, 160, 176 }[i], 24) })).ToArray();
-            load = AddButton("발열표 불러오기", new Rectangle(824, 12, 120, 30), Top | Right, Import);
 
-            Add(new Label { Text = "켜지는 구간 예: 2000-2400, 3000-3500   (비우면 항상 ON)",
+            Add(new Label { Text = "켜지는 구간 예: 2000-2400, 3000-3500   (비우면 항상 ON, 구간 밖은 0 W)",
                             Bounds = new Rectangle(16, 52, 590, 20), ForeColor = Muted });
             onlyHeat = Add(new CheckBox { Text = "발열 소자만 보기", Bounds = new Rectangle(640, 49, 130, 24), Anchor = Top | Right });
             fill = AddButton("선택한 행에 같은 값", new Rectangle(784, 46, 160, 28), Top | Right, FillDown);
@@ -63,8 +62,8 @@ namespace AssyIdealizer
                                           SelectionMode = DataGridViewSelectionMode.RowHeaderSelect, EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2,
                                           AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, ColumnHeadersHeight = 28,
                                           ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing });
-            string[] titles = { "소자", "조립 위치", "ON (W)", "OFF (W)", "켜지는 구간 (s)", "Duty", "평균 (W)", "바닥면" };
-            float[] widths = { 110, 200, 60, 60, 160, 55, 65, 90 };
+            string[] titles = { "소자", "조립 위치", "발열 (W)", "켜지는 구간 (s)", "Duty", "평균 (W)", "바닥면" };
+            float[] widths = { 150, 210, 65, 170, 55, 65, 90 };
             for (int i = 0; i < titles.Length; i++)
             {
                 if (i == Face)
@@ -80,7 +79,7 @@ namespace AssyIdealizer
             }
             foreach (Place place in model.Places.Where(p => p.Mapped && p.Shape != null).OrderBy(p => p.Fem, StringComparer.OrdinalIgnoreCase))
             {
-                DataGridViewRow row = grid.Rows[grid.Rows.Add(model.Label(place), model.Key(place), "", "", "", "", "")];
+                DataGridViewRow row = grid.Rows[grid.Rows.Add(model.Label(place), model.Key(place), "", "", "", "")];
                 row.Tag = place;
                 row.Cells[Part].ToolTipText = place.Fem;
                 HeatFace face = HeatFace.Of(model, place, "");
@@ -167,7 +166,7 @@ namespace AssyIdealizer
 
         static HeatSource Read(DataGridViewRow row)
         {
-            return new HeatSource { Fem = ((Place)row.Tag).Fem, Location = Cell(row, Where), On = Power(row, On), Off = Power(row, Off), OnTimes = Cell(row, Times), Face = Side(row) };
+            return new HeatSource { Fem = ((Place)row.Tag).Fem, Location = Cell(row, Where), On = Power(row, On), OnTimes = Cell(row, Times), Face = Side(row) };
         }
 
         static string Side(DataGridViewRow row) { return Cell(row, Face).StartsWith(Auto) ? "" : Cell(row, Face); }
@@ -178,7 +177,7 @@ namespace AssyIdealizer
             cell.Value = HeatFace.Axes.Contains(side) ? side : cell.Items[0];
         }
 
-        static bool Used(DataGridViewRow row) { return Cell(row, On) != "" || Cell(row, Off) != "" || Cell(row, Times) != ""; }
+        static bool Used(DataGridViewRow row) { return Cell(row, On) != "" || Cell(row, Times) != ""; }
 
         /// <summary>The rows without an error.</summary>
         HeatPlan Plan(out string problem)
@@ -241,12 +240,14 @@ namespace AssyIdealizer
                 HeatSource s = plan.Sources.FirstOrDefault(x => x.Location == Cell(row, Where) && String.Equals(x.Fem, ((Place)row.Tag).Fem, StringComparison.OrdinalIgnoreCase));
                 lost.Remove(s);
                 row.Cells[On].Value = s == null ? "" : HeatPlan.Text(s.On);
-                row.Cells[Off].Value = s == null ? "" : HeatPlan.Text(s.Off);
                 row.Cells[Times].Value = s == null ? "" : s.OnTimes;
                 SetSide(row, s == null ? "" : s.Face);
             }
             filling = false;
             Recount();
+            var off = plan.Sources.Except(lost).Where(s => s.Off > 0).ToList();
+            if (off.Count > 0)
+                Say("이전에 넣은 OFF 발열량은 이제 0 W입니다: " + String.Join(", ", off.Select(s => s.Location + " " + HeatPlan.Text(s.Off) + " W")) + ". 저장하면 SIM도 바뀝니다.", true);
             if (lost.Count > 0)
                 Say("이 AFM에 없는 소자 " + lost.Count + "개는 불러오지 못했습니다. " + String.Join(", ", lost.Select(s => s.Location)), true);
         }
@@ -271,23 +272,12 @@ namespace AssyIdealizer
             filling = true;
             foreach (DataGridViewRow row in rows.Skip(1))
             {
-                foreach (int column in new[] { On, Off, Times })
+                foreach (int column in new[] { On, Times })
                     row.Cells[column].Value = rows[0].Cells[column].Value;
                 SetSide(row, Side(rows[0]));
             }
             filling = false;
             Recount();
-        }
-
-        void Import()
-        {
-            using (var dialog = new OpenFileDialog { Title = "이전 결과 폴더의 발열표 선택", Filter = "발열표|" + HeatPlan.FileName + "|JSON|*.json" })
-            {
-                if (dialog.ShowDialog(this) != DialogResult.OK)
-                    return;
-                try { Fill(HeatPlan.Read(dialog.FileName)); }
-                catch (Exception ex) { Say("발열표를 읽지 못했습니다. " + ex.Message, true); }
-            }
         }
 
         void DrawChart(Graphics g)
@@ -348,7 +338,7 @@ namespace AssyIdealizer
         {
             if (!Store())
                 return;
-            if (!shown.Sources.Any(s => s.On > 0 || s.Off > 0) &&
+            if (!shown.Sources.Any(s => s.On > 0) &&
                 MessageBox.Show(this, "발열 소자가 없습니다. 이전에 넣은 발열 하중을 SIM에서 모두 지울까요?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
             HeatPlan plan = shown;
@@ -373,7 +363,7 @@ namespace AssyIdealizer
         void SetRunning(bool on)
         {
             running = on;
-            foreach (Control c in new Control[] { grid, period, cycles, apply, fill, load, onlyHeat }.Concat(modes))
+            foreach (Control c in new Control[] { grid, period, cycles, apply, fill, onlyHeat }.Concat(modes))
                 c.Enabled = !on;
             stop.Enabled = on;
         }

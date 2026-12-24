@@ -92,11 +92,24 @@ class Occurrence(Thing):
         return found
 
 
+class Group(Thing):
+    def SetName(self, name):
+        raise RuntimeError('SetName refused')
+
+
 class Groups(list):
     def CreateGroupBuilder(self, old):
         items = []
         builder = NS(Selection=NS(Add=items.extend), Destroy=lambda: None)
-        builder.Commit = lambda: self.append(Thing(builder.Name, items=items))
+
+        def commit():
+            # MOCK_GROUP: NX makes no group and says nothing, refuses it, or writes its name in capitals.
+            mode = os.environ.get('MOCK_GROUP')
+            if mode == 'refuse':
+                raise RuntimeError('Invalid group name')
+            if mode != 'none':
+                self.append(Group(builder.Name.upper() if mode == 'capitals' else builder.Name, items=items))
+        builder.Commit = commit
         return builder
 
 
@@ -146,11 +159,15 @@ class Simulation:
             raise RuntimeError('invalid descriptor')
         sides = {}
         table = Table()
+        # Real NX keeps the object of a builder that is destroyed without a commit.
+        begun = Coupling(name, DescriptorName=descriptor, data=dict(name=name, descriptor=descriptor, value=None, text='', folder=None, sides=[[], []]))
+        self.objects.append(begun)
 
         def commit():
             time.sleep(float(os.environ.get('MOCK_DELAY', 0)))
             if os.environ.get('MOCK_BC_FAIL', 'no such name') in name:
                 raise RuntimeError('BC refused')
+            self.objects.remove(begun)
             self.objects.append(Coupling(name, DescriptorName=descriptor, data=dict(name=name, descriptor=descriptor, value=table.value, text=getattr(table, 'text', ''),
                                                       folder=builder.DestinationFolder and builder.DestinationFolder.Name,
                                                       sides=[points(sides[i].items) for i in (0, 1)])))
@@ -170,18 +187,28 @@ class Simulation:
 
     def CreateBcBuilderForLoadDescriptor(self, descriptor, name):
         assert descriptor == 'Heat Load'
-        target, table = [], Table()
+        target, table, groups = [], Table(), len(parts.BaseWork.CaeGroups)
 
         def commit():
             if os.environ.get('MOCK_BC_FAIL', 'no such name') in name:
                 raise RuntimeError('BC refused')
-            (index, kind, group), = target
-            assert (index, kind) == (0, 'ShellElement') and set(e.Shape for e in group.items) == {'Tri'} and group.Name == name + ' Bottom'
-            points = [[n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z] for e in group.items for n in e.GetNodes()]
-            self.Loads.append(Thing(name, data=dict(name=name, value=table.value, text=table.text, count=len(group.items),
+            assert len(parts.BaseWork.CaeGroups) == groups, 'the groups are made before the load'
+            (index, group, items), = target
+            assert index == 0 and set(e.Shape for e in items) == {'Tri'} and (group is None or name.upper().startswith(group.upper() + '['))
+            points = [[n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z] for e in items for n in e.GetNodes()]
+            self.Loads.append(Thing(name, data=dict(name=name, value=table.value, text=table.text, count=len(items), group=group,
                                                     box=[f(p[k] for p in points) for f in (min, max) for k in range(3)])))
             return self.Loads[-1]
-        return NS(PropertyTable=table, TargetSetManager=NS(SetTargetSetGroup=lambda *a: target.append(a)), CommitAddBc=commit, Destroy=lambda: None)
+
+        def by_group(index, kind, group):
+            assert kind == 'ShellElement'
+            target.append((index, group.Name, group.items))
+
+        def by_members(index, objects):
+            if os.environ.get('MOCK_MEMBERS'):
+                raise RuntimeError('Members refused')
+            target.append((index, None, [o.Obj for o in objects]))
+        return NS(PropertyTable=table, TargetSetManager=NS(SetTargetSetGroup=by_group, SetTargetSetMembers=by_members), CommitAddBc=commit, Destroy=lambda: None)
 
 
 class Field(Thing):
@@ -316,6 +343,7 @@ nx.LoadOptions = NS(LoadMethod=NS(SearchDirectories=1), LoadComponents=NS(All=1)
 nx.CAE = sys.modules['NXOpen.CAE'] = types.ModuleType('NXOpen.CAE')
 nx.CAE.SimSimulation = NS(AxisymAbstractionType=NS(NotSet='NotSet'))
 nx.CAE.CaeSetGroupFilterType = NS(ShellElement='ShellElement', Element='Element')
+nx.CAE.SetObject, nx.CAE.CaeSetObjectSubType = NS, NS(**{'None': 0})
 nx.CAE.SimLbcFolder = NS(Type=NS(SimulationObject=1))
 nx.Fields = sys.modules['NXOpen.Fields'] = types.ModuleType('NXOpen.Fields')
 nx.Fields.Field = NS(Null=None)

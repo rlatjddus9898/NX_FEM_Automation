@@ -27,7 +27,7 @@ namespace AssyIdealizer
                 if (!File.Exists(file))
                     throw new Exception("파일이 없습니다. " + file);
 
-            var active = plan.Sources.Where(s => s.On > 0 || s.Off > 0).ToList();
+            var active = plan.Sources.Where(s => s.On > 0).ToList();
             var placed = model.Places.Where(p => p.Mapped).ToLookup(model.Key);
             var jobs = new List<object>();
             var names = new List<string>();
@@ -42,10 +42,11 @@ namespace AssyIdealizer
                 if (face.On == null)
                     assumed.Add(model.Label(place) + " " + face.Axis);
                 double power = plan.Mode == "average" ? source.Average(plan.Period) : source.On;
-                // The format 성연 chose. The power is the one while it is on.
-                string name = "[Heatload][" + model.Label(place) + "][" + HeatPlan.Text(Math.Round(power, 4)) + "[W]]";
+                // The names 성연 chose. The group holds the elements of the bottom, the field has the name of the load.
+                string group = "[TL][" + model.Label(place) + "]", name = group + "[" + HeatPlan.Text(Math.Round(power, 4)) + "W][" + source.TimesName(plan.Mode) + "]";
                 names.Add(name);
-                jobs.Add(new { name, location = source.Location,
+                names.Add(group);
+                jobs.Add(new { name, group, location = source.Location,
                                fem = source.Fem, box = place.Box(), down = face.Down, side = face.Axis, power, points });
             }
 
@@ -87,7 +88,7 @@ namespace AssyIdealizer
                 if (File.Exists(At("heat.log")))
                     File.Copy(At("heat.log"), Path.Combine(folder, "heat_report.txt"), true);
             }
-            made[Path.GetFileName(sim)] = names;
+            made[Path.GetFileName(sim)] = names.Concat(File.ReadAllLines(At("heat.names"), Encoding.UTF8)).Where(n => n != "").Distinct().ToList();
             File.WriteAllText(record, json.Serialize(made), Utf);
             string note = File.ReadAllText(At("heat.ok"), Encoding.UTF8);
             return Path.GetFileName(sim) + "에 발열 소자 " + jobs.Count + "개 반영" + (note == "" ? "" : ", " + note) +

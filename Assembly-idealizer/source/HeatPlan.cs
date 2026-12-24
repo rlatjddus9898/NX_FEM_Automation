@@ -14,6 +14,7 @@ namespace AssyIdealizer
         public string Location { get; set; }
         public string Fem { get; set; }
         public double On { get; set; }
+        /// <summary>Only in tables saved up to 1.17.0. A component that is off gives no heat.</summary>
         public double Off { get; set; }
         public string OnTimes { get; set; }
         /// <summary>Direction of the bottom in the AFM, such as "-Z". Empty: the side that sits on the PCB.</summary>
@@ -51,10 +52,21 @@ namespace AssyIdealizer
             return Double.TryParse(text.Trim().TrimEnd('s', 'S').Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out value);
         }
 
+        /// <summary>The on times in the name of the load: 2000-2400, 1000-1500_3000-3500, ON or AVG. Many are cut to the first one and their number.</summary>
+        public string TimesName(string mode)
+        {
+            if (mode == "average")
+                return "AVG";
+            if (mode == "peak" || String.IsNullOrWhiteSpace(OnTimes))
+                return "ON";
+            var parts = Intervals(Double.MaxValue).Select(i => HeatPlan.Text(i[0]) + "-" + HeatPlan.Text(i[1])).ToList();
+            return parts.Count > 3 ? parts[0] + "_x" + parts.Count : String.Join("_", parts);
+        }
+
         public double Duty(double period) { return Intervals(period).Sum(i => i[1] - i[0]) / period; }
-        public double Average(double period) { return Off + (On - Off) * Duty(period); }
+        public double Average(double period) { return On * Duty(period); }
         /// <summary>Power just after the time t of the period.</summary>
-        public double At(double t, double period) { return Intervals(period).Any(i => t >= i[0] && t < i[1]) ? On : Off; }
+        public double At(double t, double period) { return Intervals(period).Any(i => t >= i[0] && t < i[1]) ? On : 0; }
     }
 
     /// <summary>The heat table of one AFM. Saved as heat_loads.json beside it.</summary>
@@ -97,9 +109,8 @@ namespace AssyIdealizer
                 throw new Exception("1주기와 반복 횟수를 0보다 크게 입력하세요.");
             foreach (HeatSource s in Sources)
             {
-                foreach (double w in new[] { s.On, s.Off })
-                    if (!(w >= 0) || Double.IsInfinity(w))
-                        throw new Exception("발열량은 0 이상으로 입력하세요. " + s.Location);
+                if (!(s.On >= 0) || Double.IsInfinity(s.On))
+                    throw new Exception("발열량은 0 이상으로 입력하세요. " + s.Location);
                 try { s.Intervals(Period); }
                 catch (Exception ex) { throw new Exception(s.Location + ": " + ex.Message); }
             }
@@ -117,8 +128,8 @@ namespace AssyIdealizer
             for (int cycle = 0; cycle < Cycles; cycle++)
                 foreach (double[] i in intervals)
                 {
-                    changes.Add(new[] { cycle * Period + i[0], source.Off, source.On, 1 });
-                    changes.Add(new[] { cycle * Period + i[1], source.On, source.Off, 0 });
+                    changes.Add(new[] { cycle * Period + i[0], 0, source.On, 1 });
+                    changes.Add(new[] { cycle * Period + i[1], source.On, 0, 0 });
                 }
             // On until the end of a period and again from its start is no change.
             var steps = changes.GroupBy(c => c[0]).OrderBy(g => g.Key).Where(g => g.Count() == 1 && g.Key > 0 && g.Key < end).Select(g => g.First()).ToList();

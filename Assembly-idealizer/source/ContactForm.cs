@@ -87,7 +87,7 @@ namespace AssyIdealizer
 
         static bool Same(ContactType a, ContactType b)
         {
-            return a == b || (a != null && b != null && a.Name == b.Name && a.Values.Count == b.Values.Count && a.Values.All(v => b.Values.ContainsKey(v.Key) && b.Values[v.Key] == v.Value));
+            return a == b || (a != null && b != null && a.Name == b.Name && (a.Perfect || (a.Values.Count == b.Values.Count && a.Values.All(v => b.Values.ContainsKey(v.Key) && b.Values[v.Key] == v.Value))));
         }
 
         /// <summary>The contacts whose coupling in the SIM is not yet what the user has chosen.</summary>
@@ -125,7 +125,6 @@ namespace AssyIdealizer
         readonly Panel form;
         readonly Label result;
         readonly Dictionary<string, TextBox> boxes = new Dictionary<string, TextBox>();
-        List<double> areas = new List<double>();
         bool filling;
         /// <summary>The user has changed something since the last Fill.</summary>
         public bool Touched { get; private set; }
@@ -141,13 +140,6 @@ namespace AssyIdealizer
             kind.Items.AddRange(ContactType.Names);
             kind.SelectedIndexChanged += (o, e) => { if (!filling) { Touched = true; ShowFields(null); } };
             Fill(new ContactType { Name = ContactType.Names[0] }, true);
-        }
-
-        /// <summary>The areas (mm2) of the contacts that the values are meant for.</summary>
-        public void SetAreas(IEnumerable<double> values)
-        {
-            areas = values.ToList();
-            ShowResult();
         }
 
         /// <summary>Null leaves everything as it was typed, so that it can be used for the next component too.</summary>
@@ -218,15 +210,9 @@ namespace AssyIdealizer
             string problem = type.Problem();
             if (problem != "")
                 text += "\n" + problem;
-            else if (!type.Perfect && (type.Name != ContactType.PadValue || areas.Count > 0))
-                text += "\n접촉 1곳당 " + Range((areas.Count > 0 ? areas : new List<double> { 0 }).Select(type.Conductance), "G4") + " W/K";
+            else if (!type.Perfect)
+                text += "\n접촉 1곳당 " + type.Conductance().ToString("G4", CultureInfo.InvariantCulture) + " W/K";
             result.Text = text;
-        }
-
-        public static string Range(IEnumerable<double> values, string format)
-        {
-            string a = values.Min().ToString(format, CultureInfo.InvariantCulture), b = values.Max().ToString(format, CultureInfo.InvariantCulture);
-            return a == b ? a : a + " ~ " + b;
         }
     }
 }
