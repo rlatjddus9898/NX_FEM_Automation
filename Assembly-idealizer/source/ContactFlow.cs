@@ -8,50 +8,112 @@ using System.Web.Script.Serialization;
 
 namespace AssyIdealizer
 {
+    /// <summary>One input of a kind of contact.</summary>
+    public class ContactField
+    {
+        public string Key, Label, Unit;
+        /// <summary>Filled in for the user. Null stays blank and is never guessed.</summary>
+        public double? Default;
+        /// <summary>Shown when the field may stay blank.</summary>
+        public string Blank = "";
+
+        public ContactField(string key, string label, string unit, double? value = null, string blank = "")
+        {
+            Key = key;
+            Label = label;
+            Unit = unit;
+            Default = value;
+            Blank = blank;
+        }
+    }
+
     /// <summary>
-    /// How a contact without bolts conducts heat, such as Lead, Soldering or Thermal pad. One of the three ways to give the
-    /// value is filled in. A value that is not entered yet stays null and is never guessed.
+    /// How a contact without bolts conducts heat, with the values for it. Lengths in mm, conductivity in W/mmK, result in W/K.
+    /// The leads or balls of one component form one contact.
     /// </summary>
     public class ContactType
     {
+        public const string Lead = "Lead soldering", Ball = "Ball lead", Pad = "Thermal pad", Direct = "직접 입력";
         public string Name { get; set; }
-        /// <summary>W/mK and mm: G = k A / t.</summary>
-        public double? Conductivity { get; set; }
-        public double? Thickness { get; set; }
-        /// <summary>W/m2K: G = h A.</summary>
-        public double? PerArea { get; set; }
-        /// <summary>W/K of one contact, whatever its area.</summary>
-        public double? Total { get; set; }
+        public Dictionary<string, double> Values { get; set; }
 
-        public static List<ContactType> Defaults()
+        public ContactType() { Values = new Dictionary<string, double>(); }
+
+        public static readonly string[] Names = { Lead, Ball, Pad, Direct };
+
+        public static ContactField[] Fields(string name)
         {
-            return new[] { "Lead", "Soldering", "Thermal pad" }.Select(n => new ContactType { Name = n }).ToList();
+            switch (name)
+            {
+                case Lead:
+                    return new[] { new ContactField("length", "Lead 길이", "mm"), new ContactField("width", "Lead 단면 가로", "mm", null, "면적을 넣으면 빈칸"),
+                                   new ContactField("height", "Lead 단면 세로", "mm", null, "면적을 넣으면 빈칸"),
+                                   new ContactField("area", "Lead 1개 단면적", "mm²", null, "가로, 세로를 넣으면 빈칸"), new ContactField("count", "Lead 개수", "개"),
+                                   new ContactField("k", "Lead 선 전도도", "W/mm·K", .33) };
+                case Ball:
+                    return new[] { new ContactField("count", "Ball 개수", "개"), new ContactField("radius", "Ball 반지름", "mm"),
+                                   new ContactField("k", "Solder 전도도", "W/mm·K", .05), new ContactField("depth", "실장깊이", "mm", null, "빈칸이면 Ball 반지름") };
+                case Pad:
+                    return new[] { new ContactField("k", "Pad 전도도", "W/mm·K"), new ContactField("thickness", "Pad 두께", "mm") };
+                case Direct:
+                    return new[] { new ContactField("total", "접촉 1곳의 값", "W/K") };
+            }
+            return new ContactField[0];
+        }
+
+        public static string Formula(string name)
+        {
+            return name == Lead ? "G = 개수 × 전도도 × 단면적 ÷ 길이" : name == Ball ? "G = 개수 × 전도도 × π × 반지름² ÷ 실장깊이" :
+                   name == Pad ? "G = 전도도 × 맞닿은 넓이 ÷ 두께" : name == Direct ? "G = 입력한 값" : "";
+        }
+
+        double? Get(string key)
+        {
+            double value;
+            return Values.TryGetValue(key, out value) ? value : (double?)null;
         }
 
         public string Problem()
         {
-            if (String.IsNullOrWhiteSpace(Name) || Name.IndexOfAny("\t\r\n\"|=:".ToCharArray()) >= 0)
-                return "종류 이름을 확인하세요.";
-            if (new[] { Conductivity, Thickness, PerArea, Total }.Any(v => v != null && (!(v > 0) || Double.IsInfinity(v.Value))))
-                return Name + "의 값은 0보다 커야 합니다.";
-            bool layer = Conductivity != null || Thickness != null;
-            int ways = (layer ? 1 : 0) + (PerArea != null ? 1 : 0) + (Total != null ? 1 : 0);
-            return ways == 0 ? Name + "의 값을 입력하세요." : ways > 1 ? Name + "은(는) 한 가지 방식으로만 입력하세요." :
-                   layer && (Conductivity == null || Thickness == null) ? Name + "의 k와 두께를 모두 입력하세요." : "";
+            var fields = Fields(Name);
+            if (fields.Length == 0)
+                return "접촉 종류를 고르세요.";
+            foreach (ContactField f in fields)
+            {
+                double? value = Get(f.Key);
+                if (value == null && f.Blank == "")
+                    return f.Label + " 값을 입력하세요.";
+                if (value != null && (!(value > 0) || Double.IsInfinity(value.Value)))
+                    return f.Label + "에는 0보다 큰 숫자를 입력하세요.";
+                if (value != null && f.Key == "count" && value != Math.Floor(value.Value))
+                    return f.Label + "에는 정수를 입력하세요.";
+            }
+            if (Name == Lead)
+            {
+                bool sides = Get("width") != null || Get("height") != null;
+                if (sides && Get("area") != null)
+                    return "Lead 단면은 가로와 세로, 또는 단면적 중 한 가지로만 입력하세요.";
+                if (Get("area") == null && (Get("width") == null || Get("height") == null))
+                    return "Lead 단면의 가로와 세로를 모두 넣거나 단면적을 입력하세요.";
+            }
+            return "";
         }
 
-        /// <summary>W/K for a contact of this many mm2.</summary>
+        /// <summary>W/K of one contact. The area (mm2) where the parts touch matters only for a pad.</summary>
         public double Conductance(double area)
         {
-            return Total ?? (PerArea != null ? PerArea.Value * area * 1e-6 : Conductivity.Value * area / Thickness.Value / 1000);
+            switch (Name)
+            {
+                case Lead: return Values["count"] * Values["k"] * (Get("area") ?? Values["width"] * Values["height"]) / Values["length"];
+                case Ball: return Values["count"] * Values["k"] * Math.PI * Values["radius"] * Values["radius"] / (Get("depth") ?? Values["radius"]);
+                case Pad: return Values["k"] * area / Values["thickness"];
+                default: return Values["total"];
+            }
         }
 
         public string About
         {
-            get
-            {
-                return Total != null ? "값 " + Text(Total) + " W/K" : PerArea != null ? "h " + Text(PerArea) + " W/m2K" : "k " + Text(Conductivity) + " W/mK, t " + Text(Thickness) + " mm";
-            }
+            get { return String.Join(", ", Fields(Name).Where(f => Get(f.Key) != null).Select(f => f.Label + " " + Text(Get(f.Key)) + " " + f.Unit)); }
         }
 
         public static string Text(double? value) { return value == null ? "" : value.Value.ToString("G6", CultureInfo.InvariantCulture); }
@@ -84,7 +146,7 @@ namespace AssyIdealizer
             foreach (var pair in wanted)
             {
                 Coupling own = model.Couplings.FirstOrDefault(c => c.Pair == pair.Key.Pair && c.Contact);
-                if (own == null || (pair.Value != null && pair.Value.Total == null && own.Area <= 0))
+                if (own == null || (pair.Value != null && pair.Value.Name == ContactType.Pad && own.Area <= 0))
                     throw new Exception("접촉 정보를 찾지 못했습니다. " + pair.Key.Name);
                 jobs[own] = pair.Value;
             }
@@ -96,7 +158,7 @@ namespace AssyIdealizer
             var json = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
             File.WriteAllText(At("contact.json"), json.Serialize(new { master, afm, sim, contacts = jobs.Select(j => new {
                 name = j.Key.Name, groups = j.Key.Groups, value = j.Value == null ? (double?)null : j.Value.Conductance(j.Key.Area),
-                text = j.Value == null ? "" : j.Value.Name + ", " + j.Value.About + ", " + ContactType.Text(j.Key.Area) + " mm2" }).ToList() }), Utf);
+                text = j.Value == null ? "" : j.Value.Name + ", " + j.Value.About + ", 맞닿은 넓이 " + ContactType.Text(j.Key.Area) + " mm²" }).ToList() }), Utf);
             File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("Contact.py")).Replace("__WORK__", json.Serialize(WorkDir)), Utf);
             File.Copy(sim, backup);
             try

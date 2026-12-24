@@ -30,9 +30,8 @@ namespace AssyIdealizer
         /// <summary>TET edge length. 0 lets NX choose.</summary>
         public double ElementSize { get; set; }
         public List<Material> Materials { get; set; }
-        /// <summary>Contacts without bolts: the kinds, and the kind of every pair of parts ("A|B" to its name).</summary>
-        public List<ContactType> ContactTypes { get; set; }
-        public Dictionary<string, string> ContactPairs { get; set; }
+        /// <summary>Contacts without bolts: the kind and its values for every pair of parts ("A|B").</summary>
+        public Dictionary<string, ContactType> Contacts { get; set; }
         public string Runner { get; set; }
         /// <summary>Opens the 3D window that shows the FEMs and the couplings during the run.</summary>
         public bool ShowLive { get; set; }
@@ -50,8 +49,7 @@ namespace AssyIdealizer
             ExcludeRules = ExcludeRule.Defaults();
             Runner = "";
             Materials = Material.Defaults();
-            ContactTypes = ContactType.Defaults();
-            ContactPairs = new Dictionary<string, string>();
+            Contacts = new Dictionary<string, ContactType>();
         }
 
         /// <summary>exclude_text of the journal.</summary>

@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.10.0.0")]
+[assembly: AssemblyVersion("1.11.0.0")]
 
 namespace AssyIdealizer
 {
@@ -182,7 +182,7 @@ namespace AssyIdealizer
             }
         }
 
-        // --contacts <result folder> [--nx run_journal.exe] "<part>|<part>=<type>:<k>:<t mm>:<h>:<W/K>" ...   nothing after = removes the coupling
+        // --contacts <result folder> [--nx run_journal.exe] "<part>|<part>::<kind>::<key>=<value>,..." ...   nothing after the parts = removes the coupling
         static int RunContacts(string[] args)
         {
             try
@@ -197,15 +197,16 @@ namespace AssyIdealizer
                         runner = Path.GetFullPath(args[++i]);
                         continue;
                     }
-                    int at = args[i].LastIndexOf('=');
-                    string pair = String.Join("|", args[i].Substring(0, at).Split('|').OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
-                    string[] v = args[i].Substring(at + 1).Split(':');
+                    string[] v = args[i].Split(new[] { "::" }, StringSplitOptions.None);
+                    string pair = String.Join("|", v[0].Split('|').OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
                     var found = all.Where(c => c.PartPair.Equals(pair, StringComparison.OrdinalIgnoreCase)).ToList();
                     if (found.Count == 0)
                         throw new Exception("볼트 없이 맞닿은 부품이 아닙니다. " + pair);
-                    var values = v.Skip(1).Select(t => t == "" ? (double?)null : Number(t)).ToList();
+                    var type = v.Length == 1 ? null : new ContactType { Name = v[1], Values = ContactType.Fields(v[1]).Where(f => f.Default != null).ToDictionary(f => f.Key, f => f.Default.Value) };
+                    foreach (string value in v.Skip(2).SelectMany(t => t.Split(',')))
+                        type.Values[value.Split('=')[0]] = Number(value.Split('=')[1]);
                     foreach (Coupling c in found)
-                        jobs[c] = v[0] == "" ? null : new ContactType { Name = v[0], Conductivity = values[0], Thickness = values[1], PerArea = values[2], Total = values[3] };
+                        jobs[c] = type;
                 }
                 Console.WriteLine(new Engine().ApplyContacts(args[1], jobs, runner));
                 return 0;

@@ -517,25 +517,29 @@ class AssemblyRun(unittest.TestCase):
         out = self.cad/'top_idealized_parts'
         self.assertEqual((out/'afm_view'/'top_i.afm.TC001.view').stat().st_size, 8 + 2*(8 + 18*36))
         name = '[TC][001][plate_2_board]'
-        # Not one of the ways to give a value is guessed.
-        for values, text in ((':::', '값을 입력하세요'), ('1:::', 'k와 두께'), ('1:1:5:', '한 가지 방식'), (':::-1', '0보다')):
-            run, sim, rows = self.contacts('plate|board=Lead:' + values)
+        # A missing value is not guessed.
+        lead = 'length=2,count=48,'
+        for kind, values, text in (('Thermal pad', 'k=.003', 'Pad 두께'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
+                                   ('Lead soldering', lead + 'width=.3,height=.2,area=.06', '한 가지'), ('Ball lead', 'count=2.5,radius=.3', '정수'),
+                                   ('Ball lead', 'count=100,radius=-1', '0보다'), ('Glue', 'k=1', '종류')):
+            run, sim, rows = self.contacts('plate|board::%s::%s' % (kind, values))
             self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (1, [], '미지정', ''), values)
             self.assertIn(text, run.stderr)
-        # 900 mm2: k A / t, h A, and a value per contact. The older coupling is replaced.
-        for kind, values, wanted in (('Thermal pad', '2:0.5::', 3.6), ('Lead', '::1000:', .9), ('Soldering', ':::7', 7)):
-            run, sim, rows = self.contacts('board|plate=%s:%s' % (kind, values))
+        # The default conductivities are 0.33 and 0.05 W/mmK, the default depth is the radius. The pad covers 900 mm2. The older coupling is replaced.
+        for kind, values, wanted in (('Thermal pad', 'k=.003,thickness=.5', 5.4), ('Lead soldering', lead + 'width=.3,height=.2', .4752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
+                                     ('Ball lead', 'count=100,radius=.3', 4.71239), ('Ball lead', 'count=100,radius=.3,depth=.6', 2.35619), ('직접 입력', 'total=7', 7)):
+            run, sim, rows = self.contacts('board|plate::%s::%s' % (kind, values))
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             coupling, = sim['couplings']
             self.assertEqual((coupling['name'], coupling['value'][0], coupling['folder']), (name, 'Total Conductance', 'Thermal Coupling'))
-            self.assertAlmostEqual(float(coupling['value'][1][0]), wanted)
+            self.assertAlmostEqual(float(coupling['value'][1][0]), wanted, 4)
             self.assertIn(kind + ', ', coupling['text'][0])
             self.assertEqual([[len(side), {p[2] for e in side for p in e}] for side in coupling['sides']], [[18, {2.0}]]*2)
             self.assertEqual((rows[0][0], rows[0][7], float(rows[0][5])), ('생성', kind, wanted))
-        run, after, rows = self.contacts('plate|board=Lead:::5:', MOCK_BC_FAIL='[TC]')
-        self.assertEqual((run.returncode, after, rows[0][7]), (1, sim, 'Soldering'))
+        run, after, rows = self.contacts('plate|board::직접 입력::total=5', MOCK_BC_FAIL='[TC]')
+        self.assertEqual((run.returncode, after, rows[0][7]), (1, sim, '직접 입력'))
         self.assertIn('커플링 커밋 실패', run.stderr)
-        run, sim, rows = self.contacts('plate|board=')
+        run, sim, rows = self.contacts('plate|board')
         self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (0, [], '미지정', ''), run.stderr)
 
     def test_the_primary_part_comes_first_in_the_name(self):
@@ -549,7 +553,7 @@ class AssemblyRun(unittest.TestCase):
         run = self.run_exe(top, '--live', coupling=True, MOCK_SCAN=scan)
         out = self.cad/'top_idealized_parts'
         self.assertTrue((out/'top_i_sim1.sim').is_file(), run.stdout + run.stderr)
-        sim = self.contacts(board + '|' + converter + '=Soldering:::5:')[1]
+        sim = self.contacts(board + '|' + converter + '::직접 입력::total=5')[1]
         made, = sim['couplings']
         self.assertEqual(made['name'], '[TC][001][3_3V_DC-DC-Converter_2_ICU_ICP_M_Board]')
         width = [max(p[0] for e in side for p in e) for side in made['sides']]
