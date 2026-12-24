@@ -58,6 +58,9 @@ class Body:
         rounds = [(x, y, bored[2], r, bored[5], -1) for x, y, r in data.get('holes', [])] + [(*p, 1) for p in data.get('posts', [])]
         for x, y, z, r, h, sign in rounds:
             self.faces[next(tags)] = (16, (x, y, z), (0, 0, 1), [x - r, y - r, z, x + r, y + r, z + h], r, 0., sign)
+        # Free form faces, kind 43.
+        for x, y, z, dx, dy, dz in data.get('blobs', []):
+            self.faces[next(tags)] = (43, (0, 0, 0), (0, 0, 0), [x, y, z, x + dx, y + dy, z + dz], 0., 0., 1)
         geometry.update(self.faces)
 
     def GetFaces(self): return [NS(Tag=t) for t in self.faces]
@@ -115,5 +118,5 @@ nx.Edge = NS(EdgeType=NS(Linear='Linear'))
 nx.LoadOptions = NS(LoadMethod=NS(SearchDirectories=1), LoadComponents=NS(All=1), LoadOption=NS(FullyLoad=1))
 nx.CAE = sys.modules['NXOpen.CAE'] = types.ModuleType('NXOpen.CAE')
 nx.UF = sys.modules['NXOpen.UF'] = types.ModuleType('NXOpen.UF')
-nx.UF.UFSession = NS(GetUFSession=lambda: NS(Assem=NS(AskTransformOfOcc=transform), Modl=NS(AskFaceData=lambda tag: geometry[tag])))
+nx.UF.UFSession = NS(GetUFSession=lambda: NS(Assem=NS(AskTransformOfOcc=transform), Modl=NS(), Modeling=NS(AskFaceData=lambda tag: geometry[tag])))
 runpy.run_path(sys.argv[1], run_name='__main__')

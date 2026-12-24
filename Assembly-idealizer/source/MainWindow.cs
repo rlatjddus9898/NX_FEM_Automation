@@ -28,11 +28,13 @@ namespace AssyIdealizer
         Control page;
         StageClock clock;
         readonly CheckBox exclude, fem, afm, coupling;
-        readonly Button excludeList, browse, chooseRunner, start, stop, openResult, openLog, materials, view, heatLoads;
+        readonly Button excludeList, browse, chooseRunner, start, stop, openResult, openLog, materials, view, heatLoads, saveTest;
         readonly StepBars meter;
         readonly ListView list;
         string input;
         Engine engine;
+        /// <summary>Changes the SIM for the 3D page. The engine of the last run stays.</summary>
+        Engine worker;
         bool running, closing;
 
         public MainWindow(string file)
@@ -121,7 +123,10 @@ namespace AssyIdealizer
             openResult = AddButton("결과 폴더", 732, 598, 112, 34, () => Open(ResultFolder()));
             materials = AddButton("FEM 재료 지정", 732, 638, 112, 34, () => ChooseMaterials(engine != null && engine.Parts.Any(p => p.Fem != "") ? ResultFolder() : AskFolder("FEM이 있는 결과 폴더 선택")));
             view = AddButton("이전 결과 열기", 608, 638, 112, 34, () => OpenAfm(AskFolder("AFM이 있는 결과 폴더 선택")));
-            heatLoads = AddButton("소자 발열 입력", 484, 638, 112, 34, EnterHeat);
+            heatLoads = AddButton("소자 발열 입력", 484, 638, 112, 34, () => OnPage(p => p.OpenHeat()));
+            saveTest = AddButton("SIM 저장 시험", 484, 598, 112, 34, TestSave);
+            saveTest.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
+            new ToolTip { AutoPopDelay = 15000 }.SetToolTip(saveTest, "NX에서 SIM을 저장할 때 NX가 꺼지면 누르세요.\n복사본으로 저장을 반복해 어떤 항목 때문인지 가려내고 NX 로그를 모읍니다.");
             materials.Anchor = view.Anchor = heatLoads.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
             openLog.Anchor = openResult.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
 
@@ -312,7 +317,7 @@ namespace AssyIdealizer
 
         void Stop()
         {
-            try { engine.Stop(); }
+            try { (worker ?? engine).Stop(); }
             catch (Exception ex)
             {
                 if (!(ex is IOException || ex is UnauthorizedAccessException))
@@ -321,6 +326,11 @@ namespace AssyIdealizer
                 return;
             }
             stop.Enabled = false;
+            if (worker != null)
+            {
+                news.Text = "중지 요청됨. NX가 현재 작업을 마치면 멈춥니다.";
+                return;
+            }
             Say("중지 요청됨. NX가 현재 작업을 마치면 멈추고, 이미 저장된 부품은 남깁니다.", false);
         }
 
@@ -394,10 +404,42 @@ namespace AssyIdealizer
                 OpenAfm(ResultFolder());
         }
 
+        /// <summary>Several starts of NX, on copies of the result.</summary>
+        void TestSave()
+        {
+            string folder = page is AfmPage ? ((AfmPage)page).Folder : AskFolder("SIM이 있는 결과 폴더 선택");
+            if (folder == null || (!Engine.IsRunner(settings.Runner) && !ChooseRunner()))
+                return;
+            var tester = new Engine { Update = p => Post(() => Say(p.overall + "\n" + p.stage, false)) };
+            Work(tester);
+            new Thread(() => {
+                string text;
+                try { text = tester.TestSave(folder, settings.Runner) + "\n기록과 NX 로그: 결과 폴더의 " + Engine.SaveTestFolder; }
+                catch (Exception ex) { text = ex.Message; }
+                Post(() => {
+                    Say(text, false);
+                    Work(null);
+                });
+            }) { IsBackground = true }.Start();
+        }
+
+        /// <summary>The 3D page has started to change the SIM, or has finished (null).</summary>
+        void Work(Engine now)
+        {
+            worker = now;
+            running = now != null;
+            if (!running && closing)
+                Close();
+            else
+                RefreshState();
+        }
+
         string FollowUpText()
         {
             int made = engine.Parts.Count(p => p.Fem != ""), without = engine.Parts.Count(p => p.FemState == "미생성");
             string text = !settings.MakeFem ? "_i.prt " + engine.Parts.Count(p => p.Saved) + "개 저장" : "FEM " + made + "개 생성" + (without == 0 ? "" : ", " + without + "개 미생성");
+            if (engine.HoleInfo != "")
+                text += "\n" + engine.HoleInfo;
             if (engine.Doubtful != "")
                 text += "\n" + engine.Doubtful;
             if (engine.FemError != "")
@@ -442,13 +484,13 @@ namespace AssyIdealizer
         }
 
         /// <summary>Uses the AFM on the 3D page, or lets the user pick an earlier result.</summary>
-        void EnterHeat()
+        void OnPage(Action<AfmPage> action)
         {
             if (page is AfmPage)
                 ShowPage(page);
             else if (!OpenAfm(AskFolder("AFM이 있는 결과 폴더 선택")))
                 return;
-            ((AfmPage)page).OpenHeat();
+            action((AfmPage)page);
         }
 
         bool OpenAfm(string folder)
@@ -458,7 +500,9 @@ namespace AssyIdealizer
             try
             {
                 var next = new AfmPage(AfmModel.Read(folder), settings);
-                next.Reload = () => OpenAfm(folder);
+                next.Reload = () => OpenAfm(folder) ? (AfmPage)page : null;
+                next.Working = Work;
+                next.News = text => { news.Text = text; news.ForeColor = Muted; };
                 next.Materials = () => ChooseMaterials(folder);
                 var shown = page as AfmPage;
                 ViewTools before = live != null ? live.Tools : shown != null && shown.Folder == next.Folder ? shown.Tools : null;
@@ -509,7 +553,7 @@ namespace AssyIdealizer
             start.BackColor = start.Enabled ? Accent : Color.FromArgb(200, 210, 214);
             stop.Enabled = running;
             show3D.Enabled = page != null;
-            materials.Enabled = view.Enabled = heatLoads.Enabled = !running;
+            materials.Enabled = view.Enabled = heatLoads.Enabled = saveTest.Enabled = !running;
             openResult.Enabled = !running && ResultFolder() != null;
             openLog.Enabled = !running && engine != null && engine.WorkDir != null;
         }

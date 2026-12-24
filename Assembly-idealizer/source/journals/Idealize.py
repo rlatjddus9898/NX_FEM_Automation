@@ -97,29 +97,40 @@ def passed_holes():
         return {}
 
 
-# The holes to keep in the part in work, and how many of them the journal would have filled.
-here, spared = [], [0]
+# What reaches into the part in work, how many of its holes the journal would have filled, and all its holes for holes.txt.
+here, spared, told = [], [0], {}
 
 
 def plan(rows, *rest, **options):
     found = plain_plan(rows, *rest, **options)
-    if not here:
+    holes = [c for c in found if c.kind == 'HOLE']
+    if not holes:
         return found
     sys.path[:0] = [] if os.path.join(WORK, 'cad') in sys.path else [os.path.join(WORK, 'cad')]
-    from PassingHoles import same_hole
-    faces, count = {f.tag: f for f in rows}, 0
-    for c in found:
-        if c.kind == 'HOLE' and c.eligible:
-            by = next((hole[4] for hole in here for tag in c.tags if same_hole(hole, faces[tag])), None)
-            if by is not None:
-                c.eligible, c.reason = False, '다른 부품이 지나가는 홀 · ' + by
-                count += 1
+    from PassingHoles import SMALLEST, part_in
+    count = 0
+    for c in holes:
+        inside, ignored = part_in(c.bounds, c.size, here) if c.eligible else (None, None)
+        if inside:
+            c.eligible, c.reason = False, '다른 부품이 지나가는 홀 · ' + inside
+            count += 1
+        text = '남김, ' + c.reason if not c.eligible else '메움, ' + ('제외한 부품만 지나감 · ' + ignored if ignored else
+               '%g mm보다 작음' % SMALLEST if c.size < SMALLEST else '지나가는 부품 없음')
+        told.setdefault(tuple(round(v, 1) for v in c.center), '  (%s) 폭 %.4g: %s' % (', '.join('%.4g' % v for v in c.center), c.size, text))
     spared[0] = max(spared[0], count)
     return found
 
 
+def tell_holes(leaf):
+    if told:
+        with io.open(os.path.join(WORK, 'holes.txt'), 'a', encoding='utf-8') as file:
+            file.write('%s, 들어와 있는 부품 %s\n%s\n' % (leaf, ', '.join(sorted(set(row[2] for row in here))) or '없음', '\n'.join(told.values())))
+    told.clear()
+
+
 def process_node(job, report, *rest):
     here[:], spared[0] = passed_holes().get(leaf_of(job['input']), []), 0
+    told.clear()
     try:
         status, message, *more = plain_process(job, report, *rest)
         if spared[0]:
@@ -132,6 +143,8 @@ def process_node(job, report, *rest):
             change['result'] = 'cancelled'
         report.row('제외', SKIPPED)
         return 'excluded', SKIPPED, '', 0, 0
+    finally:
+        tell_holes(leaf_of(job['input']))
 
 
 journal.excluded_name = excluded_name

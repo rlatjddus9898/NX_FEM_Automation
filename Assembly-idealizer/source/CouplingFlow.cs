@@ -44,7 +44,7 @@ namespace AssyIdealizer
         /// <summary>Both parts, the kind with its value, and the note, one per line.</summary>
         public string About
         {
-            get { return Primary + " / " + Secondary + "\n" + (!Bond ? "볼트 " + Size + " x " + Count : (Made ? Size : "접촉, 종류 미지정") + (Area > 0 ? ", " + ContactType.Text(Area) + " mm²" : "")) + (Value == "" ? "" : ", " + Value + (Char.IsDigit(Value[0]) ? " W/K" : "")) + "\n" + Note; }
+            get { return Primary + " / " + Secondary + "\n" + (!Bond ? "볼트 " + Size + " x " + Count : (Made ? Size : "접촉, 종류 미지정") + (Area > 0 ? ", " + ContactType.Text(Area) + " mm²" : "")) + (Value == "" || !Char.IsDigit(Value[0]) ? "" : ", " + Value + " W/K") + "\n" + Note; }
         }
 
         /// <summary>As Coupling.py writes it.</summary>
@@ -56,7 +56,7 @@ namespace AssyIdealizer
                 if (c.Length != 10 && c.Length != 13) // 10 before 1.10.0
                     throw new InvalidDataException("커플링 목록 형식이 다릅니다. " + file);
                 return new Coupling { State = c[0], Pair = c[1], Name = c[2], Primary = c[3], Secondary = c[4], Value = c[5],
-                                      Kind = c[6], Size = c[7], Count = c[8], Note = c[9],
+                                      Kind = c[6], Size = ContactType.Renamed(c[7]), Count = c[8], Note = c[9],
                                       Area = c.Length == 10 ? 0 : Double.Parse(c[10], CultureInfo.InvariantCulture),
                                       Groups = c.Length == 10 ? new[] { "", "" } : new[] { c[11], c[12] } };
             }).ToList();
@@ -113,7 +113,7 @@ namespace AssyIdealizer
 
             Sim = sim;
             int open = found.Count(c => c.Open);
-            SimInfo = "볼트 커플링 " + found.Count(c => c.Made) + "개" + (open == 0 ? "" : ", 종류 미지정 접촉 " + open + "개 ([접촉 종류 지정]에서 지정)");
+            SimInfo = "볼트 커플링 " + found.Count(c => c.Made) + "개" + (open == 0 ? "" : ", 종류 미지정 접촉 " + open + "개 (3D 화면 트리의 빨간 항목)");
             foreach (string state in new[] { "합침", "제외", "미생성" })
                 if (found.Any(c => c.Shown == state))
                     SimInfo += ", " + state + " " + found.Count(c => c.Shown == state) + "개";

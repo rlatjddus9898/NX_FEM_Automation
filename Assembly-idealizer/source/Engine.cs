@@ -36,6 +36,8 @@ namespace AssyIdealizer
         public bool PadMaterial { get; set; }
         /// <summary>Contacts without bolts: the kind and its values for every pair of parts ("A|B").</summary>
         public Dictionary<string, ContactType> Contacts { get; set; }
+        /// <summary>성연 corrected the conductivity of leads from 0.33 to 0.033 W/mmK in 1.15.0. Saved contacts with the old default were changed once.</summary>
+        public bool LeadCorrected { get; set; }
         public string Runner { get; set; }
         /// <summary>Opens the 3D window that shows the FEMs and the couplings during the run.</summary>
         public bool ShowLive { get; set; }
@@ -89,6 +91,10 @@ namespace AssyIdealizer
                     }
                     // Values of an older version that no longer fit.
                     saved.Contacts = saved.Contacts.Where(c => c.Value != null && c.Value.Problem() == "").ToDictionary(c => c.Key, c => c.Value);
+                    if (!saved.LeadCorrected)
+                        foreach (ContactType lead in saved.Contacts.Values.Where(c => c.Name == ContactType.Lead && c.Values["k"] == .33))
+                            lead.Values["k"] = .033;
+                    saved.LeadCorrected = true;
                     return saved;
                 }
             }
@@ -98,7 +104,7 @@ namespace AssyIdealizer
                       ex is InvalidOperationException))
                     throw;
             }
-            return new Settings { ShortNames = true, PadMaterial = true };
+            return new Settings { ShortNames = true, PadMaterial = true, LeadCorrected = true };
         }
 
         public void Save()
@@ -262,6 +268,7 @@ namespace AssyIdealizer
             foreach (PartRow part in Parts)
                 Tell("part", Path.GetFileName(part.Source), part.Saved ? "이상화 완료" : part.Problem ? "FEM 미생성" : part.Status, part.Problem && !part.Saved);
             KeepReports();
+            HoleInfo = ReadHoles(settings);
             try { FollowUp(input, settings); }
             finally
             {
@@ -284,6 +291,24 @@ namespace AssyIdealizer
                 try { File.Move(file, Path.Combine(folder, Path.GetFileName(file))); }
                 catch (IOException) { }  // Open in Excel, or a second part of the same name.
                 catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>Which holes were kept, in one line that the user can type off. holes.txt of the run has every hole.</summary>
+        public string HoleInfo = "";
+
+        string ReadHoles(Settings settings)
+        {
+            if (settings.Hole <= 0)
+                return "";
+            string failed = ReadShared(At("cad.noholes")), list = ReadShared(At("holes.txt")), unread = ReadShared(At("cad.unread")), spacers = ReadShared(At("cad.spacers"));
+            if (failed != "")
+                return failed;
+            if (!File.Exists(At("cad.holes")))
+                return Parts.Count < 2 ? "" : "부품이 지나가는 홀을 찾지 못해 모두 메웠습니다. 조립품 배치를 읽지 못했습니다.";
+            var lines = list.Split('\n').ToList();
+            return "부품이 지나가서 남긴 홀 " + lines.Count(l => l.Contains(": 남김, 다른 부품이")) + "개, 메운 홀 " + lines.Count(l => l.Contains(": 메움, ")) + "개" +
+                   (spacers == "" || spacers.EndsWith("/0") ? "" : ", spacer 종류 " + spacers + "개가 다른 부품 안에 들어감") +
+                   (unread == "" ? "" : ", 형상을 다 읽지 못한 부품 " + unread.Split('\n').Length + "개");
         }
 
         /// <summary>Every detail that the window leaves out.</summary>

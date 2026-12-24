@@ -78,7 +78,13 @@ namespace AssyIdealizer
             if (!settings.MakeCoupling)
                 return;
             try { MakeCouplings(input, settings); }
-            catch (Exception ex) { SimError = ex.Message; }
+            catch (Exception ex)
+            {
+                SimError = ex.Message;
+                // The tree tells it.
+                if (Directory.Exists(Path.Combine(Path.GetDirectoryName(Afm), AfmModel.FolderName)))
+                    File.WriteAllText(Path.Combine(Path.GetDirectoryName(Afm), AfmModel.FolderName, Path.GetFileName(Afm) + ".nocouplings"), ex.Message, Utf);
+            }
         }
 
         static string Published(string ideal)

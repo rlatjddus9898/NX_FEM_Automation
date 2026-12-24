@@ -122,6 +122,30 @@ namespace AssyIdealizer
             return model;
         }
 
+        /// <summary>Why no kind can be chosen for any contact of this result. Empty if one can.</summary>
+        public string WhyNoContacts
+        {
+            get
+            {
+                if (Couplings.Any(c => c.Contact))
+                    return "";
+                string note = Path.Combine(Folder, FolderName, Afm + ".nocouplings");
+                const string Again = "\n\n[설정과 목록]에서 [열 커플링 (SIM)]을 켜고 다시 실행하세요.";
+                if (Couplings.Count == 0 && File.Exists(note))
+                    return "이 결과를 만들 때 열 커플링 단계가 끝나지 않았습니다.\n" + File.ReadAllText(note, Encoding.UTF8) + "\n\n결과 폴더의 coupling_report에 기록이 있습니다.";
+                if (!File.Exists(Path.Combine(Folder, FolderName, Afm + ".couplings")))
+                    return "이 결과에는 열 커플링 정보가 없습니다. 열 커플링을 끄고 실행했거나 그 단계가 끝나지 않았습니다." + Again;
+                var bonds = Couplings.Where(c => c.Bond).ToList();
+                if (bonds.Any(c => c.Made))
+                    return "이 결과는 1.9.0 이하에서 만들어 접촉 종류를 지정할 수 없습니다." + Again;
+                const string Gap = "\n\n원본 CAD에서 소자와 PCB가 0.1 mm 넘게 떨어져 있으면 맞닿은 면으로 찾지 못합니다. 결과 폴더의 coupling_report에 기록이 있습니다.";
+                if (bonds.Count == 0)
+                    return "볼트 없이 맞닿은 면을 찾지 못했습니다. 찾은 접촉은 볼트 " + Couplings.Count + "곳입니다." + Gap;
+                return "볼트 없이 맞닿은 면 " + bonds.Count + "곳을 찾았지만 SIM에 요소 그룹을 만들지 못했습니다.\n" +
+                       String.Join("\n", bonds.Take(5).Select(c => c.Primary + " / " + c.Secondary + ": " + c.Shown + ", " + c.Note)) + (bonds.Count > 5 ? "\n..." : "");
+            }
+        }
+
         void ReadCouplings(string views)
         {
             string list = Path.Combine(views, Afm + ".couplings");

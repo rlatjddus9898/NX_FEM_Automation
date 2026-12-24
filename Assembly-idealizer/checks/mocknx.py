@@ -28,7 +28,7 @@ if not sys.argv[1].endswith('.py'):
                  '-target:exe', '-vbruntime*']
     subprocess.run(build + refs + ['-r:' + shim, '-out:' + program, str(source)], check=True)
     sys.exit(subprocess.run(['mono', program], env=dict(os.environ, MONO_PATH=str(Path(shim).parent))).returncode)
-if Path(sys.argv[1]).name in ('Coupling.py', 'Heat.py', 'Contact.py'):
+if Path(sys.argv[1]).name in ('Coupling.py', 'Heat.py', 'Contact.py', 'SaveTest.py'):
     exec(compile(Path(os.environ['MOCK_COUPLING']).read_text(encoding='utf-8'), 'mockcoupling.py', 'exec'))
     sys.exit()
 if Path(sys.argv[1]).name == 'CadView.py':
@@ -73,11 +73,18 @@ def process(job, report, state, session, uf, model):
         face = lambda tag, kind, height, r, sign, span, edges, box: journal.Surface(tag, 1, kind, (box[0] + r, box[1] + r, height), (0, 0, 1), box, r, sign, span, edges, None)
         both = [tag for i in range(len(part['holes'])) for tag in (10*i + 11, 10*i + 12)]
         rows = [face(i + 3, journal.CYL, z, r, -1, journal.TAU, both[2*i:2*i + 2], (a - r, b - r, z, a + r, b + r, z + dz)) for i, (a, b, r) in enumerate(part['holes'])]
-        rows += [face(1, journal.PLANE, z, 0, 1, None, both[::2] + [1], (x, y, z, x + dx, y + dy, z)),
+        # Openings with flat walls [x, y, dx, dy], which only the journal's search for closed openings finds.
+        cuts = []
+        for i, (a, b, w, h) in enumerate(part.get('windows', [])):
+            t, sides = 5000 + 100*i, [((a, b), (a, b + h), (1, 0, 0)), ((a, b + h), (a + w, b + h), (0, 1, 0)), ((a + w, b), (a + w, b + h), (1, 0, 0)), ((a, b), (a + w, b), (0, 1, 0))]
+            cuts += [t + k for k in range(4)]
+            rows += [face(t + k, journal.PLANE, z, 0, 1, None, [t + 10 + k, t + 20 + k, t + 30 + k, t + 30 + (k + 1) % 4], (*p, z, *q, z + dz))._replace(direction=d) for k, (p, q, d) in enumerate(sides)]
+        both += [e for t in cuts for e in (t + 10, t + 20)]
+        rows += [face(1, journal.PLANE, z, 0, 1, None, both[::2] + [1], (x, y, z, x + dx, y + dy, z))._replace(direction=(0, 0, -1)),
                  face(2, journal.PLANE, z + dz, 0, 1, None, both[1::2] + [2], (x, y, z + dz, x + dx, y + dy, z + dz)),
                  face(2000, journal.PLANE, z, 0, 1, None, [1, 2], (x, y, z, x, y + dy, z + dz))._replace(direction=(1, 0, 0))]
-        found = [c for c in journal.plan(rows, job['hole_mm'], 25) if c.kind == 'HOLE']
-        assert len(found) == len(rows) - 3, found
+        found = [c for c in journal.plan(rows, job['hole_mm'], 25, area=lambda f: 1.) if c.kind == 'HOLE']
+        assert len(found) == len(part['holes']) + len(part.get('windows', [])), found
         for c in found:
             report.row('처리' if c.eligible else '제외', c.reason, c)
         return 'ok', 'cleaned', report.target, sum(c.eligible for c in found), 0

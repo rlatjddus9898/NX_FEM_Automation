@@ -2,8 +2,8 @@
 """The components of an assembly and where they are. Nothing is changed or saved.
 
 cad.files has the file of every component. cad.places has one line per component in the format of the 3D view, which
-puts every finished FEM at its place while the AFM does not exist yet. cad.holes has the holes that another part goes
-through, see PassingHoles.py.
+puts every finished FEM at its place while the AFM does not exist yet. cad.holes tells which parts reach
+into others, see PassingHoles.py.
 """
 import importlib.util
 import io
@@ -76,10 +76,23 @@ def factor(part):
 
 
 def passing_holes(uf, top, limit, excluded):
-    """Only parts that get a FEM count, as Idealize.py sees them: nothing below an excluded or suppressed component."""
-    places, shapes = [], {}
+    """Every placed part with its neighbours. Excluded ones only explain why a hole is filled, except spacers."""
+    places, shapes, unread = [], {}, []
+    # NX Python calls it Modeling, as NX_Assy_37.py has it. Its Modl has no AskFaceData.
+    model = getattr(uf, 'Modeling', None) or uf.Modl
 
-    def look(component, depth=0):
+    def add(part, m, counts):
+        name = os.path.basename(part.FullPath)
+        if name not in shapes:
+            job.brief('홀을 지나가는 부품 찾기 · 형상 읽기 %d개' % len(shapes))
+            shapes[name] = [PassingHoles.Shape(body, model, factor(part), limit) for body in part.Bodies
+                            if body.IsSolidBody and not getattr(body, 'IsOccurrence', False)]
+            lost = sum(shape.unread for shape in shapes[name])
+            if lost:
+                unread.append('%s의 면과 모서리 %d개를 읽지 못함' % (name, lost))
+        places.append((name, m, counts or bool(PassingHoles.SPACER.search(name))))
+
+    def look(component, counts, depth=0):
         for child in component.GetChildren():
             if child.IsSuppressed or depth > 100:
                 continue
@@ -88,26 +101,18 @@ def passing_holes(uf, top, limit, excluded):
                 name = os.path.basename(part.FullPath)
             except (NXOpen.NXException, AttributeError):
                 continue
-            if excluded(name):
-                continue
-            if has_solid(part):
-                job.brief('홀을 지나가는 부품 찾기 · 형상 읽기 %d개' % len(places))
-                try:
-                    m = matrix(uf, child)
-                except Exception:
-                    continue  # Already told by walk.
-                if name not in shapes:
-                    shapes[name] = [PassingHoles.Shape(body, uf.Modl, factor(part), limit) for body in part.Bodies
-                                    if body.IsSolidBody and not getattr(body, 'IsOccurrence', False)]
-                places.append((name, tuple(v*factor(top) if i % 4 == 3 else v for i, v in enumerate(m))))
-            look(child, depth + 1)
+            # Nothing below an excluded assembly gets a FEM.
+            kept = counts and not excluded(name)
+            try:
+                if has_solid(part):
+                    add(part, tuple(v*factor(top) if i % 4 == 3 else v for i, v in enumerate(matrix(uf, child))), kept)
+            except Exception as ex:
+                unread.append('%s: %s' % (name, line(ex)))
+            look(child, kept, depth + 1)
     if has_solid(top):
-        name = os.path.basename(top.FullPath)
-        shapes[name] = [PassingHoles.Shape(body, uf.Modl, factor(top), limit) for body in top.Bodies
-                        if body.IsSolidBody and not getattr(body, 'IsOccurrence', False)]
-        places.append((name, (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)))
-    look(top.ComponentAssembly.RootComponent)
-    return PassingHoles.find(places, shapes, lambda done, total: job.brief('홀을 지나가는 부품 찾기 %d/%d' % (done, total)))
+        add(top, (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0), True)
+    look(top.ComponentAssembly.RootComponent, True)
+    return PassingHoles.find(places, shapes, lambda done, total: job.brief('홀을 지나가는 부품 찾기 %d/%d' % (done, total))), unread, shapes
 
 
 def main():
@@ -142,12 +147,15 @@ def main():
                 rules = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(rules)
                 words = rules.journal.exclusion_list(request['exclude_text'])
-                holes = passing_holes(uf, top, request['hole_mm'], lambda name: rules.excluded_name(name, words))
+                holes, unread, shapes = passing_holes(uf, top, request['hole_mm'], lambda name: rules.excluded_name(name, words))
                 write(job.at('holes'), json.dumps({name.casefold(): rows for name, rows in holes.items()}, ensure_ascii=False))
+                write(job.at('unread'), '\n'.join(unread))
+                spacers = {name for name in shapes if PassingHoles.SPACER.search(name)}
+                reached = {row[2] for rows in holes.values() for row in rows}
+                write(job.at('spacers'), '%d/%d' % (len(spacers & reached), len(spacers)))
         except Exception as ex:
             traceback.print_exc()
-            errors.insert(0, line(ex))
-            return '부품이 지나가는 홀을 찾지 못해 모두 메웁니다. ' + errors[0]
+            write(job.at('noholes'), '부품이 지나가는 홀을 찾지 못해 모두 메웁니다. ' + line(ex))
     return '%d개 부품의 배치를 읽지 못함. %s' % (len(errors), errors[0]) if errors else ''
 
 

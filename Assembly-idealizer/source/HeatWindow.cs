@@ -26,6 +26,7 @@ namespace AssyIdealizer
         readonly Label status, total;
         readonly Button apply, stop, fill, load;
         Engine engine;
+        public bool Running { get { return running; } }
         bool running, filling, changed; // changed: the SIM does not have these values yet
         /// <summary>The placement of the current row, for the 3D view.</summary>
         public event Action<Place> Picked = delegate { };

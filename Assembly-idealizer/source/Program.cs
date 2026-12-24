@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.14.0.0")]
+[assembly: AssemblyVersion("1.15.0.0")]
 
 namespace AssyIdealizer
 {
@@ -25,6 +25,8 @@ namespace AssyIdealizer
                 return RunMaterials(args);
             if (args.Length > 0 && args[0] == "--heat")
                 return RunHeat(args);
+            if (args.Length > 1 && args[0] == "--test-save")
+                return RunSaveTest(args);
             if (args.Length > 0 && args[0] == "--contacts")
                 return RunContacts(args);
             try
@@ -118,6 +120,8 @@ namespace AssyIdealizer
                 foreach (var part in engine.Parts)
                     Console.WriteLine(part.Status + "\t" + part.Source + "\t" + part.Output + "\t" + part.Fem + "\t" + part.FemInfo + part.FemError + "\t" + part.Detail);
                 Console.WriteLine(engine.Result.message);
+                if (engine.HoleInfo != "")
+                    Console.WriteLine("홀\t" + engine.HoleInfo);
                 if (engine.Doubtful != "")
                     Console.WriteLine("확인\t" + engine.Doubtful);
                 if (engine.Afm != "")
@@ -173,6 +177,21 @@ namespace AssyIdealizer
             {
                 string folder = args[1], runner = args.Length > 3 && args[2] == "--nx" ? Path.GetFullPath(args[3]) : Engine.FindRunner();
                 Console.WriteLine(new Engine().ApplyHeat(folder, HeatPlan.Read(Path.Combine(folder, HeatPlan.FileName)), runner));
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+        }
+
+        // --test-save <result folder> [--nx run_journal.exe]
+        static int RunSaveTest(string[] args)
+        {
+            try
+            {
+                Console.WriteLine(new Engine().TestSave(args[1], args.Length > 3 && args[2] == "--nx" ? Path.GetFullPath(args[3]) : Engine.FindRunner()));
                 return 0;
             }
             catch (Exception ex)

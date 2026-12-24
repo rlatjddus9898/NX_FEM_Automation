@@ -60,7 +60,7 @@ tags = iter(range(1, 10**9))
 
 class Thing:
     def __init__(self, name='', **values):
-        self.Name, self.Tag = name, next(tags)
+        self.Name, self.Tag, self.IsModified = name, next(tags), False
         self.__dict__.update(values)
 
 
@@ -125,7 +125,7 @@ class Simulation:
     SimulationObjects = property(lambda self: self.objects)
 
     def __init__(self):
-        self.objects, self.ActiveSolution, self.Loads = [], None, []
+        self.objects, self.ActiveSolution, self.Loads, self.Solutions = [], None, [], []
         self.LbcFolders = NS(CreateFolder=lambda name, kind, parent: Thing(name))
 
     def CreateSolution(self, solver, analysis, kind, name, *axisym):
@@ -222,7 +222,12 @@ class Sim(Thing):
         return self.afm.items[int(number) - 1]
 
     def Save(self, components, close):
-        assert (components, close) == ('no', 'no')
+        assert close == 'no' and (components == 'no' or journal.name == 'SaveTest.py')
+        # MOCK_SAVE_CRASH: NX dies on saving everything while the SIM has this kind.
+        kinds = dict(couplings=self.Simulation.objects, loads=self.Simulation.Loads, groups=self.CaeGroups, solution=self.Simulation.Solutions, always=[1])
+        if components == 'all' and (kinds.get(os.environ.get('MOCK_SAVE_CRASH')) or os.environ.get('MOCK_SAVE_CRASH') == 'afm'):
+            sys.stdout.flush()
+            os._exit(3)
         Path(self.FullPath).write_text(json.dumps(dict(afm=self.afm.FullPath, solution=self.Simulation.ActiveSolution and self.Simulation.ActiveSolution.Name,
                                                        couplings=[o.data for o in self.Simulation.objects],
                                                        elements={g.Name: points(g.items) for g in self.CaeGroups},
@@ -236,20 +241,27 @@ class Parts(list):
     def OpenBaseDisplay(self, path):
         if path.endswith('.sim'):
             data = json.loads(Path(path).read_text(encoding='utf-8'))
+            if journal.name == 'SaveTest.py':
+                self.append(Thing(FullPath=str(Path(path).parent/'top.prt')))
+                self.OpenBaseDisplay(str(Path(path).with_name(Path(data['afm']).name)))
+                data['afm'] = self.BaseWork.FullPath
             part = Sim(path)
+            self.append(part)
             part.FinalizeCreation(self.BaseWork, -1, [])
             assert data['afm'] == part.afm.FullPath
             part.Simulation.objects = [Thing(o['name'], data=o, DescriptorName=o['descriptor']) for o in data['couplings']]
             part.Simulation.ActiveSolution = data['solution'] and Thing(data['solution'])
+            part.Simulation.Solutions = [part.Simulation.ActiveSolution] * bool(data['solution'])
             part.Simulation.Loads = [Thing(o['name'], data=o) for o in data['loads']]
             part.FieldManager.Fields.extend(Field(n, d) for n, d in data['fields'].items())
             part.CaeGroups.extend(Thing(name, items=[element('Tri', p, None) for p in data['elements'][name]]) for name in data['groups'])
             return part, None
         part = Thing(FullPath=path)
         if path.endswith('.afm'):
-            assert self, 'the assembly is opened before its AFM'
+            assert self or journal.name == 'SaveTest.py', 'the assembly is opened before its AFM'
             rows = [text.split('|') for text in Path(path).read_text(encoding='utf-8').splitlines()]
             part.items = [Occurrence(row[1], [float(v) for v in row[3].split(',')]) for row in rows]
+            part.Save = lambda components, close: os._exit(3) if os.environ.get('MOCK_SAVE_CRASH') == 'afm' else None
             part.GetSolverAndAnalysisType = lambda: ('NX SPACE SYSTEMS THERMAL', 'Thermal')
         self.append(part)
         self.BaseWork = part
@@ -262,7 +274,7 @@ class Parts(list):
 
 def delete(items):
     sim = parts.BaseWork
-    for owner in (sim.Simulation.Loads, sim.Simulation.objects, sim.CaeGroups):
+    for owner in (sim.Simulation.Solutions, sim.Simulation.Loads, sim.Simulation.objects, sim.CaeGroups):
         owner[:] = [o for o in owner if o not in items]
     return 0
 
@@ -274,7 +286,7 @@ session = NS(Parts=parts, ListingWindow=listing, SetUndoMark=lambda *a: 1, Delet
 false = {'FalseValue': 'no'}
 nx = sys.modules['NXOpen'] = types.ModuleType('NXOpen')
 nx.Session = NS(GetSession=lambda: session, MarkVisibility=NS(Visible=1, Invisible=2))
-nx.BasePart = NS(Units=NS(Millimeters='mm'), SaveComponents=NS(**false), CloseAfterSave=NS(**false))
+nx.BasePart = NS(Units=NS(Millimeters='mm'), SaveComponents=NS(TrueValue='all', **false), CloseAfterSave=NS(**false))
 nx.LoadOptions = NS(LoadMethod=NS(SearchDirectories=1), LoadComponents=NS(All=1), LoadOption=NS(FullyLoad=1))
 nx.CAE = sys.modules['NXOpen.CAE'] = types.ModuleType('NXOpen.CAE')
 nx.CAE.SimSimulation = NS(AxisymAbstractionType=NS(NotSet='NotSet'))

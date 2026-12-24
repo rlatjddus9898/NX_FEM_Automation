@@ -33,8 +33,13 @@ namespace AssyIdealizer
     /// </summary>
     public class ContactType
     {
-        public const string Lead = "Lead soldering", Ball = "Ball lead", Pad = "Thermal pad", PadValue = "Thermal pad (값)", Direct = "직접 입력";
-        public string Name { get; set; }
+        public const string Lead = "Lead soldering", Ball = "Ball lead", Pad = "Perfect contact", PadValue = "Perfect contact (값)", Direct = "직접 입력";
+        string name;
+        public string Name { get { return name; } set { name = Renamed(value); } }
+
+        /// <summary>1.15.0 calls the kind of a thermal pad what it is in NX.</summary>
+        public static string Renamed(string name) { return name == "Thermal pad" ? Pad : name == "Thermal pad (값)" ? PadValue : name; }
+
         public Dictionary<string, double> Values { get; set; }
 
         /// <summary>
@@ -52,13 +57,13 @@ namespace AssyIdealizer
             switch (name)
             {
                 case Lead:
-                    return new[] { new ContactField("length", "Lead 길이", "mm"), new ContactField("width", "Lead 단면 가로", "mm", null, "면적을 넣으면 빈칸"),
-                                   new ContactField("height", "Lead 단면 세로", "mm", null, "면적을 넣으면 빈칸"),
-                                   new ContactField("area", "Lead 1개 단면적", "mm²", null, "가로, 세로를 넣으면 빈칸"), new ContactField("count", "Lead 개수", "개"),
-                                   new ContactField("k", "Lead 선 전도도", "W/mm·K", .33) };
+                    return new[] { new ContactField("length", "Lead 길이", "mm"), new ContactField("width", "Lead 단면 가로", "mm", null, "면적 입력 시 빈칸"),
+                                   new ContactField("height", "Lead 단면 세로", "mm", null, "면적 입력 시 빈칸"),
+                                   new ContactField("area", "Lead 1개 단면적", "mm²", null, "가로×세로 시 빈칸"), new ContactField("count", "Lead 개수", "개"),
+                                   new ContactField("k", "Lead 선 전도도", "W/mm·K", .033) };
                 case Ball:
                     return new[] { new ContactField("count", "Ball 개수", "개"), new ContactField("radius", "Ball 반지름", "mm"),
-                                   new ContactField("k", "Solder 전도도", "W/mm·K", .05), new ContactField("depth", "실장깊이", "mm", null, "빈칸이면 Ball 반지름") };
+                                   new ContactField("k", "Solder 전도도", "W/mm·K", .05), new ContactField("depth", "실장깊이", "mm", null, "빈칸은 Ball 반지름") };
                 case PadValue:
                     // 1e6 W/m2K is what Maya advises where Perfect Contact does not converge:
                     // https://help.mayahtt.com/kb/topics/troubleshooting_convergence_issues.html
@@ -72,7 +77,7 @@ namespace AssyIdealizer
         public static string Formula(string name)
         {
             return name == Lead ? "G = 개수 × 전도도 × 단면적 ÷ 길이" : name == Ball ? "G = 개수 × 전도도 × π × 반지름² ÷ 실장깊이" :
-                   name == Pad ? "NX의 Perfect Contact로 잇습니다. 접촉저항이 없습니다.\n패드 저항은 패드 FEM의 재료 전도도로 계산됩니다." :
+                   name == Pad ? "NX의 Perfect Contact로 잇습니다. 접촉저항이 없습니다.\nThermal pad의 저항은 패드 FEM의 재료로 계산됩니다." :
                    name == PadValue ? "G = 접촉 열전달계수 × 맞닿은 넓이\nPerfect Contact로 수렴하지 않을 때 쓰는, 접촉저항이 거의 없는 값입니다." : name == Direct ? "G = 입력한 값" : "";
         }
 
@@ -126,7 +131,7 @@ namespace AssyIdealizer
 
         public string About
         {
-            get { return Perfect ? "Perfect Contact" : String.Join(", ", Fields(Name).Where(f => Get(f.Key) != null).Select(f => f.Label + " " + Text(Get(f.Key)) + " " + f.Unit)); }
+            get { return Perfect ? "접촉저항 없음" : String.Join(", ", Fields(Name).Where(f => Get(f.Key) != null).Select(f => f.Label + " " + Text(Get(f.Key)) + " " + f.Unit)); }
         }
 
         public static string Text(double? value) { return value == null ? "" : value.Value.ToString("G6", CultureInfo.InvariantCulture); }

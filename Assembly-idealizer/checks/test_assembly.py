@@ -293,8 +293,10 @@ class AssemblyRun(unittest.TestCase):
     def test_holes_with_a_part_in_them_stay(self):
         # Spacer through it, only a bolt, spacer on top of it, square post, thin pin, spacer in another place of the same board, blind end of a spacer.
         holes = [[10, 10, 3], [30, 10, 1.7], [50, 10, 3], [10, 30, 3], [30, 30, .6], [50, 30, 3], [70, 10, 3]]
-        self.part('board.prt', boxes=[[0, 0, 0, 80, 40, 2]], holes=holes)
+        self.part('board.prt', boxes=[[0, 0, 0, 80, 40, 2]], holes=holes + [[70, 30, 3]], windows=[[20, 18, 6, 4], [40, 18, 6, 4]])
         self.part('spacer.prt', posts=[[0, 0, 0, 2.9, 10]])
+        self.part('freeform.prt', blobs=[[-1.9, -1.9, 0, 3.8, 3.8, 10]])
+        self.part('M3_SPACER.prt', posts=[[0, 0, 0, 2.9, 10]])
         self.part('SHCS_M3.prt', posts=[[0, 0, 0, 1.5, 20]])
         self.part('post.prt', boxes=[[-1.5, -1.5, 0, 3, 3, 10]])
         self.part('pin.prt', posts=[[0, 0, 0, .3, 10]])
@@ -303,19 +305,25 @@ class AssemblyRun(unittest.TestCase):
         put = lambda x, y, z: [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z]
         children = [('board.prt', put(0, 0, 0)), ('board.prt', turned), ('spacer.prt', put(10, 10, -4)), ('SHCS_M3.prt', put(10, 10, -8)), ('SHCS_M3.prt', put(30, 10, -8)),
                     ('spacer.prt', put(50, 10, 2)), ('post.prt', put(10, 30, -4)), ('pin.prt', put(30, 30, -4)), ('spacer.prt', [1, 0, 0, 250, 0, 0, -1, 5, 0, 1, 0, 30]),
-                    ('spacer.prt', put(70, 10, 1.5))]
+                    ('spacer.prt', put(70, 10, 1.5)), ('freeform.prt', put(23, 20, -4)), ('M3_SPACER.prt', put(70, 30, -4))]
         top = self.part('top.prt', solid=False, children=[c for c, _ in children], at=[m for _, m in children])
         run = self.run_exe(top)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn('남긴 홀 4개', run.stdout)
+        self.assertIn('남긴 홀 6개', run.stdout)
+        self.assertIn('부품이 지나가서 남긴 홀 6개, 메운 홀 4개, spacer 종류 2/2개가 다른 부품 안에 들어감', run.stdout)
+        told = next((self.base/'home').glob('AssyIdealizer/runs/*/holes.txt')).read_text(encoding='utf-8')
+        for text in ('제외한 부품만 지나감 · SHCS_M3.prt', '2 mm보다 작음', '지나가는 부품 없음'):
+            self.assertIn(text, told)
         report, = (self.base/'home').glob('AssyIdealizer/runs/*/reports/board_idealized.csv')
-        rows = [r for r in csv.reader(io.StringIO(report.read_text(encoding='utf-8-sig'))) if len(r) > 5 and r[1].startswith('홀')]
+        rows = [r for r in csv.reader(io.StringIO(report.read_text(encoding='utf-8-sig'))) if len(r) > 5 and '홀' in r[1]]
         self.assertEqual({tuple(float(v) for v in r[3:5]): r[9].split(' · ')[-1] for r in rows if r[0] == '제외'},
-                         {(10, 10): 'spacer.prt', (10, 30): 'post.prt', (50, 30): 'spacer.prt', (70, 10): 'spacer.prt'})
-        self.assertEqual(sum(r[0] == '처리' for r in rows), 3)
+                         {(10, 10): 'spacer.prt', (10, 30): 'post.prt', (50, 30): 'spacer.prt', (70, 10): 'spacer.prt',
+                          (23, 20): 'freeform.prt', (70, 30): 'M3_SPACER.prt'})
+        self.assertEqual(sum(r[0] == '처리' for r in rows), 4)
         # Without the places every hole is filled as before.
         run = self.run_exe(top, MOCK_CAD_CRASH='1')
         self.assertNotIn('남긴 홀', run.stdout)
+        self.assertIn('모두 메웠습니다', run.stdout)
 
     def test_bad_parts_do_not_stop_fem_or_afm(self):
         parts = dict(good={}, inch=dict(units='inch'), crash=dict(crash=True), storage=dict(storage=True),
@@ -555,14 +563,14 @@ class AssemblyRun(unittest.TestCase):
         name = '[TC][001][plate_2_board]'
         # A missing value is not guessed.
         lead = 'length=2,count=48,'
-        for kind, values, text in (('Thermal pad (값)', 'h=0', '0보다'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
+        for kind, values, text in (('Perfect contact (값)', 'h=0', '0보다'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
                                    ('Lead soldering', lead + 'width=.3,height=.2,area=.06', '한 가지'), ('Ball lead', 'count=2.5,radius=.3', '정수'),
                                    ('Ball lead', 'count=100,radius=-1', '0보다'), ('Glue', 'k=1', '종류')):
             run, sim, rows = self.contacts('plate|board::%s::%s' % (kind, values))
             self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (1, [], '미지정', ''), values)
             self.assertIn(text, run.stderr)
-        # The default conductivities are 0.33 and 0.05 W/mmK, the default depth is the radius. The pad covers 900 mm2 and is joined with 1 W/mm2K. The older coupling is replaced.
-        for kind, values, wanted in (('Thermal pad (값)', 'h=1', 900), ('Thermal pad (값)', 'h=.1', 90), ('Lead soldering', lead + 'width=.3,height=.2', .4752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
+        # The default conductivities are 0.033 and 0.05 W/mmK, the default depth is the radius. The pad covers 900 mm2 and is joined with 1 W/mm2K. The older coupling is replaced.
+        for kind, values, wanted in (('Perfect contact (값)', 'h=1', 900), ('Perfect contact (값)', 'h=.1', 90), ('Lead soldering', lead + 'width=.3,height=.2', .04752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
                                      ('Ball lead', 'count=100,radius=.3', 4.71239), ('Ball lead', 'count=100,radius=.3,depth=.6', 2.35619), ('직접 입력', 'total=7', 7)):
             run, sim, rows = self.contacts('board|plate::%s::%s' % (kind, values))
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -576,21 +584,21 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual((run.returncode, after, rows[0][7]), (1, sim, '직접 입력'))
         self.assertIn('커플링 커밋 실패', run.stderr)
         # The pad gets the Perfect Contact type, without a value. If this NX uses an unknown name, nothing changes until the SIM has one.
-        run, after, rows = self.contacts('plate|board::Thermal pad', MOCK_PERFECT='Ideal Perfect 1')
+        run, after, rows = self.contacts('plate|board::Perfect contact', MOCK_PERFECT='Ideal Perfect 1')
         self.assertEqual((run.returncode, after, rows[0][7]), (0, sim, '직접 입력'), run.stderr)
         self.assertIn('Perfect Contact 1개는 만들지 못했습니다', run.stdout)
         out = self.cad/'top_idealized_parts'
         self.assertIn('%s : Contact Thermal Coupling' % name, (out/'contact_report.txt').read_text(encoding='utf-8'))
         by_hand = dict(sim, couplings=sim['couplings'] + [dict(sim['couplings'][0], name='mine', descriptor='Ideal Perfect 1')])
         (out/'top_i_sim1.sim').write_text(json.dumps(by_hand), encoding='utf-8')
-        run, sim, rows = self.contacts('plate|board::Thermal pad', MOCK_PERFECT='Ideal Perfect 1')
+        run, sim, rows = self.contacts('plate|board::Perfect contact', MOCK_PERFECT='Ideal Perfect 1')
         self.assertEqual([(c['name'], c['descriptor'], c['value'] is None) for c in sim['couplings']], [('mine', 'Ideal Perfect 1', False), (name, 'Ideal Perfect 1', True)], run.stderr)
-        self.assertEqual(rows[0][:1] + rows[0][5:8:2], ['생성', 'Perfect Contact', 'Thermal pad'])
+        self.assertEqual(rows[0][:1] + rows[0][5:8:2], ['생성', 'Perfect Contact', 'Perfect contact'])
         (out/'top_i_sim1.sim').write_text(json.dumps(dict(sim, couplings=[])), encoding='utf-8')
         # The name is kept for the next SIM.
-        run, sim, rows = self.contacts('plate|board::Thermal pad', MOCK_PERFECT='Ideal Perfect 1')
+        run, sim, rows = self.contacts('plate|board::Perfect contact', MOCK_PERFECT='Ideal Perfect 1')
         self.assertEqual([c['descriptor'] for c in sim['couplings']], ['Ideal Perfect 1'], run.stderr)
-        run, sim, rows = self.contacts('plate|board::Thermal pad')
+        run, sim, rows = self.contacts('plate|board::Perfect contact')
         self.assertEqual([c['descriptor'] for c in sim['couplings']], ['Perfect Contact'], run.stderr)
         # A coupling with the name of an older version is replaced, and NX does not decide the name.
         old = dict(sim['couplings'][0], name='[TC001]_plate_board_1.3WK')
@@ -630,6 +638,30 @@ class AssemblyRun(unittest.TestCase):
             self.assertEqual('이름을 NX가 바꿈' in run.stdout, mode == 'locked', run.stdout)
             rows = (out/'afm_view'/'top_i.afm.couplings').read_text(encoding='utf-8')
             self.assertEqual('다른 이름으로 저장됨: Thermal Coupling(1)' in rows, mode == 'locked')
+
+    def test_the_save_test_finds_what_makes_nx_crash(self):
+        run = self.run_exe(self.stack(), coupling=True, MOCK_SCAN=self.scan(self.BOLT, contacts=(self.CONTACT,)))
+        out = self.cad/'top_idealized_parts'
+        before = {p.name: p.read_bytes() for p in out.iterdir() if p.is_file()}
+        temp = self.base/'temp'
+        temp.mkdir()
+        log = 'libold.dll\n+++ Memory access violation\nntdll.dll+0x1\nlibcaesim.dll+0x2 save\nlibcae.dll\n'
+        (temp/'user.syslog').write_text(log)
+        for crash, wanted, steps in (('', '정상으로 저장', 1), ('afm', 'AFM만 저장해도', 2), ('couplings', 'SIM의 열 커플링 때문에', 4), ('groups', 'SIM의 요소 그룹 때문에', 6),
+                                     ('solution', 'SIM의 솔루션 때문에', 7), ('always', '모두 뺀 SIM도', 7)):
+            run = subprocess.run(['mono', str(EXE), '--test-save', str(out), '--nx', str(self.nx)], env=dict(self.env, MOCK_SAVE_CRASH=crash, TMPDIR=str(temp)),
+                                 capture_output=True, text=True, timeout=60)
+            self.assertIn(wanted, run.stdout, run.stderr)
+            self.assertIn('진단 코드 ' + {1: 'O', 2: 'XX'}.get(steps, 'XOO' + 'X'*(steps - 4) + 'O'*(crash != 'always') + 'X'*(crash == 'always')) + ', 최근 NX libcaesim+libcae', run.stdout)
+            self.assertEqual('작업 파트만 저장' in run.stdout, steps > 2)
+            report = (out/'save_test'/'result.txt').read_text(encoding='utf-8-sig')
+            self.assertEqual(len(re.findall(r'^\d\. ', report, re.M)), steps, report)
+        self.assertEqual((out/'save_test'/'NX_user.syslog').read_text(), log)
+        self.assertEqual({p.name: p.read_bytes() for p in out.iterdir() if p.is_file()}, before)
+        self.assertEqual(list((self.base/'home').glob('AssyIdealizer/runs/*/copies')), [])
+        # NX that ends before it saves, as without a license, is no crash.
+        run = subprocess.run(['mono', str(EXE), '--test-save', str(out), '--nx', str(self.nx)], env=dict(self.env, MOCK_CRASH='1', TMPDIR=str(temp)), capture_output=True, text=True, timeout=60)
+        self.assertIn('가려내지 못했습니다', run.stdout, run.stderr)
 
     def test_every_long_step_of_the_couplings_names_its_parts(self):
         run = self.run_exe(self.stack(), '--live', coupling=True, MOCK_SCAN=self.scan(self.BOLT, contacts=(self.CONTACT,)), MOCK_DELAY='.7')
@@ -705,6 +737,8 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         run = self.run_exe(self.stack(), coupling=True, MOCK_SCAN='fail')
         self.assertEqual((run.returncode, (out/'top_i.afm').is_file(), list(out.glob('*.sim'))), (2, True, []), run.stdout)
         self.assertIn('scan failed', run.stdout)
+        # The button for the contacts tells it later.
+        self.assertIn('scan failed', (out/'afm_view'/'top_i.afm.nocouplings').read_text(encoding='utf-8'))
         run = self.run_exe(self.cad/'top.prt', '--live', coupling=True, MOCK_SCAN=scan, MOCK_BC_FAIL='[TC][001]', MOCK_NO_SOLUTION='1')
         self.assertIn('LIVE\tcoupling\tTC001\t실패', run.stdout)
         self.assertIn('볼트 커플링 0개, 미생성 1개, 솔루션은 만들지 못함', run.stdout)
