@@ -95,12 +95,16 @@ namespace AssyIdealizer
         }
 
         /// <summary>Coupling.py and Heat.py report through files named after the action.</summary>
-        void RunSimJournal(string action, string title, string journal, string sim, string runner)
+        void RunSimJournal(string action, string title, string journal, string sim, string runner, Action poll = null)
         {
             string output = Launch(runner, journal, () => {
+                if (poll != null)
+                    poll();
                 string stage = ReadShared(At(action + ".stage"));
                 return new Progress { overall = title, file = Path.GetFileName(sim), stage = stage == "" ? "NX 시작" : stage, percentage = "" };
             });
+            if (poll != null)
+                poll(); // what NX wrote just before it ended
             if (File.Exists(At(action + ".error")))
                 throw new Exception(title + " 실패. " + File.ReadAllText(At(action + ".error"), Encoding.UTF8));
             if (File.Exists(At(action + ".ok")))

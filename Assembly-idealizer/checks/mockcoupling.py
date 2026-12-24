@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import runpy
 import shutil
+import time
 import sys
 import types
 from types import SimpleNamespace as NS
@@ -93,6 +94,7 @@ class Simulation:
         table = Table()
 
         def commit():
+            time.sleep(float(os.environ.get('MOCK_DELAY', 0)))
             if os.environ.get('MOCK_BC_FAIL', '-') in name:
                 raise RuntimeError('BC refused')
             self.made.append(dict(name=name, value=table.value, folder=builder.DestinationFolder.Name,

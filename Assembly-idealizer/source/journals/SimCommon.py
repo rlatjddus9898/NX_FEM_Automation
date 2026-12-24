@@ -11,6 +11,10 @@ import NXOpen
 import NXOpen.CAE
 
 
+# Set by Coupling.py for ScanSteps.py.
+scan_stage = [lambda text: None]
+
+
 class Stopped(BaseException):
     """Not an Exception, so the coupling journal does not take it for a failed coupling."""
 

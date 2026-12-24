@@ -10,13 +10,14 @@ namespace AssyIdealizer
     /// <summary>One step of a running job for the comparison window.</summary>
     class LiveEvent
     {
-        /// <summary>places, cad, part (the state changed), fem (the mesh is ready) or note.</summary>
+        /// <summary>places, cad, part (the state changed), fem (the mesh is ready), coupling or note.</summary>
         public string Kind;
-        /// <summary>File name of the source PRT.</summary>
+        /// <summary>File name of the source PRT, or the pair number of a coupling.</summary>
         public string Part = "";
         public string Text = "";
         public bool Problem;
         public Shape Shape;
+        public Coupling Coupling;
         public List<Place> Places;
     }
 

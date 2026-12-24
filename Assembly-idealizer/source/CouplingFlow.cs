@@ -14,6 +14,13 @@ namespace AssyIdealizer
         public bool Made { get { return State == "생성"; } }
         public bool Bond { get { return Kind == "bond"; } }
 
+        public Coupling Copy() { return (Coupling)MemberwiseClone(); }
+        /// <summary>Both parts, the kind with its value, and the note, one per line.</summary>
+        public string About
+        {
+            get { return Primary + " / " + Secondary + "\n" + (Bond ? "본딩" : "볼트 " + Size + " x " + Count) + (Value == "" ? "" : ", " + Value + " W/K") + "\n" + Note; }
+        }
+
         public static List<Coupling> Read(string file)
         {
             return File.ReadAllLines(file, Encoding.UTF8).Select(line => line.Split('\t')).Select(c => {
@@ -28,7 +35,7 @@ namespace AssyIdealizer
     // Thermal couplings on the AFM. The journals are Thermo-coupling's, embedded without changes. FEMs and AFM are never touched here.
     public partial class Engine
     {
-        static readonly string[] CouplingFiles = { "nx_create_couplings.py", "nx_boltscan.py", "create_couplings.json", "bolt_scan.json", "SimCommon.py" };
+        static readonly string[] CouplingFiles = { "nx_create_couplings.py", "nx_boltscan.py", "create_couplings.json", "bolt_scan.json", "SimCommon.py", "ScanSteps.py" };
 
         static string NewFile(string folder, string stem, string extension)
         {
@@ -59,9 +66,12 @@ namespace AssyIdealizer
             string note;
             try
             {
-                RunSimJournal("coupling", "열 커플링", journal, sim, settings.Runner);
+                RunSimJournal("coupling", "열 커플링", journal, sim, settings.Runner, FollowCouplings());
                 note = File.ReadAllText(At("coupling.ok"), Encoding.UTF8);
                 found = Coupling.Read(At("coupling.tsv"));
+                // The states of the list are final only now.
+                foreach (Coupling c in found)
+                    TellCoupling(c, null);
             }
             catch
             {
@@ -85,6 +95,49 @@ namespace AssyIdealizer
                 if (found[i].Made)
                     File.Move(At("coupling." + i + ".view"), FreshView(Path.Combine(folder, Path.GetFileName(Afm) + "." + found[i].Pair + ".view")));
             File.Move(At("coupling.tsv"), FreshView(Afm + ".couplings"));
+        }
+
+        void TellCoupling(Coupling c, Shape shape)
+        {
+            if (Live != null)
+                Live(new LiveEvent { Kind = "coupling", Part = c.Pair, Text = c.State, Problem = c.State == "실패", Coupling = c, Shape = shape });
+        }
+
+        /// <summary>Reads the live list of Coupling.py while NX works on it.</summary>
+        Action FollowCouplings()
+        {
+            if (Live == null)
+                return null;
+            var states = new Dictionary<string, string> { { "pick", "요소 고르는 중" }, { "make", "만드는 중" }, { "made", "생성" }, { "merged", "합침" }, { "failed", "실패" } };
+            var plan = new Dictionary<string, Coupling>();
+            int read = 0;
+            return () => {
+                string[] lines = ReadShared(At("coupling.live")).Split('\n');
+                for (; read < lines.Length; read++)
+                {
+                    string[] c = lines[read].TrimEnd('\r').Split('\t');
+                    if (c.Last() != ".")
+                        return; // NX is still writing it.
+                    Coupling coupling;
+                    if (c[0] == "plan" && c.Length == 10)
+                        plan[c[1]] = coupling = new Coupling { State = c[8] == "" ? "대기" : "제외", Pair = c[1], Name = "", Primary = c[2], Secondary = c[3], Value = c[4],
+                                                               Kind = c[5], Size = c[6], Count = c[7], Note = c[8] };
+                    else if (!plan.TryGetValue(c[1], out coupling) || !states.ContainsKey(c[0]))
+                        continue;
+                    else
+                    {
+                        coupling.State = states[c[0]];
+                        coupling.Note = c.Length > 3 ? c[2] : "";
+                        if (c[0] == "failed" && (skipped.Contains(coupling.Primary) || skipped.Contains(coupling.Secondary)))
+                            coupling.State = "제외";
+                    }
+                    Shape shape = null;
+                    if (c[0] == "made")
+                        try { shape = Shape.Read(At("coupling." + c[1] + ".live")); }
+                        catch (Exception) { } // Only the picture is missing.
+                    TellCoupling(coupling.Copy(), shape);
+                }
+            };
         }
 
         /// <summary>The joint list and the logs explain every value and every joint left out.</summary>

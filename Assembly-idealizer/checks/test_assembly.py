@@ -395,7 +395,10 @@ class AssemblyRun(unittest.TestCase):
 
     def test_couplings_on_the_real_contact_faces(self):
         scan = self.scan(self.BOND, '생성대상,낮음,TC002,plate,board,M3,2,0.52,구멍이 안 맞음,,"5,5,2",,bolt,', contacts=(self.CONTACT,))
-        run = self.run_exe(self.stack(), coupling=True, MOCK_SCAN=scan)
+        run = self.run_exe(self.stack(), '--live', coupling=True, MOCK_SCAN=scan)
+        live = [text.split('\t')[2:] for text in run.stdout.splitlines() if text.startswith('LIVE\tcoupling\t')]
+        self.assertEqual(live, [['TC001', '대기', '0'], ['TC002', '제외', '0'], ['TC001', '요소 고르는 중', '0'], ['TC001', '만드는 중', '0'],
+                                ['TC001', '생성', '36'], ['TC001', '생성', '0'], ['TC002', '제외', '0']], run.stdout + run.stderr)
         out = self.cad/'top_idealized_parts'
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn('열 커플링 1개 (볼트 0, 본딩 1), 제외 1개', run.stdout)
@@ -437,7 +440,8 @@ class AssemblyRun(unittest.TestCase):
         run = self.run_exe(self.stack(), coupling=True, MOCK_SCAN='fail')
         self.assertEqual((run.returncode, (out/'top_i.afm').is_file(), list(out.glob('*.sim'))), (2, True, []), run.stdout)
         self.assertIn('scan failed', run.stdout)
-        run = self.run_exe(self.cad/'top.prt', coupling=True, MOCK_SCAN=scan, MOCK_BC_FAIL='TC001', MOCK_NO_SOLUTION='1')
+        run = self.run_exe(self.cad/'top.prt', '--live', coupling=True, MOCK_SCAN=scan, MOCK_BC_FAIL='TC001', MOCK_NO_SOLUTION='1')
+        self.assertIn('LIVE\tcoupling\tTC001\t실패', run.stdout)
         self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개, 솔루션은 만들지 못함', run.stdout)
         self.part('plate.prt', nocoat=True, boxes=[[0, 0, 0, 30, 30, 2]])
         run = self.run_exe(self.cad/'top.prt', coupling=True, MOCK_SCAN=scan)

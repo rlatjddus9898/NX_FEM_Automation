@@ -114,7 +114,7 @@ namespace AssyIdealizer
                                         "[" + coupling.Pair + "] " + coupling.Primary + " / " + coupling.Secondary + "  (" + coupling.State + ")", "");
                 node.Checked = false;
                 node.Tag = coupling;
-                node.ToolTipText = About(coupling);
+                node.ToolTipText = coupling.About;
                 if (coupling.State == "실패")
                     node.ForeColor = Danger;
                 Place place;
@@ -124,12 +124,6 @@ namespace AssyIdealizer
             if (rest != null)
                 rest.Checked = false;
             made.Expand();
-        }
-
-        static string About(Coupling c)
-        {
-            string kind = c.Bond ? "본딩" : "볼트 " + c.Size + " x " + c.Count;
-            return c.Primary + " / " + c.Secondary + "\n" + kind + (c.Value == "" ? "" : ", " + c.Value + " W/K") + "\n" + c.Note;
         }
 
         void AddPacks(TreeNode parent, IEnumerable<Place> places, Func<Place, string> title)
@@ -257,7 +251,7 @@ namespace AssyIdealizer
                     view.Selected.Add(place);
             }
             if (couplings.Count > 0)
-                chosen.Text = couplings.Count == 1 ? About(couplings[0]) :
+                chosen.Text = couplings.Count == 1 ? couplings[0].About :
                               node.Text + "\n빨강은 Primary, 파랑은 Secondary 요소입니다. 체크한 커플링은 계속 보입니다.";
             else if (places.Count == 0)
                 chosen.Text = "부품을 누르면 강조합니다. 체크를 끄면 숨깁니다. 색은 FEM 메시에 넣은 CAD 색입니다.";

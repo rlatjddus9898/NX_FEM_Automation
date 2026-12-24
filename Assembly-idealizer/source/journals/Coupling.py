@@ -17,6 +17,7 @@ import NXOpen
 WORK = __WORK__
 HERE = os.path.join(WORK, 'coupling')
 sys.path.insert(0, HERE)
+import SimCommon  # noqa: E402
 from SimCommon import Job, line, load_journal, new_sim, open_afm, save, write  # noqa: E402
 
 job = Job(WORK, 'coupling')
@@ -25,14 +26,63 @@ at, stage = job.at, job.stage
 PRIMARY, SECONDARY = 0xe0402e, 0x1f6fd6
 
 
+HEAD = re.compile(r'\[(TC\d+)\] .+ <-> ')
+MERGED = re.compile(r'  \[(TC\d+)\] 는 \[(TC\d+)\]')
+WHY = re.compile(r'    \[(?:실패|건너뜀)\] (.+)')
+
+
+def tell(*cells):
+    """One line for the live list of the program: plan, pick, make, made, merged or failed, then the pair."""
+    with io.open(at('live'), 'a', encoding='utf-8') as file:
+        # The dot marks a complete line.
+        file.write('\t'.join([line(c) for c in cells] + ['.']) + '\n')
+
+
+def joint_list():
+    try:
+        with io.open(os.path.join(HERE, 'nx_bolt_scan_joints.csv'), encoding='utf-8-sig', newline='') as file:
+            return list(csv.DictReader(file))
+    except (OSError, ValueError):
+        return []
+
+
 def watch(module):
     """Records what the journal creates. Its own functions do the work."""
     members, made, broken = {}, {}, {}
+    names, seen, left = {}, [], set()
+    SimCommon.scan_stage[0] = stage
+
+    def follow(log):
+        """The journal logs every pair before it picks the elements."""
+        plain = log.w
+
+        def w(text=''):
+            plain(text)
+            head, into, why = HEAD.match('%s' % text), MERGED.match('%s' % text), WHY.match('%s' % text)
+            if head and head.group(1) in names:
+                seen.append(head.group(1))
+                stage('요소 고르기 %d/%d · %s' % (len(seen), max(len(seen), len(names)), names[seen[-1]]))
+                tell('pick', seen[-1])
+            elif into:
+                left.add(into.group(1))
+                tell('merged', into.group(1), into.group(2) + '에 합침')
+            elif why and seen and seen[-1] not in made:
+                left.add(seen[-1])
+                tell('failed', seen[-1], why.group(1))
+        log.w = w
     scan, collect, group, coupling = module.run_bolt_scan, module.collect_elements, module.create_group, module.create_coupling
 
     def run_bolt_scan(config, log):
         stage('볼트와 접촉면 찾기')
-        return scan(config, log)
+        done = scan(config, log)
+        for row in joint_list():
+            wanted = row['confidence'] != '낮음'
+            if wanted:
+                names[row['pair']] = '%s ↔ %s' % (line(row['primary']), line(row['secondary']))
+            tell('plan', row['pair'], row['primary'], row['secondary'], row['value'], row['kind'], row['size'], row['bolt_count'],
+                 '' if wanted else '신뢰도 낮음, ' + (row['why'] or '이유 없음'))
+        follow(log)
+        return done
 
     def collect_elements(*args):
         stage('2D 요소 읽기')
@@ -43,14 +93,21 @@ def watch(module):
         return group(part, name, label, elements, log, notes)
 
     def create_coupling(part, simulation, name, primary, secondary, *rest):
-        stage('커플링 만들기 %d/%d %s' % (len(made) + len(broken) + 1, wanted(), name))
         pair = name[1:name.index(']')]
+        # Merged pairs become one coupling, and a pair without elements gets none.
+        number = len(made) + len(broken) + 1
+        left.discard(pair)
+        stage('커플링 만들기 %d/%d · %s' % (number, max(number, len(names) - len(left - set(broken))), names.get(pair, name)))
+        tell('make', pair)
         try:
             result = coupling(part, simulation, name, primary, secondary, *rest)
         except Exception as ex:
             broken[pair] = line(ex)
+            tell('failed', pair, broken[pair])
             raise
         made[pair] = (name, rest[0], [members.get(module.named(g)) or [] for g in (primary, secondary)])
+        patch(os.path.join(WORK, 'coupling.%s.live' % pair), made[pair][2])
+        tell('made', pair)
         return result
 
     module.run_bolt_scan, module.collect_elements = run_bolt_scan, collect_elements
@@ -58,23 +115,12 @@ def watch(module):
     return made, broken
 
 
-def wanted():
-    """How many joints the scan found with enough confidence. For the progress bar."""
-    try:
-        with io.open(os.path.join(HERE, 'nx_bolt_scan_joints.csv'), encoding='utf-8-sig', newline='') as file:
-            return sum(row.get('confidence') != '낮음' for row in csv.DictReader(file))
-    except (OSError, ValueError):
-        return 0
-
-
 def read_log(path):
     """Why a pair has no coupling, and which pairs were merged."""
     reasons, merged, pair = {}, {}, ''
     with io.open(path, encoding='utf-8') as file:
         for text in file:
-            head = re.match(r'\[(TC\d+)\] .+ <-> ', text)
-            into = re.match(r'  \[(TC\d+)\] 는 \[(TC\d+)\]', text)
-            why = re.match(r'    \[(?:실패|건너뜀)\] (.+)', text)
+            head, into, why = HEAD.match(text), MERGED.match(text), WHY.match(text)
             if head:
                 pair = head.group(1)
             elif into:
@@ -146,7 +192,7 @@ def main():
     config = os.path.join(HERE, 'create_couplings.json')
     with io.open(config, encoding='utf-8') as file:
         values = json.load(file)
-    values.update(dry_run=False, run_scan=True, scan_path='', joints_path='', element_label_limit=1000000000)
+    values.update(dry_run=False, run_scan=True, scan_path=os.path.join(HERE, 'ScanSteps.py'), joints_path='', element_label_limit=1000000000)
     write(config, json.dumps(values, ensure_ascii=False, indent=1))
     os.environ['NX_THERMAL_LOG_DIR'] = HERE
     os.environ.pop('NX_THERMAL_INFORMATION', None)  # The log file is only written in the summary mode.

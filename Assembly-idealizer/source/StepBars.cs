@@ -13,7 +13,8 @@ namespace AssyIdealizer
         // NX does not report a percentage for these, only the stage it is in. Matched in this order.
         static readonly Tuple<string, int>[] AfmStages = Table("NX 시작", 2, "조립품 열기", 6, "새 Assembly FEM", 12, "CAD 조립품 연결", 20, "Map Existing", 35, "업데이트", 55,
                                                                "저장된 AFM 재열기", 88, "기존 FEM 확인", 90, "Thermal 확인", 95, "배치와 연결된 FEM", 60, "Assembly FEM 저장", 68);
-        static readonly Tuple<string, int>[] CouplingStages = Table("NX 시작", 2, "조립품과 AFM", 6, "SIM 만들기", 15, "볼트와 접촉면", 20, "2D 요소", 45, "커플링 만들기", 50, "결과 정리", 92, "SIM 저장", 96);
+        static readonly Tuple<string, int>[] CouplingStages = Table("NX 시작", 2, "조립품과 AFM", 5, "SIM 만들기", 10, "볼트와 접촉면", 14, "부품과 볼트", 15, "부품 면 읽기", 18, "볼트 축", 30,
+                                                                    "체결된 부품", 33, "맞닿은 면", 38, "2D 요소", 45, "요소 고르기", 50, "커플링 만들기", 65, "결과 정리", 92, "SIM 저장", 96);
         static readonly Color Accent = Color.FromArgb(0, 122, 112), Muted = Color.FromArgb(94, 110, 128), Danger = Color.FromArgb(178, 44, 44),
                               Track = Color.FromArgb(226, 233, 238), Ink = Color.FromArgb(24, 34, 48);
 
@@ -70,12 +71,14 @@ namespace AssyIdealizer
             // AFM 확인 opens the assembly again.
             if (overall == "AFM 확인")
                 percent = Math.Max(85, percent);
-            Match count = Regex.Match(stage, @"^커플링 만들기 (\d+)/(\d+)");
+            // "커플링 만들기 3/12 · A ↔ B" fills the part of the bar up to the next stage.
+            Match count = Regex.Match(stage, @"^\D+ (\d+)/(\d+)");
             if (step == 3 && count.Success)
             {
                 int n = Int32.Parse(count.Groups[1].Value), all = Math.Max(n, Int32.Parse(count.Groups[2].Value));
-                percent = 50 + 40 * (n - 1) / Math.Max(1, all);
-                text = n + " / " + all + "  ";
+                int next = CouplingStages.First(t => t.Item2 > percent).Item2;
+                percent += (next - percent) * (n - 1) / Math.Max(1, all);
+                text = (stage.StartsWith("커플링") ? "" : stage.StartsWith("요소") ? "요소 " : "면 ") + n + " / " + all + "  ";
             }
             // The number of parts grows while the idealization finds them, but a bar never goes back.
             percent = Math.Max(steps[step].Percent, Math.Min(99, percent));
