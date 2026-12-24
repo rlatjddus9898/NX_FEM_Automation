@@ -10,7 +10,7 @@ using System.Windows.Forms;
 namespace AssyIdealizer
 {
     /// <summary>
-    /// Software z-buffer view of the AFM. Camera, shading and mouse handling follow panel/source/View37.cs.
+    /// Software z-buffer view of the AFM. Camera and shading follow panel/source/View37.cs, the mouse follows NX.
     /// Added here: one matrix per placement, mesh colours, mesh lines, picking and an exploded view.
     /// </summary>
     class AfmView : Control
@@ -20,11 +20,12 @@ namespace AssyIdealizer
 
         readonly AfmModel model;
         readonly Font small = new Font("Malgun Gothic", 8.5f);
-        double middle, explode, yaw, elevation, zoom = 1, offsetX, offsetY, radius = 1;
+        double middle, explode, zoom = 1, offsetX, offsetY, radius = 1;
         readonly double[] center = new double[3];
+        /// <summary>AFM axes to the screen: rows are right, down and towards the viewer.</summary>
+        readonly double[][] turn = { new double[3], new double[3], new double[3] };
         bool moving, dragged;
         Point start;
-        MouseButtons button;
         float[] depth;
         int[] pixels, owners;
         int bufferWidth, bufferSamples;
@@ -51,19 +52,26 @@ namespace AssyIdealizer
             this.model = model;
             DoubleBuffered = ResizeRedraw = true;
             BackColor = Color.FromArgb(246, 249, 252);
-            Cursor = Cursors.Hand;
-            MouseDown += (o, e) => { Focus(); Capture = true; start = e.Location; button = e.Button; dragged = false; };
-            MouseCaptureChanged += (o, e) => { if (!Capture) { button = MouseButtons.None; moving = false; Invalidate(); } };
-            MouseMove += Drag;
-            MouseUp += (o, e) => { bool click = !dragged && e.Button == MouseButtons.Left; Capture = false; if (click) Picked(At(e.X, e.Y)); };
-            MouseWheel += (o, e) => {
-                double next = Math.Max(.05, Math.Min(150, zoom * Math.Pow(1.18, e.Delta / 120.0)));
-                offsetX += (e.X - Width * .5 - offsetX) * (1 - next / zoom);
-                offsetY += (e.Y - Height * .5 - offsetY) * (1 - next / zoom);
-                zoom = next;
-                Invalidate();
+            MouseDown += (o, e) => {
+                Focus();
+                Capture = true;
+                start = e.Location;
+                // A second button makes it a drag, not a click.
+                dragged = MouseButtons != MouseButtons.None && MouseButtons != e.Button;
             };
-            DoubleClick += (o, e) => Fit();
+            MouseCaptureChanged += (o, e) => { if (!Capture) Rest(); };
+            MouseMove += Drag;
+            MouseUp += (o, e) => {
+                bool click = !dragged && e.Button == MouseButtons.Left;
+                Capture = false;
+                Rest();
+                if (click)
+                    Picked(At(e.X, e.Y));
+            };
+            // Forward zooms in, the default since NX 10.
+            MouseWheel += (o, e) => Zoom(e.X, e.Y, Math.Pow(1.18, e.Delta / 120.0));
+            MouseDoubleClick += (o, e) => { if (e.Button == MouseButtons.Left) Fit(); };
+            KeyDown += (o, e) => { if (e.Control && e.KeyCode == Keys.F) Fit(); };
             Look(.505, .85);
         }
 
@@ -74,31 +82,73 @@ namespace AssyIdealizer
             base.Dispose(disposing);
         }
 
+        /// <summary>Back to the full quality after a drag.</summary>
+        void Rest()
+        {
+            if (moving)
+                Invalidate();
+            moving = false;
+        }
+
+        /// <summary>The point under the cursor stays where it is.</summary>
+        void Zoom(int x, int y, double factor)
+        {
+            double next = Math.Max(.05, Math.Min(150, zoom * factor));
+            offsetX += (x - Width * .5 - offsetX) * (1 - next / zoom);
+            offsetY += (y - Height * .5 - offsetY) * (1 - next / zoom);
+            zoom = next;
+            Invalidate();
+        }
+
+        /// <summary>Turns about a screen axis: 0 moves the front to the right, 1 moves it down.</summary>
+        void Turn(int row, double angle)
+        {
+            double c = Math.Cos(angle), s = Math.Sin(angle);
+            for (int i = 0; i < 3; i++)
+            {
+                double side = turn[row][i], front = turn[2][i];
+                turn[row][i] = c * side + s * front;
+                turn[2][i] = c * front - s * side;
+            }
+        }
+
+        /// <summary>
+        /// As in NX: middle rotates, Shift + middle or middle + right moves, Ctrl + middle or left + middle zooms.
+        /// </summary>
         void Drag(object sender, MouseEventArgs e)
         {
+            if ((e.Button & MouseButtons.Middle) == 0)
+            {
+                Rest(); // The button was released outside the window.
+                return;
+            }
             int dx = e.X - start.X, dy = e.Y - start.Y;
             // A few pixels of movement still count as a click.
-            if (button == MouseButtons.None || (!dragged && Math.Abs(dx) + Math.Abs(dy) < 4))
+            if (!moving && Math.Abs(dx) + Math.Abs(dy) < 4)
                 return;
             dragged = moving = true;
-            if (button == MouseButtons.Left)
-            {
-                yaw += dx * .009;
-                elevation += dy * .009;
-            }
-            else
+            if ((e.Button & MouseButtons.Right) != 0 || (ModifierKeys & Keys.Shift) != 0)
             {
                 offsetX += dx;
                 offsetY += dy;
+            }
+            else if ((e.Button & MouseButtons.Left) != 0 || (ModifierKeys & Keys.Control) != 0)
+                Zoom(Width / 2, Height / 2, Math.Exp(-dy * .006));
+            else
+            {
+                Turn(0, dx * .009);
+                Turn(1, dy * .009);
             }
             start = e.Location;
             Invalidate();
         }
 
-        public void Look(double newYaw, double newElevation)
+        public void Look(double yaw, double elevation)
         {
-            yaw = newYaw;
-            elevation = newElevation;
+            double cy = Math.Cos(yaw), sy = Math.Sin(yaw), ce = Math.Cos(elevation), se = Math.Sin(elevation);
+            turn[0] = new[] { cy, sy, 0 };
+            turn[1] = new[] { se * sy, -se * cy, -ce };
+            turn[2] = new[] { ce * sy, -ce * cy, se };
             Fit();
         }
 
@@ -172,7 +222,7 @@ namespace AssyIdealizer
             return value << 16 | value << 8 | value;
         }
 
-        double cy, sy, ce, se, scale;
+        double scale;
 
         void DrawModel(Graphics g)
         {
@@ -208,11 +258,11 @@ namespace AssyIdealizer
                         y -= center[1];
                         z += (place.Center[2] - middle) * Explode - center[2];
                     }
-                    double a = sy * x - cy * y;
-                    t[column] = (cy * x + sy * y) * s + (column == 3 ? ox : 0);
-                    t[4 + column] = (se * a - ce * z) * s + (column == 3 ? oy : 0);
-                    t[8 + column] = (ce * a + se * z) * s;
+                    for (int row = 0; row < 3; row++)
+                        t[4 * row + column] = (turn[row][0] * x + turn[row][1] * y + turn[row][2] * z) * s;
                 }
+                t[3] += ox;
+                t[7] += oy;
                 bool pale = Selected.Count > 0 && !Selected.Contains(place);
                 // A selected part stays visible inside a closed box.
                 if (Selected.Count > 0 && !pale)
@@ -282,8 +332,9 @@ namespace AssyIdealizer
             if (z == Blank)
                 return Paper;
             int id = owners[i];
+            // A step in depth. A steep flat face changes evenly from pixel to pixel and is no outline.
             if (i >= w && i < depth.Length - w &&
-                (z - depth[i - 1] > 3 || z - depth[i + 1] > 3 || z - depth[i - w] > 3 || z - depth[i + w] > 3 || id != owners[i + 1] || id != owners[i + w]))
+                (z - depth[i - 1] + (z - depth[i + 1]) > 3 || z - depth[i - w] + (z - depth[i + w]) > 3 || id != owners[i + 1] || id != owners[i + w]))
                 return Selected.Count > 0 && !Selected.Contains(model.Places[id]) ? 0xb4bec8 : Outline;
             return pixels[i];
         }
@@ -328,17 +379,13 @@ namespace AssyIdealizer
             if (Width < 10 || Height < 10)
                 return;
             Graphics g = e.Graphics;
-            cy = Math.Cos(yaw);
-            sy = Math.Sin(yaw);
-            ce = Math.Cos(elevation);
-            se = Math.Sin(elevation);
             scale = .465 * Math.Min(Width, Height * 1.14) / radius * zoom;
             DrawModel(g);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Axis(g, cy, sy * se, Color.IndianRed, "X");
-            Axis(g, sy, -se * cy, Color.FromArgb(0, 122, 112), "Y");
-            Axis(g, 0, -ce, Color.FromArgb(38, 98, 186), "Z");
-            TextRenderer.DrawText(g, "왼쪽 드래그 회전, 오른쪽 드래그 이동, 휠 확대, 더블클릭 맞춤", small,
+            Axis(g, turn[0][0], turn[1][0], Color.IndianRed, "X");
+            Axis(g, turn[0][1], turn[1][1], Color.FromArgb(0, 122, 112), "Y");
+            Axis(g, turn[0][2], turn[1][2], Color.FromArgb(38, 98, 186), "Z");
+            TextRenderer.DrawText(g, "휠 누르고 드래그: 회전   |   Shift+휠 버튼: 이동   |   휠: 확대/축소   |   더블클릭: 맞춤", small,
                                   new Rectangle(90, Height - 28, Width - 100, 22), Color.FromArgb(94, 110, 128),
                                   TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
