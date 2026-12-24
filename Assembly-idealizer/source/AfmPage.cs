@@ -103,7 +103,25 @@ namespace AssyIdealizer
                 outside.Expand();
             }
             AddCouplings();
+            AddTimes();
             root.EnsureVisible();
+        }
+
+        /// <summary>How long the steps of the run took, as RunTimes wrote it.</summary>
+        void AddTimes()
+        {
+            string file = Path.Combine(model.Folder, AfmModel.FolderName, model.Afm + ".times");
+            if (!File.Exists(file))
+                return;
+            TreeNode top = null, step = null;
+            foreach (string line in File.ReadAllLines(file).Where(l => l.Trim() != ""))
+            {
+                TreeNode node = AddNode(top == null ? tree.Nodes : line.StartsWith(" ") && step != null ? step.Nodes : top.Nodes, (top == null ? "소요 시간  " : "") + line.Trim(), "");
+                node.Checked = false;
+                top = top ?? node;
+                if (node != top && !line.StartsWith(" "))
+                    step = node;
+            }
         }
 
         void AddCouplings()

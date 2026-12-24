@@ -119,7 +119,7 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual((run.returncode, self.saved('box_idealized_parts')), (0, {n[:-4] + '_i.prt' for n in kept}), run.stdout + run.stderr)
         # The assembly itself is not skipped for its name.
         run = self.run_exe(self.part('V3004_box.prt', solid=False, children=['fpga.prt', 'V-3305.prt']), fem=True)
-        self.assertEqual({p.name for p in (self.cad/'V3004_box_idealized_parts').glob('*.fem')}, {'fpga_i.fem'}, run.stdout + run.stderr)
+        self.assertEqual({p.name for p in (self.cad/'V3004_box_idealized_parts').glob('*.fem')}, {'fpga_i_fem1.fem'}, run.stdout + run.stderr)
         run = self.run_exe(self.part('all.prt', solid=False, children=children), '--exclude', 'V301, v3004')
         self.assertEqual(len(self.saved('all_idealized_parts')), len(children) - 2, run.stdout + run.stderr)
 
@@ -282,11 +282,11 @@ class AssemblyRun(unittest.TestCase):
         run = self.run_exe(top, fem=True)
         out = self.cad/'top_idealized_parts'
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)  # lost.prt
-        self.assertEqual({p.name for p in out.glob('*.fem')}, {'bracket_i.fem', '패널, A_i.fem', 'hidden_i.fem'}, run.stdout)
-        fem = json.loads((out/'bracket_i.fem').read_text(encoding='utf-8'))
+        self.assertEqual({p.name for p in out.glob('*.fem')}, {'bracket_i_fem1.fem', '패널, A_i_fem1.fem', 'hidden_i_fem1.fem'}, run.stdout)
+        fem = json.loads((out/'bracket_i_fem1.fem').read_text(encoding='utf-8'))
         self.assertEqual((fem['cad'], fem['mates'], fem['size']), (str(out/'bracket_i.prt'), 2, 25))
         placed = [Path(line.split('|')[1]).name for line in (out/'top_i.afm').read_text(encoding='utf-8').splitlines()]
-        self.assertEqual((placed.count('bracket_i.fem'), placed.count('패널, A_i.fem'), len(placed)), (3, 4, 7), run.stdout)
+        self.assertEqual((placed.count('bracket_i_fem1.fem'), placed.count('패널, A_i_fem1.fem'), len(placed)), (3, 4, 7), run.stdout)
         self.assertIn('FEM 2개, 배치 7개', run.stdout)
         self.assertEqual({p: p.read_bytes() for p in self.cad.glob('*.prt')}, before)
 
@@ -332,8 +332,8 @@ class AssemblyRun(unittest.TestCase):
             self.part(name + '.prt', **data)
         run = self.run_exe(self.part('top.prt', solid=False, children=[n + '.prt' for n in parts]), fem=True)
         out = self.cad/'top_idealized_parts'
-        self.assertEqual({p.name for p in out.glob('*.fem')}, {'good_i.fem', 'fine_i.fem', 'loose_i.fem'}, run.stdout + run.stderr)
-        self.assertEqual(json.loads((out/'fine_i.fem').read_text())['size'], 6.25)
+        self.assertEqual({p.name for p in out.glob('*.fem')}, {'good_i_fem1.fem', 'fine_i_fem1.fem', 'loose_i_fem1.fem'}, run.stdout + run.stderr)
+        self.assertEqual(json.loads((out/'fine_i_fem1.fem').read_text())['size'], 6.25)
         for text in ('mm PRT만', 'NX가 종료되었습니다', 'NX 906', '솔리드 접합 실패'):
             self.assertIn(text, run.stdout)
         # NX cannot open the crashing part in the assembly either. The FEMs stay, no AFM is left.
@@ -346,18 +346,18 @@ class AssemblyRun(unittest.TestCase):
         out = self.cad/'top_idealized_parts'
         self.assertEqual((run.returncode, len((out/'top_i.afm').read_text().splitlines())), (2, 1), run.stdout)
         self.assertIn('FEM이 없어 빠진 부품 1개', run.stdout)
-        self.assertEqual(json.loads((out/'good_i.fem').read_text())['size'], 4)
+        self.assertEqual(json.loads((out/'good_i_fem1.fem').read_text())['size'], 4)
 
     def test_afm_failure_keeps_fem(self):
         self.part('good.prt')
         run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt']), fem=True, MOCK_MAP_FAIL='1')
         out = self.cad/'top_idealized_parts'
-        self.assertEqual((run.returncode, (out/'good_i.fem').is_file(), list(out.glob('*.afm'))), (2, True, []))
+        self.assertEqual((run.returncode, (out/'good_i_fem1.fem').is_file(), list(out.glob('*.afm'))), (2, True, []))
         self.assertIn('map failed', run.stdout)
 
     def test_single_part_and_clean_exit(self):
         run = self.run_exe(self.part('one.prt'), fem=True)
-        self.assertEqual((run.returncode, (self.cad/'one_i.fem').is_file()), (0, True), run.stdout + run.stderr)
+        self.assertEqual((run.returncode, (self.cad/'one_i_fem1.fem').is_file()), (0, True), run.stdout + run.stderr)
         self.part('good.prt')
         run = self.run_exe(self.part('top.prt', solid=False, children=['good.prt', 'good.prt']), fem=True)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -378,7 +378,7 @@ class AssemblyRun(unittest.TestCase):
         (current[0].parent/'fem.stop').touch()  # The stop button writes this file.
         text = proc.communicate(timeout=30)[0]
         out = self.cad/'top_idealized_parts'
-        self.assertEqual((proc.returncode, [p.name for p in out.glob('*.fem')]), (2, ['first_i.fem']), text)
+        self.assertEqual((proc.returncode, [p.name for p in out.glob('*.fem')]), (2, ['first_i_fem1.fem']), text)
         self.assertIn('중지했습니다', text)
 
     def test_skip_parts_during_the_run(self):
@@ -409,9 +409,9 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual(self.saved(), {n + '_i.prt' for n in ('Mid, 1', 'slow', 'last', 'kept')})
         skip('Mid, 1', 'slow', 'last')
         text = proc.communicate(timeout=50)[0]
-        self.assertEqual((proc.returncode, {p.name for p in out.glob('*_i.*')}), (0, {'kept_i.prt', 'kept_i.fem', 'top_i.afm'}), text)
+        self.assertEqual((proc.returncode, {p.name for p in out.glob('*_i[._]*')}), (0, {'kept_i.prt', 'kept_i_fem1.fem', 'top_i.afm'}), text)
         self.assertIn('배치 2개', text)
-        self.assertEqual([p.name for p in out.rglob('*.view')], ['kept_i.fem.view'])
+        self.assertEqual([p.name for p in out.rglob('*.view')], ['kept_i_fem1.fem.view'])
         # The CAD files stay for the couplings, and the originals are as before.
         self.assertEqual({p.name for p in out.glob('*.prt')}, {n + '.prt' for n in names + ['top']} | {'kept_i.prt'})
         self.assertEqual({p: p.read_bytes() for p in self.cad.glob('*.prt')}, before)
@@ -467,16 +467,16 @@ class AssemblyRun(unittest.TestCase):
         out = self.cad/'top_idealized_parts'
         places, shapes = self.views()
         self.assertEqual([p[:6] for p in places], [
-            ['1', '0', 'sub', 'sub.prt', '', '하위 조립품'], ['2', '1', 'two', 'two.prt', 'two_i.fem', ''],
-            ['3', '1', 'none', 'none.prt', '', 'FEM 없음'], ['4', '0', 'board', 'board.prt', 'board_i.fem', '']], run.stdout)
+            ['1', '0', 'sub', 'sub.prt', '', '하위 조립품'], ['2', '1', 'two', 'two.prt', 'two_i_fem1.fem', ''],
+            ['3', '1', 'none', 'none.prt', '', 'FEM 없음'], ['4', '0', 'board', 'board.prt', 'board_i_fem1.fem', '']], run.stdout)
         # The nested placement is relative to the top assembly.
         self.assertEqual([float(v) for v in places[1][6:]], [0, -1, 0, 15, 1, 0, 0, 20, 0, 0, 1, 30])
         # Only the outer faces, 6 sides x 9 cells x 2. NX lists the FEM bodies in another order than the solids.
         self.assertEqual({k: sorted(v) for k, v in shapes.items()}, {
-            'two_i.fem.view': sorted([(self.rgb(36), 108, [0, 0, 0, 10, 20, 2]), (self.rgb(186), 108, [50, 0, 0, 55, 5, 5])]),
-            'board_i.fem.view': [(self.rgb(108), 108, [0, 0, 0, 30, 30, 1])]})
+            'two_i_fem1.fem.view': sorted([(self.rgb(36), 108, [0, 0, 0, 10, 20, 2]), (self.rgb(186), 108, [50, 0, 0, 55, 5, 5])]),
+            'board_i_fem1.fem.view': [(self.rgb(108), 108, [0, 0, 0, 30, 30, 1])]})
         # Another colour table in the FEM, the same colour on the mesh.
-        self.assertEqual(json.loads((out/'two_i.fem').read_text())['shown'], [186, 36])
+        self.assertEqual(json.loads((out/'two_i_fem1.fem').read_text())['shown'], [186, 36])
         self.assertEqual({line.split('|')[2] for line in (out/'top_i.afm').read_text().splitlines()}, {'ProtoElemColl'})
 
     def test_refused_colour_keeps_fem_and_afm(self):
@@ -520,7 +520,7 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn('볼트 커플링 1개, 제외 1개', run.stdout)
         # One null shell mesh per solid in the colour of the solid, 6 sides x 9 cells x 2.
-        fem = json.loads((out/'plate_i.fem').read_text(encoding='utf-8'))
+        fem = json.loads((out/'plate_i_fem1.fem').read_text(encoding='utf-8'))
         self.assertEqual((len(fem['coat']), fem['coats'], fem['shown']), (108, ['Surface_Coat_1|Null_Shell|1|36'], [36]))
         self.assertIn('요소 162개', run.stdout)
         sim = json.loads((out/'top_i_sim1.sim').read_text(encoding='utf-8'))
@@ -528,6 +528,8 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual((sim['afm'], sim['solution'], coupling['name'], coupling['value'], coupling['folder']),
                          (str(out/'top_i.afm'), 'Solution 1', '[TC][001][plate_2_board]', ['Total Conductance', ['1.305', 'ThermalConductance_Metric2']],
                           'Thermal Coupling'))
+        self.assertEqual(sim['groups'], ['[TC][001][plate_2_board]', '[TC][001][board_2_plate]'])
+        self.assertEqual([sim['elements'][g] for g in sim['groups']], coupling['sides'])
         # Both sides lie around the bolt, and not those of the second plate.
         for side in coupling['sides']:
             points = [p for e in side for p in e]
@@ -540,8 +542,8 @@ class AssemblyRun(unittest.TestCase):
         runs, = (self.base/'home').glob('AssyIdealizer/runs/*/coupling')
         self.assertEqual((runs/'nx_create_couplings.py').read_bytes(), (HERE.parent.parent/'Thermo-coupling'/'journal'/'nx_create_couplings.py').read_bytes())
         # Materials still find only the solid collector.
-        run, fem = self.materials('board_i.fem=PCB:1900:1100:20')
-        self.assertEqual((run.returncode, fem('board_i.fem')['used']), (0, 'PCB'), run.stdout + run.stderr)
+        run, fem = self.materials('board_i_fem1.fem=PCB:1900:1100:20')
+        self.assertEqual((run.returncode, fem('board_i_fem1.fem')['used']), (0, 'PCB'), run.stdout + run.stderr)
 
     def contacts(self, *items, out='top_idealized_parts', **env):
         out = self.cad/out
@@ -549,6 +551,40 @@ class AssemblyRun(unittest.TestCase):
                              capture_output=True, text=True, timeout=60)
         rows = [line.split('\t') for line in (out/'afm_view'/'top_i.afm.couplings').read_text(encoding='utf-8').splitlines()]
         return run, json.loads((out/'top_i_sim1.sim').read_text(encoding='utf-8')), rows
+
+    def test_no_two_files_share_a_base_name(self):
+        """NX crashed on saving FPGA_i.fem together with FPGA_i.prt. The top assembly has solids of its own here."""
+        self.stack()
+        self.part('own.prt', children=['plate.prt', 'board.prt'])
+        run = self.run_exe(self.cad/'own.prt', coupling=True, MOCK_SCAN=self.scan(self.BOND, contacts=(self.CONTACT,)))
+        out = self.cad/'own_idealized_parts'
+        files = [p.stem.casefold() for p in out.iterdir() if p.suffix in ('.prt', '.fem', '.afm', '.sim')]
+        self.assertEqual(len(files), len(set(files)), sorted(files))
+        self.assertTrue((out/'own_i_assyfem1_sim1.sim').is_file(), run.stdout + run.stderr)
+        run = subprocess.run(['mono', str(EXE), '--contacts', str(out), '--nx', str(self.nx), 'plate|board::Perfect contact::'], env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_only_the_coat_is_read_with_the_same_result(self):
+        scan = self.scan(self.BOLT, contacts=(self.CONTACT,))
+        found = []
+        for number, env in enumerate(({}, {'MOCK_LABELS': '40'}, {'MOCK_NO_SHELLS': '1'})):
+            self.env['XDG_DATA_HOME'] = str(self.base/('home%d' % number))
+            (self.base/('out%d' % number)).mkdir()
+            run = self.run_exe(self.stack(), '--out', str(self.base/('out%d' % number)), coupling=True, MOCK_SCAN=scan, **env)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            out, = [p.parent for p in (self.base/('out%d' % number)).rglob('*_sim1.sim')]
+            finds, = (self.base/('home%d' % number)).glob('AssyIdealizer/runs/*/finds.txt')
+            sim = json.loads((out/'top_i_sim1.sim').read_text(encoding='utf-8'))
+            found.append((sim['couplings'], (out/'afm_view'/'top_i.afm.TC001.view').read_bytes(), len(finds.read_text().splitlines())))
+            self.assertEqual('요소를 모두 읽은 FEM' in run.stdout, number > 0, run.stdout)
+            self.assertRegex(run.stdout, r'시간\t소요 시간 .*\(.*\d초')
+            self.assertEqual((out/'afm_view'/'plate_i_fem1.fem.shells').exists(), number < 2)
+            self.assertIn('FEM 생성', (out/'afm_view'/'top_i.afm.times').read_text(encoding='utf-8'))
+        # The number of placed FEMs times 108 triangles, instead of all labels and 500 misses each.
+        self.assertEqual(found[0][:2], found[1][:2])
+        self.assertEqual(found[0][:2], found[2][:2])
+        self.assertEqual(found[0][2] % 108, 0)
+        self.assertLess(found[0][2]*5, found[2][2])
 
     def test_a_contact_without_bolts_waits_for_its_kind(self):
         # The scan offers 1.305 W/K, which must not get into the SIM.
@@ -647,15 +683,17 @@ class AssemblyRun(unittest.TestCase):
         temp.mkdir()
         log = 'libold.dll\n+++ Memory access violation\nntdll.dll+0x1\nlibcaesim.dll+0x2 save\nlibcae.dll\n'
         (temp/'user.syslog').write_text(log)
-        for crash, wanted, steps in (('', '정상으로 저장', 1), ('afm', 'AFM만 저장해도', 2), ('couplings', 'SIM의 열 커플링 때문에', 4), ('groups', 'SIM의 요소 그룹 때문에', 6),
-                                     ('solution', 'SIM의 솔루션 때문에', 7), ('always', '모두 뺀 SIM도', 7)):
+        for crash, wanted, code in (('', '정상으로 저장', 'OO'), ('as', 'Save As에서만', 'OX'), ('file', '함께 저장되는 top.prt 파일', 'XOX'),
+                                    ('afm', 'FEM 하나(', 'XXOO'), ('name', '이름이 같아서', 'XXXOOO'), ('ideal', '_i.prt만 저장해도', 'XXXOXX'), ('fem', '만 저장해도 NX가 꺼집니다. FEM 내용', 'XXXXOX'),
+                                    ('couplings', 'SIM의 열 커플링 때문에', 'XOOOO'), ('groups', 'SIM의 요소 그룹 때문에', 'XOOOXXO'),
+                                    ('solution', 'SIM의 솔루션 때문에', 'XOOOXXXO'), ('always', '모두 뺀 SIM도', 'XOOOXXXX')):
             run = subprocess.run(['mono', str(EXE), '--test-save', str(out), '--nx', str(self.nx)], env=dict(self.env, MOCK_SAVE_CRASH=crash, TMPDIR=str(temp)),
                                  capture_output=True, text=True, timeout=60)
             self.assertIn(wanted, run.stdout, run.stderr)
-            self.assertIn('진단 코드 ' + {1: 'O', 2: 'XX'}.get(steps, 'XOO' + 'X'*(steps - 4) + 'O'*(crash != 'always') + 'X'*(crash == 'always')) + ', 최근 NX libcaesim+libcae', run.stdout)
-            self.assertEqual('작업 파트만 저장' in run.stdout, steps > 2)
+            self.assertIn('진단 코드 ' + code + ', 최근 NX libcaesim+libcae', run.stdout)
+            self.assertEqual('작업 파트만 저장' in run.stdout, code != 'OO')
             report = (out/'save_test'/'result.txt').read_text(encoding='utf-8-sig')
-            self.assertEqual(len(re.findall(r'^\d\. ', report, re.M)), steps, report)
+            self.assertEqual(len(re.findall(r'^\d\. ', report, re.M)), len(code), report)
         self.assertEqual((out/'save_test'/'NX_user.syslog').read_text(), log)
         self.assertEqual({p.name: p.read_bytes() for p in out.iterdir() if p.is_file()}, before)
         self.assertEqual(list((self.base/'home').glob('AssyIdealizer/runs/*/copies')), [])
@@ -726,7 +764,7 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
     def test_touching_solids_get_no_coat_between_them(self):
         self.part('two.prt', solids=2, boxes=[[0, 0, 0, 30, 30, 3], [0, 0, 3, 30, 30, 3]])
         run = self.run_exe(self.part('top.prt', solid=False, children=['two.prt']), coupling=True)
-        fem = json.loads((self.cad/'top_idealized_parts'/'two_i.fem').read_text(encoding='utf-8'))
+        fem = json.loads((self.cad/'top_idealized_parts'/'two_i_fem1.fem').read_text(encoding='utf-8'))
         self.assertEqual((run.returncode, len(fem['coat']), len(fem['coats'])), (0, 2*108 - 2*18, 2), run.stdout)
         self.assertFalse([t for t in fem['coat'] if t[2::3] == [3, 3, 3]])
         self.assertIn('찾지 못함', run.stdout)
@@ -754,7 +792,7 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         self.part('stuck.prt', stale=True, partial='stuck')
         self.part('fine.prt', updates=True)
         run = self.run_exe(self.part('top.prt', solid=False, children=['stale.prt', 'stuck.prt', 'fine.prt']), fem=True)
-        pending = {n: json.loads((self.cad/'top_idealized_parts'/(n + '_i.fem')).read_text(encoding='utf-8'))['pending'] for n in ('stale', 'stuck', 'fine')}
+        pending = {n: json.loads((self.cad/'top_idealized_parts'/(n + '_i_fem1.fem')).read_text(encoding='utf-8'))['pending'] for n in ('stale', 'stuck', 'fine')}
         self.assertEqual(pending, {'stale': False, 'stuck': True, 'fine': False}, run.stdout + run.stderr)
         self.assertEqual(run.stdout.count('_i.prt가 부분 로드됨'), 1)
         # An *_i.prt that NX updated while opening is saved before its FEM is made. The source stays as it was.
@@ -784,8 +822,8 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
     def test_heat_table_per_placement(self):
         self.run_exe(self.stack(), coupling=True)
         # Two placements of the same part with different heat. The first plate sits below the board, the second one is alone.
-        run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, '2000-2400'), ('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'),
-                             ('board', 'board_i.fem', 3, 1, ''))
+        run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 10, 1, '2000-2400'), ('plate #2', 'plate_i_fem1.fem', 6, 0, '0-1000, 4000-5000'),
+                             ('board', 'board_i_fem1.fem', 3, 1, ''))
         self.assertEqual((run.returncode, len(sim['loads'])), (0, 3), run.stdout + run.stderr)
         self.assertEqual([(load['box'], load['count']) for load in sim['loads']],
                          [([0, 0, 2, 30, 30, 2], 18), ([100, 0, 0, 130, 30, 0], 18), ([0, 0, 2, 30, 30, 2], 18)])
@@ -796,18 +834,18 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         self.assertEqual(list(sim['fields']), ['[Heatload][plate1][10[W]]', '[Heatload][plate2][6[W]]', '[Heatload][board1][3[W]]'])
         self.assertIn('바닥면을 가정함: plate2 -Z', run.stdout)
         # The next run updates the field and removes the others, over several periods and as steady values.
-        run, sim = self.heat(('plate #2', 'plate_i.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
+        run, sim = self.heat(('plate #2', 'plate_i_fem1.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
         self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'[Heatload][plate2][6[W]]': 1})
         self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 1000, 1001, 3999.9, 4000, 6000, 6001, 8999.9, 9000, 10000])
         # The points of one window, a gap of one second, and a window that ends with the period.
         for times, points in (('200-300', [(0, 0), (199.9, 0), (200, 100), (300, 100), (301, 0), (5000, 0)]),
                               ('10-11, 12-20', [(0, 0), (9.9, 0), (10, 100), (11, 100), (11.5, 0), (11.9, 0), (12, 100), (20, 100), (20.5, 0), (5000, 0)])):
-            run, sim = self.heat(('plate #1', 'plate_i.fem', 100, 0, times))
+            run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 100, 0, times))
             self.assertEqual(self.rows(sim)[3], points)
-        run, sim = self.heat(('plate #1', 'plate_i.fem', 100, 0, '4000-5000'), Cycles=2)
+        run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 100, 0, '4000-5000'), Cycles=2)
         self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 3999.9, 4000, 5000, 5001, 8999.9, 9000, 10000])
         for mode, power in (('average', 1.72), ('peak', 10)):
-            run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, '2000-2400'), Mode=mode)
+            run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 10, 1, '2000-2400'), Mode=mode)
             load, = sim['loads']
             self.assertAlmostEqual(float(load['value'][1][0])*load['count'], power)
             self.assertEqual((len(sim['groups']), sim['fields']), (1, {}))
@@ -815,7 +853,7 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
     def test_heat_keeps_couplings_and_restores_sim(self):
         scan = self.scan(self.BOLT, contacts=(self.CONTACT,))
         self.run_exe(self.stack(), coupling=True, MOCK_SCAN=scan)
-        good = ('plate #1', 'plate_i.fem', 10, 1, '2000-2400')
+        good = ('plate #1', 'plate_i_fem1.fem', 10, 1, '2000-2400')
         run, sim = self.heat(good)
         self.assertEqual((run.returncode, len(sim['couplings']), len(sim['loads'])), (0, 1, 1), run.stdout + run.stderr)
         for options, text in ((dict(MOCK_BC_FAIL='Heatload'), 'BC refused'), (dict(MOCK_HEAT_NAME='Watts'), 'Distribution, Watts')):
@@ -827,7 +865,7 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
             run, after = self.heat(good[:4] + (times,))
             self.assertEqual((run.returncode, after), (1, sim), times)
             self.assertIn('구간', run.stderr)
-        run, after = self.heat(('gone', 'plate_i.fem', 1, 0, ''))
+        run, after = self.heat(('gone', 'plate_i_fem1.fem', 1, 0, ''))
         self.assertIn('찾지 못했습니다. gone', run.stderr)
 
     def test_heat_on_the_bottom_that_sits_on_the_pcb(self):
@@ -842,7 +880,7 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
               [c, -s, 0, 60, s, c, 0, 60, 0, 0, 1, 12.5],   # turned by 45 degrees, 0.5 mm above the PCB
               [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 16]]
         self.run_exe(self.part('top.prt', solid=False, children=['MAIN_PCB.prt', 'FPGA.prt', 'FPGA.prt', 'U1.prt', 'LID.prt'], at=at), coupling=True)
-        sources = [('FPGA #1', 'FPGA_i.fem', 10, 0, '200-300'), ('FPGA #2', 'FPGA_i.fem', 0.5, 0, '200-300'), ('U1', 'U1_i.fem', 2, 0, '')]
+        sources = [('FPGA #1', 'FPGA_i_fem1.fem', 10, 0, '200-300'), ('FPGA #2', 'FPGA_i_fem1.fem', 0.5, 0, '200-300'), ('U1', 'U1_i_fem1.fem', 2, 0, '')]
         run, sim = self.heat(*sources)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual([load['name'] for load in sim['loads']], ['[Heatload][FPGA1][10[W]]', '[Heatload][FPGA2][0.5[W]]', '[Heatload][U1][2[W]]'])
@@ -853,14 +891,14 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         sim['loads'].append(dict(sim['loads'][0], name='[Heatload][FPGA9][1[W]]'))
         sim['fields']['[Heatload][FPGA9][1[W]]'] = dict(sim['fields']['[Heatload][FPGA1][10[W]]'])
         path.write_text(json.dumps(sim), encoding='utf-8')
-        run, sim = self.heat(('FPGA #1', 'FPGA_i.fem', 12, 0, '200-300', '+Z'))
+        run, sim = self.heat(('FPGA #1', 'FPGA_i_fem1.fem', 12, 0, '200-300', '+Z'))
         self.assertEqual([load['name'] for load in sim['loads']], ['[Heatload][FPGA9][1[W]]', '[Heatload][FPGA1][12[W]]'], run.stderr)
         self.assertEqual(sorted(sim['fields']), ['[Heatload][FPGA1][12[W]]', '[Heatload][FPGA9][1[W]]'])
         self.assertEqual((sim['loads'][1]['box'][2::3], sim['groups']), ([16, 16], ['[Heatload][FPGA1][12[W]] Bottom']))
 
     def test_heat_needs_null_shells(self):
         self.run_exe(self.stack(), fem=True)
-        run, sim = self.heat(('plate #1', 'plate_i.fem', 10, 1, ''))
+        run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 10, 1, ''))
         self.assertEqual((run.returncode, sim), (1, []))
         self.assertIn('Null Shell', run.stderr)
 
@@ -878,27 +916,27 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
 
     def test_material_per_fem_and_change(self):
         self.fems(board={}, housing={}, other={})
-        run, fem = self.materials('board_i.fem=PCB:1900:1100:20.5', 'housing_i.fem=Aluminium:2700:896:167')
+        run, fem = self.materials('board_i_fem1.fem=PCB:1900:1100:20.5', 'housing_i_fem1.fem=Aluminium:2700:896:167')
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(fem('board_i.fem')['used'], 'PCB')
-        self.assertEqual([round(v, 6) for v in fem('board_i.fem')['materials'][0]['values']], [1900, 1100, 20.5])
-        self.assertEqual((fem('housing_i.fem')['used'], fem('other_i.fem')['materials']), ('Aluminium', []))
+        self.assertEqual(fem('board_i_fem1.fem')['used'], 'PCB')
+        self.assertEqual([round(v, 6) for v in fem('board_i_fem1.fem')['materials'][0]['values']], [1900, 1100, 20.5])
+        self.assertEqual((fem('housing_i_fem1.fem')['used'], fem('other_i_fem1.fem')['materials']), ('Aluminium', []))
         # New values never edit a material that may be in use. They get a new name.
-        run, fem = self.materials('board_i.fem=PCB:1850:1000:15')
-        self.assertEqual((run.returncode, fem('board_i.fem')['used'], len(fem('board_i.fem')['materials'])), (0, 'PCB_02', 2), run.stdout)
+        run, fem = self.materials('board_i_fem1.fem=PCB:1850:1000:15')
+        self.assertEqual((run.returncode, fem('board_i_fem1.fem')['used'], len(fem('board_i_fem1.fem')['materials'])), (0, 'PCB_02', 2), run.stdout)
 
     def test_failed_material_restores_fem(self):
         self.fems(bad=dict(lostmaterial=True), good={})
         out = self.cad/'top_idealized_parts'
-        before = (out/'bad_i.fem').read_bytes()
-        run, fem = self.materials('bad_i.fem=PCB:1900:1100:20', 'good_i.fem=PCB:1900:1100:20')
-        self.assertEqual((run.returncode, (out/'bad_i.fem').read_bytes() == before, fem('good_i.fem')['used']), (2, True, 'PCB'), run.stdout)
+        before = (out/'bad_i_fem1.fem').read_bytes()
+        run, fem = self.materials('bad_i_fem1.fem=PCB:1900:1100:20', 'good_i_fem1.fem=PCB:1900:1100:20')
+        self.assertEqual((run.returncode, (out/'bad_i_fem1.fem').read_bytes() == before, fem('good_i_fem1.fem')['used']), (2, True, 'PCB'), run.stdout)
         self.assertIn('재료가 없습니다', run.stdout)
 
     def test_material_needs_every_value(self):
         self.fems(board={})
-        run, fem = self.materials('board_i.fem=PCB:0:1100:20')
-        self.assertEqual((run.returncode, fem('board_i.fem')['materials']), (1, []))
+        run, fem = self.materials('board_i_fem1.fem=PCB:0:1100:20')
+        self.assertEqual((run.returncode, fem('board_i_fem1.fem')['materials']), (1, []))
         self.assertIn('PCB의 밀도', run.stderr)
 
 

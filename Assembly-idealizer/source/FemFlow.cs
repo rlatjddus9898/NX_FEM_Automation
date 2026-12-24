@@ -87,21 +87,33 @@ namespace AssyIdealizer
             }
         }
 
-        static string Published(string ideal)
+        /// <summary>
+        /// The name that NX proposes, FPGA_i_fem1.fem. Never FPGA_i.fem: a FEM is open together with its FPGA_i.prt, and NX crashed on
+        /// saving two files of the same base name.
+        /// </summary>
+        static string FemName(string ideal)
         {
-            string stem = Path.Combine(Path.GetDirectoryName(ideal), Path.GetFileNameWithoutExtension(ideal));
-            string file = stem + ".fem";
-            for (int n = 2; File.Exists(file); n++)
-                file = stem + "_" + n.ToString("00") + ".fem";
-            return file;
+            return NewFile(Path.GetDirectoryName(ideal), Path.GetFileNameWithoutExtension(ideal) + "_fem", ".fem");
+        }
+
+        /// <summary>The PRT of the whole assembly, top.prt for top_i.afm.</summary>
+        internal static string MasterOf(string folder, string afm)
+        {
+            return Path.Combine(folder, Regex.Replace(Path.GetFileNameWithoutExtension(afm), @"_i(_assyfem\d+)?$", "", RegexOptions.IgnoreCase) + ".prt");
+        }
+
+        /// <summary>FPGA for FPGA_i.prt, FPGA_i_fem1.fem and the FPGA_i.fem of older versions.</summary>
+        internal static string PartStem(string file)
+        {
+            return Regex.Replace(Path.GetFileNameWithoutExtension(file), @"_i(_fem\d+)?$", "", RegexOptions.IgnoreCase);
         }
 
         void MakeFems(string input, Settings settings)
         {
             var parts = Parts.Where(p => p.Saved).ToList();
-            // NX must not have a new FEM and its PRT open under the same base name.
-            // As in Panel, NX saves under another name and the finished file is renamed.
-            var staged = parts.Select((p, i) => At((i + 1).ToString("0000") + "_" + Path.GetFileNameWithoutExtension(p.Output) + "_thermal.fem")).ToList();
+            // NX saves under the final name. The finished file is only moved, never renamed.
+            var targets = parts.Select(p => FemName(p.Output)).ToList();
+            var staged = targets.Select(t => At(Path.GetFileName(t))).ToList();
             var setup = new[] { settings.ElementSize.ToString("R", CultureInfo.InvariantCulture), Path.GetDirectoryName(parts[0].Output),
                                 Path.GetDirectoryName(input) };
             RunBatch("fem", "FEM", settings.Runner, setup, parts.Select((p, i) => p.Output + "\t" + staged[i] + "\t" + (settings.MakeAfm && settings.MakeCoupling ? "COAT" : "") + "\t" + Path.GetFileName(p.Source)).ToArray(), (index, c) => {
@@ -116,12 +128,12 @@ namespace AssyIdealizer
                     part.FemError = c[5];
                     return;
                 }
-                string target = Published(part.Output);
+                string target = targets[index];
                 File.Move(staged[index], target);
                 part.Fem = target;
-                string view = staged[index] + ".view";
-                if (File.Exists(view))
-                    File.Move(view, FreshView(target + ".view"));
+                foreach (string kind in new[] { ".view", ".shells" })
+                    if (File.Exists(staged[index] + kind))
+                        File.Move(staged[index] + kind, FreshView(target + kind));
                 double size = Double.Parse(c[2], CultureInfo.InvariantCulture);
                 part.FemInfo = "TET " + size.ToString("0.##") + " mm, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개" + (c[5] == "" ? "" : ", " + c[5]);
             }, (index, c) => TellFem(parts[index], staged[index] + ".view", c));
@@ -260,6 +272,9 @@ namespace AssyIdealizer
 
             string master = Path.Combine(folder, Path.GetFileName(input));
             string leafName = Path.GetFileNameWithoutExtension(input) + "_i.afm";
+            // An assembly with solids of its own has an _i.prt as well. NX crashes on saving two files of the same base name.
+            if (File.Exists(Path.Combine(folder, Path.ChangeExtension(leafName, ".prt"))))
+                leafName = Path.GetFileNameWithoutExtension(input) + "_i_assyfem1.afm";
             string staged = At(leafName), target = Path.Combine(folder, leafName);
             string without = "";
             try { AfmStep("afm", master, staged, master, map, settings); }

@@ -79,10 +79,17 @@ class Occurrence(Thing):
         for x, y, z, dx, dy, dz in json.loads(Path(data['cad']).read_text(encoding='utf-8')).get('boxes', [[0, 0, 0, 300, 400, 0]]):
             corner = lambda i: move((x + dx*(i & 1), y + dy*(i >> 1 & 1), z + dz*(i >> 2)))
             self.elements += [element('Tet', [corner(i) for i in t], solid) for t in ((0, 1, 2, 4), (3, 1, 2, 7), (5, 1, 4, 7), (6, 2, 4, 7), (1, 2, 4, 7))]
+        # The coat follows the solid elements, of which only a few exist here. MOCK_LABELS: the assembly has its own labels.
+        self.elements += [None]*(data.get('tets', 0) - len(self.elements) + int(os.environ.get('MOCK_LABELS', 0)))
         self.elements += [element('Tri', [move(t[i:i + 3]) for i in (0, 3, 6)], coat) for t in data['coat']]
 
     def Find(self, name):
-        return self.elements[int(name[8:-1]) - 1]
+        with open(journal.parent/'finds.txt', 'a') as file:
+            file.write(name + '\n')
+        found = self.elements[int(name[8:-1]) - 1]
+        if found is None:
+            raise RuntimeError('no object found')
+        return found
 
 
 class Groups(list):
@@ -221,11 +228,17 @@ class Sim(Thing):
         assert kind == 'FEModelOccurrence'
         return self.afm.items[int(number) - 1]
 
+    def SaveAs(self, path):
+        assert Path(path).parent == Path(self.FullPath).parent
+        if os.environ.get('MOCK_SAVE_CRASH') == 'as':
+            sys.stdout.flush()
+            os._exit(3)
+
     def Save(self, components, close):
         assert close == 'no' and (components == 'no' or journal.name == 'SaveTest.py')
         # MOCK_SAVE_CRASH: NX dies on saving everything while the SIM has this kind.
         kinds = dict(couplings=self.Simulation.objects, loads=self.Simulation.Loads, groups=self.CaeGroups, solution=self.Simulation.Solutions, always=[1])
-        if components == 'all' and (kinds.get(os.environ.get('MOCK_SAVE_CRASH')) or os.environ.get('MOCK_SAVE_CRASH') == 'afm'):
+        if components == 'all' and (kinds.get(os.environ.get('MOCK_SAVE_CRASH')) or os.environ.get('MOCK_SAVE_CRASH') in ('afm', 'file', 'name', 'ideal', 'fem')):
             sys.stdout.flush()
             os._exit(3)
         Path(self.FullPath).write_text(json.dumps(dict(afm=self.afm.FullPath, solution=self.Simulation.ActiveSolution and self.Simulation.ActiveSolution.Name,
@@ -243,6 +256,8 @@ class Parts(list):
             data = json.loads(Path(path).read_text(encoding='utf-8'))
             if journal.name == 'SaveTest.py':
                 self.append(Thing(FullPath=str(Path(path).parent/'top.prt')))
+                self[-1].IsModified = True
+                self[-1].Save = lambda components, close: os._exit(3) if os.environ.get('MOCK_SAVE_CRASH') == 'file' else None
                 self.OpenBaseDisplay(str(Path(path).with_name(Path(data['afm']).name)))
                 data['afm'] = self.BaseWork.FullPath
             part = Sim(path)
@@ -261,8 +276,17 @@ class Parts(list):
             assert self or journal.name == 'SaveTest.py', 'the assembly is opened before its AFM'
             rows = [text.split('|') for text in Path(path).read_text(encoding='utf-8').splitlines()]
             part.items = [Occurrence(row[1], [float(v) for v in row[3].split(',')]) for row in rows]
-            part.Save = lambda components, close: os._exit(3) if os.environ.get('MOCK_SAVE_CRASH') == 'afm' else None
+            part.Save = lambda components, close: os._exit(3) if os.environ.get('MOCK_SAVE_CRASH') in ('afm', 'name', 'ideal', 'fem') else None
             part.GetSolverAndAnalysisType = lambda: ('NX SPACE SYSTEMS THERMAL', 'Thermal')
+        elif journal.name == 'SaveTest.py':
+            # name: a FEM and its _i.prt have the same base name. ideal: the _i.prt cannot be saved. fem: the FEM itself.
+            def save_as(target): part.FullPath = target
+
+            def save_one(components, close):
+                crash, fem, every = os.environ.get('MOCK_SAVE_CRASH'), path.endswith('.fem'), components == 'all'
+                if crash == 'fem' and fem or crash == 'ideal' and (every or not fem) or crash == 'name' and fem and every and part.FullPath == path:
+                    os._exit(3)
+            part.Save, part.SaveAs = save_one, save_as
         self.append(part)
         self.BaseWork = part
         return part, None
@@ -287,6 +311,7 @@ false = {'FalseValue': 'no'}
 nx = sys.modules['NXOpen'] = types.ModuleType('NXOpen')
 nx.Session = NS(GetSession=lambda: session, MarkVisibility=NS(Visible=1, Invisible=2))
 nx.BasePart = NS(Units=NS(Millimeters='mm'), SaveComponents=NS(TrueValue='all', **false), CloseAfterSave=NS(**false))
+nx.NXException = RuntimeError
 nx.LoadOptions = NS(LoadMethod=NS(SearchDirectories=1), LoadComponents=NS(All=1), LoadOption=NS(FullyLoad=1))
 nx.CAE = sys.modules['NXOpen.CAE'] = types.ModuleType('NXOpen.CAE')
 nx.CAE.SimSimulation = NS(AxisymAbstractionType=NS(NotSet='NotSet'))

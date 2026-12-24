@@ -22,7 +22,7 @@ namespace AssyIdealizer
             folder = Path.GetFullPath(folder);
             AfmModel model = AfmModel.Read(folder);
             string stem = Path.GetFileNameWithoutExtension(model.Afm), afm = Path.Combine(folder, model.Afm);
-            string master = Path.Combine(folder, stem.Substring(0, stem.Length - 2) + ".prt"); // <assembly>_i.afm
+            string master = MasterOf(folder, model.Afm);
             foreach (string file in new[] { afm, master })
                 if (!File.Exists(file))
                     throw new Exception("파일이 없습니다. " + file);

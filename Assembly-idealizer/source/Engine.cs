@@ -274,6 +274,10 @@ namespace AssyIdealizer
             {
                 CloseSkips();
                 KeepReasons();
+                File.WriteAllText(At("times.txt"), Times.ToString().Replace("\n", "\r\n"), Utf);
+                // The page of the result shows it, also later.
+                if (Afm != "")
+                    File.Copy(At("times.txt"), FreshView(Afm + ".times"));
             }
         }
 
@@ -358,6 +362,7 @@ namespace AssyIdealizer
             {
                 process.OutputDataReceived += collect;
                 process.ErrorDataReceived += collect;
+                Times.Start();
                 process.Start();
                 process.BeginOutputReadLine();
                 process.BeginErrorReadLine();
@@ -365,14 +370,20 @@ namespace AssyIdealizer
                     Report(read());
                 process.WaitForExit();
                 Report(read());
+                Times.Pause();
                 text.AppendLine("exit " + process.ExitCode);
             }
             File.AppendAllText(Path.Combine(WorkDir, "nx_runner.log"), text.ToString(), Utf);
             return text.ToString();
         }
 
+        /// <summary>How long every step of this run took.</summary>
+        internal readonly RunTimes Times = new RunTimes();
+
         void Report(Progress state)
         {
+            if (state != null)
+                Times.Now(state);
             if (state != null && Update != null)
                 Update(state);
         }

@@ -117,6 +117,9 @@ namespace AssyIdealizer
             foreach (string state in new[] { "합침", "제외", "미생성" })
                 if (found.Any(c => c.Shown == state))
                     SimInfo += ", " + state + " " + found.Count(c => c.Shown == state) + "개";
+            string slow = ReadShared(At("coupling.slow"));
+            if (slow != "")
+                SimInfo += ", 요소를 모두 읽은 FEM " + slow.Split('\n').Length + "개";
             if (found.Count == 0)
                 SimInfo += ", 볼트로 체결되거나 맞닿은 부품을 찾지 못함";
             if (note != "")

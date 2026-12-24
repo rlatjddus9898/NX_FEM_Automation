@@ -406,12 +406,13 @@ namespace NXOpen.CAE
         {
             return Stored ?? BaseFEModel.MeshManager.Coats.SelectMany(m => m.Shells).Select(e => e.Nodes.SelectMany(n => new[] { n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z }).ToArray()).ToArray();
         }
+        public int CoatCount { get { return ((System.Collections.ICollection)CoatData()).Count; } }
         public void SetFemAsWork() { }
         public PartSaveStatus Save(SaveComponents c, CloseAfterSave a)
         {
             Sim.Need(Size > 0 && Sim.Builders == 0 && PolygonGeometryMgr.High, "unfinished FEM");
             File.WriteAllText(FullPath, new JavaScriptSerializer().Serialize(new { cad = AssociatedCadPart.FullPath, pending = !Finalized ? false : Stored == null && Sim.Get(Data, "stale", false), size = Size, mates = BaseFEModel.MeshControls.Mates.Count,
-                coat = CoatData(), coats = BaseFEModel.MeshManager.Coats.Select(m => m.Name + "|" + ((MeshCollector)m.MeshCollector).Name + "|" + ((MeshCollector)m.MeshCollector).ThinShell.Kind + "|" + m.Shown.Value).ToArray(),
+                tets = 162 * Bodies.Count, coat = CoatData(), coats = BaseFEModel.MeshManager.Coats.Select(m => m.Name + "|" + ((MeshCollector)m.MeshCollector).Name + "|" + ((MeshCollector)m.MeshCollector).ThinShell.Kind + "|" + m.Shown.Value).ToArray(),
                 used = BaseFEModel.MeshManager.Used, shown = BaseFEModel.MeshManager.Meshes.Select(m => m.Shown.Value).ToArray(), lost = Sim.Get(Data, "lostmaterial", false),
                 materials = MaterialManager.PhysicalMaterials.Items.Select(m => new { name = m.Name, values = m.Table.Values.Values.Select(v => v.Value * v.Units.Factor).ToArray() }).ToArray() }));
             return null;
@@ -481,6 +482,7 @@ namespace NXOpen.CAE
     }
     public class FEModel
     {
+        public FEElementLabelMap FeelementLabelMap { get { return new FEElementLabelMap(); } }
         public MeshManager MeshManager = new MeshManager();
         public MeshControlCollection MeshControls = new MeshControlCollection();
         public bool Waiting;
@@ -688,9 +690,18 @@ namespace NXOpen.CAE
                     list.Add(new FEElement { Label = list.Count + 1, Nodes = tet.ToArray(), Mesh = mesh });
                 }
             // A coat lies on the same body.
-            if (!Own && fem.BaseFEModel.MeshManager.Coats.Count > 0) list.Add(new FEElement { Shape = FEElement.Shapes.Tri, Nodes = nodes.Take(3).ToArray(), Mesh = fem.BaseFEModel.MeshManager.Coats[0] });
+            if (!Own && fem.BaseFEModel.MeshManager.Coats.Count > 0)
+                for (int i = 0; i < Math.Max(1, fem.CoatCount); i++)
+                    list.Add(new FEElement { Shape = FEElement.Shapes.Tri, Label = 162 * fem.Bodies.Count + i + 1, Nodes = nodes.Take(3).ToArray(), Mesh = fem.BaseFEModel.MeshManager.Coats[0] });
             return list.ToArray();
         }
+        public void Dispose() { }
+    }
+    public class FEElementLabelMap : IDisposable
+    {
+        public int NumElements { get { if (Environment.GetEnvironmentVariable("MOCK_NO_SHELLS") != null) throw new NXException(5, "no map"); var fem = Session.GetSession().Parts.Fem; return 162 * fem.Bodies.Count + fem.CoatCount; } }
+        public int AskNextElementLabel(int label) { return label + 1; }
+        public FEElement GetElement(int label) { return new FEElement { Label = label, Shape = label > 162 * Session.GetSession().Parts.Fem.Bodies.Count ? FEElement.Shapes.Tri : FEElement.Shapes.Tet }; }
         public void Dispose() { }
     }
     public class FENode { public int Label; public Point3d Coordinates; }

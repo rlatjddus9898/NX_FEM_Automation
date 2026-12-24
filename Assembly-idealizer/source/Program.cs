@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.15.0.0")]
+[assembly: AssemblyVersion("1.16.0.0")]
 
 namespace AssyIdealizer
 {
@@ -122,6 +122,7 @@ namespace AssyIdealizer
                 Console.WriteLine(engine.Result.message);
                 if (engine.HoleInfo != "")
                     Console.WriteLine("홀\t" + engine.HoleInfo);
+                Console.WriteLine("시간\t" + engine.Times.Short());
                 if (engine.Doubtful != "")
                     Console.WriteLine("확인\t" + engine.Doubtful);
                 if (engine.Afm != "")

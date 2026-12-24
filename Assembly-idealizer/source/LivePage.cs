@@ -25,6 +25,9 @@ namespace AssyIdealizer
         readonly StepBars bars;
         readonly TabControl tabs;
         readonly Dictionary<string, Place> patches = new Dictionary<string, Place>();
+        readonly TextBox times;
+        /// <summary>Set by the main window.</summary>
+        internal RunTimes Times;
         readonly Label now, detail, steps, status;
         readonly Dictionary<string, ListViewItem> rows = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -83,13 +86,17 @@ namespace AssyIdealizer
             joints = AddList(1, Tuple.Create("번호", 54), Tuple.Create("부품 사이", 160), Tuple.Create("종류", 62), Tuple.Create("상태", 96));
             steps = new Label { Dock = DockStyle.Top, Height = 160, Padding = new Padding(6, 8, 6, 4), UseMnemonic = false, BackColor = Color.White };
             tabs.TabPages[1].Controls.Add(steps);
+            tabs.TabPages.Add("소요 시간");
+            times = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.White };
+            tabs.TabPages[2].Padding = new Padding(8);
+            tabs.TabPages[2].Controls.Add(times);
             view = Add(new AfmView(model) { Bounds = new Rectangle(428, 148, 736, 554), Anchor = Left | Top | Right | Bottom });
             Tools = Add(new ViewTools(view) { Location = new Point(428, 110) });
             status = Add(new Label { Bounds = new Rectangle(16, 706, 1148, 26), Anchor = Left | Right | Bottom, AutoEllipsis = true, UseMnemonic = false,
                                      TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
 
             joints.SelectedIndexChanged += (o, e) => ShowPlaces();
-            tabs.SelectedIndexChanged += (o, e) => ShowPlaces();
+            tabs.SelectedIndexChanged += (o, e) => { ShowPlaces(); ShowTimes(); };
             list.SelectedIndexChanged += (o, e) => {
                 if (list.SelectedItems.Count == 0)
                     return;
@@ -316,10 +323,19 @@ namespace AssyIdealizer
                 steps.Text = text;
         }
 
+        void ShowTimes()
+        {
+            string text = Times == null ? "" : Times.ToString().Replace("\n", "\r\n");
+            // Only while it is looked at, or a scrolled list would jump.
+            if ((tabs.SelectedIndex == 2 || finished) && times.Text != text)
+                times.Text = text;
+        }
+
         public void ShowProgress(Progress p)
         {
             if (finished)
                 return;
+            ShowTimes();
             bars.ShowProgress(p);
             if (skip.Enabled != Skippable)
                 skip.Enabled = !skip.Enabled;
@@ -341,8 +357,8 @@ namespace AssyIdealizer
             detail.Text = (coupling ? couplingStep + 1 + "단계 / " + begun.Length + "단계  " + StepBars.CouplingSteps[couplingStep] : p.stage) + "   |   " + time;
             bool meshing = StepBars.StepOf(p.overall) == 1;
             string stem = Path.GetFileNameWithoutExtension(p.file ?? "");
-            if (meshing && stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
-                stem = stem.Substring(0, stem.Length - 2);
+            if (meshing)
+                stem = Engine.PartStem(p.file ?? "");
             ListViewItem row;
             if (p.overall == "배치 읽기" || (idealized && !meshing) || !rows.TryGetValue(stem + ".prt", out row) || made.Contains(stem + ".prt") || skipped.Contains(stem + ".prt") || row.ForeColor == Trouble)
                 return;
@@ -362,6 +378,7 @@ namespace AssyIdealizer
         {
             bars.Finish(engine, error);
             finished = true;
+            ShowTimes();
             foreach (ListViewItem row in rows.Values.Where(r => r.ForeColor == Color.Black || r.SubItems[1].Text == "대기"))
             {
                 row.ForeColor = Muted;

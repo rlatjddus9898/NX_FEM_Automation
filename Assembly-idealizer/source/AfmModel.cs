@@ -59,7 +59,7 @@ namespace AssyIdealizer
         public double[] Center;
         public bool Mapped { get { return Fem != ""; } }
         /// <summary>The FEM name, also while there is no AFM yet.</summary>
-        public string ColorKey { get { return Mapped ? Fem : Path.GetFileNameWithoutExtension(Part) + "_i.fem"; } }
+        public string ColorKey { get { return Mapped ? Fem : Path.GetFileNameWithoutExtension(Part) + "_i_fem1.fem"; } }
 
         /// <summary>One line of a placement list: id, parent id, name, PRT, FEM, state, then the matrix if there is a shape.</summary>
         public static Place Parse(string line)
@@ -192,9 +192,7 @@ namespace AssyIdealizer
                 var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var twins in Places.Where(p => p.Mapped).GroupBy(p => p.Fem, StringComparer.OrdinalIgnoreCase))
                 {
-                    string stem = Path.GetFileNameWithoutExtension(twins.Key);
-                    if (stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
-                        stem = stem.Substring(0, stem.Length - 2);
+                    string stem = Engine.PartStem(twins.Key);
                     // U1 stays U1, and more of them are U1_1 and U1_2.
                     bool digit = Char.IsDigit(stem[stem.Length - 1]), one = twins.Count() == 1;
                     int n = 0;

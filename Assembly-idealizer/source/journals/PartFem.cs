@@ -388,8 +388,8 @@ public class PartFem
     }
     /// Every solid must own elements, and every element must be a 4-node solid.
     /// Pass a list to also collect the outer surface of each solid's mesh.
-    /// Surface coat triangles are skipped once the FEM has them.
-    static int CountTets(FemPart fem, int solids, List<Skin> skins)
+    /// Surface coat triangles are skipped once the FEM has them. Pass a set to get their labels.
+    static int CountTets(FemPart fem, int solids, List<Skin> skins, Dictionary<int, bool> shells = null)
     {
         int total = 0;
         foreach (CAEBody body in Bodies(fem, solids))
@@ -404,7 +404,11 @@ public class PartFem
                 foreach (FEElement e in elements)
                 {
                     FENode[] n = e.GetNodes();
-                    if (skins == null && n.Length == 3 && e.Shape.ToString().StartsWith("Tri", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (skins == null && n.Length == 3 && e.Shape.ToString().StartsWith("Tri", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (shells != null) shells[e.Label] = true;
+                        continue;
+                    }
                     tets++;
                     Need(e.Shape.ToString().StartsWith("Tet", StringComparison.OrdinalIgnoreCase) && n.Length == 4,
                          "TET4가 아닌 요소가 있습니다. EID " + e.Label);
@@ -897,6 +901,46 @@ public class PartFem
         }
     }
 
+    /// The labels of the surface coat as ranges, so that the coupling journal need not ask NX for every solid element.
+    /// Without this file it reads them all, as before.
+    static void WriteShells(FemPart fem, string path, int tets, Dictionary<int, bool> shells)
+    {
+        try
+        {
+            using (FEElementLabelMap map = fem.BaseFEModel.FeelementLabelMap)
+                if (map.NumElements != tets + shells.Count)
+                {
+                    // The solids do not know all of their coat. Look at every element once.
+                    shells.Clear();
+                    int label = 0;
+                    for (int i = map.NumElements; i > 0; i--)
+                    {
+                        label = map.AskNextElementLabel(label);
+                        if (!map.GetElement(label).Shape.ToString().StartsWith("Tet", StringComparison.OrdinalIgnoreCase)) shells[label] = true;
+                    }
+                    Need(map.NumElements == tets + shells.Count, "요소 " + map.NumElements + "개, TET " + tets + "개, 2D " + shells.Count + "개");
+                }
+            if (shells.Count == 0) return;
+            var labels = new List<int>(shells.Keys);
+            labels.Sort();
+            var ranges = new List<string>();
+            int first = 0, last = 0;
+            foreach (int label in labels)
+            {
+                if (first != 0 && label == last + 1) { last = label; continue; }
+                if (first != 0) ranges.Add(first + "-" + last);
+                first = last = label;
+            }
+            ranges.Add(first + "-" + last);
+            File.WriteAllLines(path, ranges.ToArray());
+        }
+        catch (Exception ex)
+        {
+            if (ex is OperationCanceledException || Broken(ex)) throw;
+            Log("2D 요소 번호 · " + ex);
+        }
+    }
+
     static Outcome Create(string ideal, string output, string template, double requested, bool coat)
     {
         var result = new Outcome();
@@ -966,7 +1010,9 @@ public class PartFem
         CheckThermal(fem);
         BasePart linked = fem.AssociatedCadPart;
         Need(SamePath(linked == null ? fem.FullPathForAssociatedCadPart : linked.FullPath, ideal), "FEM이 다른 PRT를 참조합니다.");
-        Need(CountTets(fem, solids.Count, null) == result.Elements, "저장 후 요소 수가 다릅니다.");
+        var shells = new Dictionary<int, bool>();
+        Need(CountTets(fem, solids.Count, null, shells) == result.Elements, "저장 후 요소 수가 다릅니다.");
+        if (coat) WriteShells(fem, output + ".shells", result.Elements, shells);
         string open = Settle(fem, ideal, solids.Count, result.Elements);
         if (open != "") result.Note += (result.Note == "" ? "" : ", ") + open;
         return result;

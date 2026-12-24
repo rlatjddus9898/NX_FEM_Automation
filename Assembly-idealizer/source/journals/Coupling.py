@@ -43,11 +43,11 @@ def tell(*cells):
 
 
 def part_name(elements):
-    """The part whose FEM most of the elements belong to: 3_3V_DC-DC-Converter_i.fem is 3_3V_DC-DC-Converter."""
+    """The part whose FEM most of the elements belong to: 3_3V_DC-DC-Converter_i_fem1.fem is 3_3V_DC-DC-Converter."""
     files = collections.Counter(item['file'] for item in elements)
     name = files.most_common(1)[0][0] if files else ''
     # Teamcenter files are read as @DB/item/revision.
-    return re.sub(r'_i$', '', name.split('/')[1] if name.startswith('@DB/') else name)
+    return re.sub(r'_i(_fem\d+)?$', '', name.split('/')[1] if name.startswith('@DB/') else name)
 
 
 def joint_list():
@@ -56,6 +56,56 @@ def joint_list():
             return list(csv.DictReader(file))
     except (OSError, ValueError):
         return []
+
+
+class Planned:
+    """An element group that is made as soon as both parts of its coupling are known."""
+
+    def __init__(self, name, label):
+        self.Name, self.label = name, label
+
+
+class Coated:
+    """A placed FEM that offers the journal only its 2D elements, numbered from 1."""
+
+    def __init__(self, occurrence, elements):
+        self.occurrence, self.elements = occurrence, elements
+
+    def __getattr__(self, name):
+        return getattr(self.occurrence, name)
+
+    def Find(self, name):
+        return self.elements[int(name[8:-1]) - 1]
+
+
+def coat_labels(path):
+    """PartFem.cs lists the labels of the surface coat when it makes the FEM. Empty without that list."""
+    try:
+        with io.open(os.path.join(os.path.dirname(path), 'afm_view', os.path.basename(path) + '.shells'), encoding='utf-8-sig') as file:
+            ranges = [text.split('-') for text in file.read().split()]
+        return [label for first, last in ranges for label in range(int(first), int(last) + 1)]
+    except (OSError, ValueError):
+        return []
+
+
+def coated(module, occurrence, labels, told):
+    """(Coated, '') or, when the placed FEM does not have exactly these elements, (None, the reason)."""
+    if not labels:
+        return None, '2D 요소 번호 없음'
+    elements = []
+    for label in labels:
+        ok, element = module.call(occurrence.Find, 'Element[%d]' % label)
+        if not ok or element is None:
+            return None, '요소 %d 없음' % label
+        elements.append(element)
+        told(len(elements), len(labels))
+    if len(set(module.get_attr(e, 'Tag') or id(e) for e in elements)) < len(elements):
+        return None, '같은 요소가 두 번 나옴'
+    # Other labels in the assembly would lead to solid elements.
+    for element in elements[::max(1, len(elements)//20)]:
+        if module.element_dimension(element, module.element_points(element, set()), set()) != 2:
+            return None, '2D가 아닌 요소'
+    return Coated(occurrence, elements), ''
 
 
 def watch(module):
@@ -82,7 +132,8 @@ def watch(module):
                 left.add(seen[-1])
                 tell('failed', seen[-1], why.group(1))
         log.w = w
-    scan, collect, group, coupling = module.run_bolt_scan, module.collect_elements, module.create_group, module.create_coupling
+    scan, collect, group, find, coupling = module.run_bolt_scan, module.collect_elements, module.create_group, module.find_group, module.create_coupling
+    planned = {}
 
     def run_bolt_scan(config, log):
         stage('볼트와 접촉면 찾기')
@@ -100,11 +151,29 @@ def watch(module):
         return done
 
     def collect_elements(occurrences, config, log, notes):
-        """By far the longest step: the journal asks NX for every element of every placed FEM."""
+        """The journal asks NX for every element of every placed FEM, one by one. Where the labels of the coat are known,
+        it only gets those. Everything else about the elements is still read by the journal."""
         plain_fem, plain_points = module.occurrence_fem, module.element_points
         wanted = set(int(v) for v in config.get('element_dimensions') or [])
         fems, text, count = [0], ['2D 요소 읽기'], [0]
         stage(text[0])
+        labels, sources, real, slow = {}, [], {}, []
+        for number, occurrence in enumerate(occurrences):
+            source = occurrence
+            if wanted == {2} and not plain_fem(occurrence)[1]:
+                path = '%s' % (module.get_attr(module.get_attr(module.get_attr(occurrence, 'Prototype'), 'OwningPart'), 'FullPath') or '')
+                if path not in labels:
+                    labels[path] = coat_labels(path)
+                where = '2D 요소 찾기 %d/%d · %s' % (number + 1, len(occurrences), module.occurrence_file(occurrence))
+                stage(where)
+                source, why = coated(module, occurrence, labels[path], lambda n, all_: n % 50 or job.brief('%s · %s/%s' % (where, format(n, ','), format(all_, ','))))
+                if source is None:
+                    source = occurrence
+                    slow.append('%s (%s)' % (module.occurrence_file(occurrence), why))
+                else:
+                    real.update((id(e), label) for e, label in zip(source.elements, labels[path]))
+            sources.append(source)
+        write(at('slow'), '\n'.join(slow))
 
         def occurrence_fem(occurrence):
             fems[0] += 1
@@ -126,13 +195,33 @@ def watch(module):
             return plain_points(element, notes)
         module.occurrence_fem, module.element_points = occurrence_fem, element_points
         try:
-            return collect(occurrences, config, log, notes)
+            found = collect(sources, config, log, notes)
+            for item in found:
+                item['label'] = real.get(id(item['element']), item['label'])
+            log.w('  2D 요소만 읽은 FEM %d 개, 모든 요소를 읽은 FEM %d 개%s' % (len(sources) - sum(s is o for s, o in zip(sources, occurrences)), len(slow),
+                                                                    ''.join('\n    ' + text for text in slow)))
+            return found
         finally:
             module.occurrence_fem, module.element_points = plain_fem, plain_points
 
+    # 성연's rule: the groups of [TC][001][A_2_B] are [TC][001][A_2_B] with the elements of A and [TC][001][B_2_A] with those of B.
+    # The journal asks for the first group before it tells the second, so both are made when it comes to the coupling.
     def create_group(part, name, label, elements, log, notes):
         members[name] = elements
-        return group(part, name, label, elements, log, notes)
+        planned[name] = Planned(name, label)
+
+    def find_group(part, name):
+        return planned.get(name) or find(part, name)
+
+    def make_group(part, name, plan, elements, *rest):
+        def tag(item):
+            return module.get_attr(item, 'Tag') or id(item)
+        before = set(tag(g) for g in part.CaeGroups)
+        group(part, name, plan.label, elements, *rest)
+        fresh = [g for g in part.CaeGroups if tag(g) not in before]
+        if not fresh:
+            raise RuntimeError('만든 그룹을 찾지 못했습니다: ' + name)
+        return fresh[-1]
 
     def create_coupling(part, simulation, name, primary, secondary, *rest):
         pair = name[1:name.index(']')]
@@ -147,6 +236,16 @@ def watch(module):
         left.discard(pair)
         stage('커플링 만들기 %d/%d · %s' % (number, max(number, len(names) - len(left - set(broken))), names.get(pair, name)))
         tell('make', pair, '', *ends)
+        try:
+            titles = [name, coupling_name(pair, *ends[::-1])]
+            if titles[0].casefold() == titles[1].casefold():
+                titles[1] += ' (2)'  # Two equal parts.
+            primary, secondary = [make_group(part, title, g, side, rest[2], rest[3]) if isinstance(g, Planned) else g
+                                  for title, g, side in zip(titles, (primary, secondary), sides)]
+        except Exception as ex:
+            broken[pair] = line(ex)
+            tell('failed', pair, broken[pair])
+            raise
         if pair in bonds:
             made[pair] = (name, '', sides, ends, [module.named(g) for g in (primary, secondary)])
             patch(os.path.join(WORK, 'coupling.%s.live' % pair), sides)
@@ -166,7 +265,7 @@ def watch(module):
         return result
 
     module.run_bolt_scan, module.collect_elements = run_bolt_scan, collect_elements
-    module.create_group, module.create_coupling = create_group, create_coupling
+    module.create_group, module.find_group, module.create_coupling = create_group, find_group, create_coupling
     return made, broken, renamed
 
 

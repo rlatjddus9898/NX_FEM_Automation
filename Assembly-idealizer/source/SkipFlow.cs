@@ -52,7 +52,8 @@ namespace AssyIdealizer
             bool changed = false;
             foreach (PartRow part in Parts.Where(p => names.Contains(Path.GetFileName(p.Source)) && p.Status != Excluded && p.Status != "하위 부품만 처리"))
             {
-                foreach (string file in new[] { part.Fem, part.Fem == "" ? "" : Path.Combine(Path.GetDirectoryName(part.Fem), AfmModel.FolderName, Path.GetFileName(part.Fem) + ".view"), part.Output })
+                foreach (string file in new[] { part.Fem, part.Fem == "" ? "" : Path.Combine(Path.GetDirectoryName(part.Fem), AfmModel.FolderName, Path.GetFileName(part.Fem) + ".view"),
+                                                    part.Fem == "" ? "" : Path.Combine(Path.GetDirectoryName(part.Fem), AfmModel.FolderName, Path.GetFileName(part.Fem) + ".shells"), part.Output })
                     if (file != "" && !Names.Equals(Path.GetFullPath(file), Path.GetFullPath(part.Source)))
                         try { File.Delete(file); }
                         catch (DirectoryNotFoundException) { }

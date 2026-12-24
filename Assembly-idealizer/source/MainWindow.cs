@@ -292,6 +292,7 @@ namespace AssyIdealizer
             {
                 var view = live = new LivePage(settings);
                 string top = Path.GetFileName(input);
+                view.Times = job.Times;
                 view.CanSkip = part => job.CanSkip && !part.Equals(top, StringComparison.OrdinalIgnoreCase);
                 view.Skip = SkipPart;
                 job.Live = e => Post(() => { if (live == view) view.Receive(e); });
@@ -451,6 +452,8 @@ namespace AssyIdealizer
             foreach (string error in new[] { engine.AfmError, engine.SimError })
                 if (error != "")
                     text += "\n" + error;
+            if (engine.Times.Short() != "")
+                text += "\n" + engine.Times.Short();
             return text;
         }
 
@@ -469,7 +472,7 @@ namespace AssyIdealizer
                 return;
             if (Directory.GetFiles(folder, "*_i*.fem").Length == 0)
             {
-                Say("이 폴더에는 *_i.fem이 없습니다. " + folder, true);
+                Say("이 폴더에는 _i.prt로 만든 FEM이 없습니다. " + folder, true);
                 return;
             }
             using (var window = new MaterialWindow(folder, settings))
