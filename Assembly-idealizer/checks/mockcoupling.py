@@ -228,7 +228,12 @@ class Fields:
         self.Fields.append(Field(name, dict(x=x, y=y, values=values, edits=0)))
         return self.Fields[-1]
     def DeleteField(self, field): self.Fields.remove(field)
-    CreateScalarFieldWrapperWithField = staticmethod(lambda field, scale: dict(field=field.Name, scale=scale))
+
+    def CreateScalarFieldWrapperWithField(self, field, scale):
+        # MOCK_FLOW=refuse: the load takes a power only.
+        if os.environ.get('MOCK_FLOW') == 'refuse' and field.data['y'][0][1] != 'Power':
+            raise RuntimeError('Invalid measure')
+        return dict(field=field.Name, scale=scale)
 
 
 class Units(list):
@@ -236,7 +241,8 @@ class Units(list):
 
 
 units = Units([NS(TypeName='MilliMeter', Abbreviation='mm', Measure='Length'), NS(TypeName='Second', Abbreviation='s', Measure='Time'),
-               NS(TypeName='Watt', Abbreviation='W', Measure='Power')])
+               NS(TypeName='Watt', Abbreviation='W', Measure='Power')]
+              + [NS(TypeName='Watt', Abbreviation='W', Measure='Heat Flow Rate')] * bool(os.environ.get('MOCK_FLOW')))
 
 
 class Sim(Thing):

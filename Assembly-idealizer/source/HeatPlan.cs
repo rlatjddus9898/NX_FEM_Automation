@@ -118,7 +118,7 @@ namespace AssyIdealizer
 
         /// <summary>
         /// Time and power for the whole analysis. A table is linear between its points. For 200-300 the power is off
-        /// until 199.9, on from 200 to 300 and off from 301.
+        /// until 199.9, on from 200 to 300 and off from 300.1.
         /// </summary>
         public List<double[]> Table(HeatSource source)
         {
@@ -139,13 +139,13 @@ namespace AssyIdealizer
                 shortest = Math.Min(shortest, time - last);
                 last = time;
             }
-            // Shorter for intervals of less than 2 s, so that the points stay in order.
-            double rise = Math.Min(0.1, shortest / 10), fall = Math.Min(1, shortest / 2);
+            // Shorter for intervals of less than 0.4 s, so that the points stay in order.
+            double ramp = Math.Min(0.1, shortest / 4);
             var points = new List<double[]> { new[] { 0, source.At(0, Period) } };
             foreach (double[] step in steps)
             {
-                points.Add(new[] { Math.Round(step[3] == 1 ? step[0] - rise : step[0], 6), step[1] });
-                points.Add(new[] { Math.Round(step[3] == 1 ? step[0] : step[0] + fall, 6), step[2] });
+                points.Add(new[] { Math.Round(step[3] == 1 ? step[0] - ramp : step[0], 6), step[1] });
+                points.Add(new[] { Math.Round(step[3] == 1 ? step[0] : step[0] + ramp, 6), step[2] });
             }
             points.Add(new[] { end, points[points.Count - 1][1] });
             return points;

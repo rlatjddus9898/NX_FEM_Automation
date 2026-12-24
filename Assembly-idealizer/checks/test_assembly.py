@@ -869,9 +869,9 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         self.assertEqual((run.returncode, len(sim['loads'])), (0, 3), run.stdout + run.stderr)
         self.assertEqual([(load['box'], load['count']) for load in sim['loads']],
                          [([0, 0, 2, 30, 30, 2], 18), ([100, 0, 0, 130, 30, 0], 18), ([0, 0, 2, 30, 30, 2], 18)])
-        self.assertEqual(self.rows(sim), ('Heat Load', [['time', 'Time', 'Second']], [['heat load', 'Power', 'Watt']],
-                                            [(0, 0), (1999.9, 0), (2000, 10), (2400, 10), (2401, 0), (5000, 0)]))
-        self.assertEqual(self.rows(sim, 1)[3], [(0, 6), (1000, 6), (1001, 0), (3999.9, 0), (4000, 6), (5000, 6)])
+        self.assertEqual(self.rows(sim), ('Heat Load', [['time', 'Time', 'Second']], [['heat flow rate', 'Power', 'Watt']],
+                                            [(0, 0), (1999.9, 0), (2000, 10), (2400, 10), (2400.1, 0), (5000, 0)]))
+        self.assertEqual(self.rows(sim, 1)[3], [(0, 6), (1000, 6), (1000.1, 0), (3999.9, 0), (4000, 6), (5000, 6)])
         self.assertEqual(self.rows(sim, 2)[3], [(0, 3), (5000, 3)])
         self.assertEqual(list(sim['fields']), ['[TL][plate1][10W][2000-2400]', '[TL][plate2][6W][0-1000_4000-5000]', '[TL][board1][3W][ON]'])
         self.assertEqual((sim['groups'], [load['group'] for load in sim['loads']]), (['[TL][plate1]', '[TL][plate2]', '[TL][board1]'],)*2)
@@ -879,14 +879,14 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         # The next run updates the field and removes the others, over several periods and as steady values.
         run, sim = self.heat(('plate #2', 'plate_i_fem1.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
         self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'[TL][plate2][6W][0-1000_4000-5000]': 1})
-        self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 1000, 1001, 3999.9, 4000, 6000, 6001, 8999.9, 9000, 10000])
+        self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 1000, 1000.1, 3999.9, 4000, 6000, 6000.1, 8999.9, 9000, 10000])
         # The points of one window, a gap of one second, and a window that ends with the period.
-        for times, points in (('200-300', [(0, 0), (199.9, 0), (200, 100), (300, 100), (301, 0), (5000, 0)]),
-                              ('10-11, 12-20', [(0, 0), (9.9, 0), (10, 100), (11, 100), (11.5, 0), (11.9, 0), (12, 100), (20, 100), (20.5, 0), (5000, 0)])):
+        for times, points in (('200-300', [(0, 0), (199.9, 0), (200, 100), (300, 100), (300.1, 0), (5000, 0)]),
+                              ('10-11, 12-20', [(0, 0), (9.9, 0), (10, 100), (11, 100), (11.1, 0), (11.9, 0), (12, 100), (20, 100), (20.1, 0), (5000, 0)])):
             run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 100, 0, times))
             self.assertEqual(self.rows(sim)[3], points)
         run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 100, 0, '4000-5000'), Cycles=2)
-        self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 3999.9, 4000, 5000, 5001, 8999.9, 9000, 10000])
+        self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 3999.9, 4000, 5000, 5000.1, 8999.9, 9000, 10000])
         for mode, power, name in (('average', .8, '[TL][plate1][0.8W][AVG]'), ('peak', 10, '[TL][plate1][10W][ON]')):
             run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 10, 1, '2000-2400'), Mode=mode)
             load, = sim['loads']
@@ -957,6 +957,17 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         self.assertEqual((run.returncode, after), (1, sim))
         for text in ('[TL][plate1]', 'Invalid group name', 'Members refused'):
             self.assertIn(text, run.stderr)
+
+    def test_heat_flow_rate_table(self):
+        self.run_exe(self.stack(), coupling=True)
+        # The table 성연 wrote down for 3 W from 200 to 300 s of 5000 s. NX may know watts as a heat flow rate or as a power only.
+        for mode, measure in (('1', 'Heat Flow Rate'), ('refuse', 'Power')):
+            run, sim = self.heat(('plate #1', 'plate_i_fem1.fem', 3, 0, '200-300'), MOCK_FLOW=mode)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            _, x, y, rows = self.rows(sim)
+            self.assertEqual((x[0][0], y, rows), ('time', [['heat flow rate', measure, 'Watt']],
+                                                  [(0, 0), (199.9, 0), (200, 3), (300, 3), (300.1, 0), (5000, 0)]))
+            self.assertEqual(list(sim['fields']), ['[TL][plate1][3W][200-300]'])
 
     def test_heat_names_of_older_versions_are_replaced(self):
         self.run_exe(self.stack(), coupling=True)

@@ -50,6 +50,15 @@ def find_unit(sim, *names):
     raise RuntimeError('NX 단위를 찾지 못했습니다. ' + names[0])
 
 
+def watts(sim):
+    """Watt as a heat flow rate, if this NX has it as a measure of its own, then as a power."""
+    units = [u for u in sim.UnitCollection if norm(u.TypeName) == 'WATT' or norm(u.Abbreviation) == 'W']
+    units.sort(key=lambda u: {'HEATFLOWRATE': 0, 'POWER': 1}.get(norm(u.Measure), 2))
+    if not units:
+        raise RuntimeError('NX 단위를 찾지 못했습니다. Watt')
+    return units
+
+
 # ---- Elements of one placement ----
 def read_occurrence(cc, occurrence):
     """The 2D elements as (element, points), and the limits of the solids."""
@@ -167,7 +176,7 @@ def table_field(sim, name, points, watt, second):
     none = null(NXOpen.Fields.Field)
     time = fields.CreateIndependentVariable(none, fields.GetNameVariable('time', second.Measure), second,
                                             False, False, 0.0, False, False, 0.0, False, 0, False, 0.0)
-    power = fields.CreateDependentVariable(none, fields.GetNameVariable('heat load', watt.Measure), watt)
+    power = fields.CreateDependentVariable(none, fields.GetNameVariable('heat flow rate', watt.Measure), watt)
     values = [float(v) for point in points for v in point]
     table = fields_by_name(sim).get(name.upper())
     if table is None:
@@ -265,7 +274,7 @@ def set_target(builder, source, made, elements):
     return False
 
 
-def add_load(cc, sim, source, group, elements, watt, second, notes):
+def add_load(cc, sim, source, group, elements, units, second, notes):
     """The load, its field or None, and whether it uses the group."""
     field = None
     builder = sim.Simulation.CreateBcBuilderForLoadDescriptor('Heat Load', source['name'])
@@ -274,15 +283,28 @@ def add_load(cc, sim, source, group, elements, watt, second, notes):
         grouped = set_target(builder, source, group, elements)
         table = builder.PropertyTable
         name, share = power_property(table), 1.0/len(elements)
+        text = '%s, %g W' % (source['location'], source['power'])
         if source['points']:
-            field = table_field(sim, source['name'], source['points'], watt, second)
-            wrapper = sim.FieldManager.CreateScalarFieldWrapperWithField(field, share)
             text = '%s, table %g - %g W' % (source['location'], min(p for _, p in source['points']), max(p for _, p in source['points']))
-        else:
-            wrapper = sim.FieldManager.CreateScalarFieldWrapperWithExpression(
-                sim.Expressions.CreateSystemExpressionWithUnits(repr(source['power']*share), watt))
-            text = '%s, %g W' % (source['location'], source['power'])
-        table.SetScalarFieldWrapperPropertyValue(name, wrapper)
+        for number, watt in enumerate(units, 1):
+            before = fields_by_name(sim)
+            try:
+                if source['points']:
+                    field = table_field(sim, source['name'], source['points'], watt, second)
+                    wrapper = sim.FieldManager.CreateScalarFieldWrapperWithField(field, share)
+                else:
+                    wrapper = sim.FieldManager.CreateScalarFieldWrapperWithExpression(
+                        sim.Expressions.CreateSystemExpressionWithUnits(repr(source['power']*share), watt))
+                table.SetScalarFieldWrapperPropertyValue(name, wrapper)
+                log.w('단위 %s (%s)' % (watt.TypeName, watt.Measure))
+                break
+            except Exception as error:
+                if number == len(units):
+                    raise
+                log.w('%s (%s)로는 넣지 못함: %s' % (watt.TypeName, watt.Measure, line(error)))
+                for made, item in fields_by_name(sim).items():
+                    if made not in before:
+                        sim.FieldManager.DeleteField(item)
         cc.set_description(table, text + ' / %d bottom elements' % len(elements), notes)
         load = builder.CommitAddBc()
         if load is None:
@@ -311,12 +333,12 @@ def main():
     found = match(cc, sim, sources)
     names = {n.upper() for s in sources for n in (s['name'], s['group'])} | {n.upper() for n in paths['old']}
     remove_old(session, sim, names)
-    watt, second = find_unit(sim, 'Watt', 'W'), find_unit(sim, 'Second', 'Sec', 's')
+    units, second = watts(sim), find_unit(sim, 'Second', 'Sec', 's')
     groups = bottom_groups(cc, sim, sources, found)
     for source, group, elements in zip(sources, groups, found):
         job.stage('발열 입력 ' + source['location'])
         try:
-            made.append(add_load(cc, sim, source, group, elements, watt, second, notes))
+            made.append(add_load(cc, sim, source, group, elements, units, second, notes))
         except Exception as error:
             raise RuntimeError('%s : %s' % (source['name'], line(error)))
     fields = [field for _, field, _ in made if field is not None]
