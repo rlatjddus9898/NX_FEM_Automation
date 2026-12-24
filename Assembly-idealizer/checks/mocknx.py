@@ -2,7 +2,7 @@
 
 A test PRT is JSON: {"solid": bool, "children": [file names], "suppressed": "a.prt|b.prt", "fail": bool,
 "wait": bool}. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys. The coupling and heat journals run
-with mockcoupling.py.
+with mockcoupling.py, the CAD shapes of the live window with mockcad.py.
 """
 import importlib.util
 import json
@@ -31,9 +31,13 @@ if not sys.argv[1].endswith('.py'):
 if Path(sys.argv[1]).name in ('Coupling.py', 'Heat.py'):
     exec(compile(Path(os.environ['MOCK_COUPLING']).read_text(encoding='utf-8'), 'mockcoupling.py', 'exec'))
     sys.exit()
+if Path(sys.argv[1]).name == 'CadView.py':
+    exec(compile(Path(os.environ['MOCK_COUPLING']).with_name('mockcad.py').read_text(encoding='utf-8'), 'mockcad.py', 'exec'))
+    sys.exit()
 spec = importlib.util.spec_from_file_location('assy', sys.argv[1])
 journal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(journal)
+journal = journal.journal  # NX_Assy_37.py inside Idealize.py
 
 nx = sys.modules['NXOpen'] = types.ModuleType('NXOpen')
 for name in ('UF', 'Features', 'Assemblies', 'CAE', 'Utilities'):

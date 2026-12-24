@@ -50,8 +50,8 @@ namespace AssyIdealizer
             foreach (string name in CouplingFiles)
                 File.WriteAllBytes(Path.Combine(scripts, name), Resource(name));
             var json = new JavaScriptSerializer();
-            File.WriteAllText(At("coupling.json"), json.Serialize(new Dictionary<string, string> {
-                { "master", Path.Combine(folder, Path.GetFileName(input)) }, { "afm", Afm }, { "sim", sim } }), Utf);
+            File.WriteAllText(At("coupling.json"), json.Serialize(new Dictionary<string, object> {
+                { "master", Path.Combine(folder, Path.GetFileName(input)) }, { "afm", Afm }, { "sim", sim }, { "skipped", skipped.ToList() } }), Utf);
             string journal = At("Coupling.py");
             File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("Coupling.py")).Replace("__WORK__", json.Serialize(WorkDir)), Utf);
 

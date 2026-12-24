@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Shared by Coupling.py and Heat.py: opening the AFM, creating and saving its SIM, and reporting to the program."""
+"""Shared by Coupling.py, Heat.py and CadView.py: opening the AFM, creating and saving its SIM, and reporting to the program."""
 import importlib.util
 import io
 import json
@@ -138,10 +138,10 @@ def save(sim):
         raise RuntimeError('SIM 파일이 없습니다.')
 
 
-def load_journal(folder):
-    """nx_create_couplings.py, which also knows how to read the elements of a SIM."""
-    path = os.path.join(folder, 'nx_create_couplings.py')
-    spec = importlib.util.spec_from_file_location('nx_create_couplings', path)
+def load_journal(folder, name='nx_create_couplings'):
+    """By default the coupling journal, which also knows how to read the elements of a SIM."""
+    path = os.path.join(folder, name + '.py')
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

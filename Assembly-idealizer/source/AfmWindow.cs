@@ -87,7 +87,7 @@ namespace AssyIdealizer
             TreeNode root = AddNode(tree.Nodes, model.Afm, "");
             AddPacks(root, model.Places.Where(p => p.Mapped), p => p.Fem);
             root.Expand();
-            var left = model.Places.Where(p => p.Missing || p.State == "억제").ToList();
+            var left = model.Places.Where(p => p.Missing || p.State == "억제" || p.State == "제외").ToList();
             if (left.Count > 0)
             {
                 TreeNode outside = AddNode(tree.Nodes, "AFM에 없는 부품", "");
@@ -140,7 +140,7 @@ namespace AssyIdealizer
                 string image = first.Shape == null ? "" : first.Fem;
                 int count = pack.Count();
                 TreeNode node = AddNode(parent.Nodes, count == 1 ? pack.Key : pack.Key + "  x" + count, image);
-                node.ForeColor = first.Missing || first.State == "형상 없음" ? Danger : first.State == "억제" ? Muted : tree.ForeColor;
+                node.ForeColor = first.Missing || first.State == "형상 없음" ? Danger : first.State == "억제" || first.State == "제외" ? Muted : tree.ForeColor;
                 if (count == 1)
                 {
                     Bind(node, first);

@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.6.2.0")]
+[assembly: AssemblyVersion("1.7.0.0")]
 
 namespace AssyIdealizer
 {
@@ -45,7 +45,7 @@ namespace AssyIdealizer
         }
 
         // --run <assembly.prt> [--out dir] [--nx run_journal.exe] [--hole mm] [--blend mm]
-        //                      [--engraving mm] [--step mm] [--skip-fasteners] [--exclude names]
+        //                      [--engraving mm] [--step mm] [--with-fasteners] [--exclude names]
         //                      [--no-fem] [--no-afm] [--no-coupling] [--element mm]
         static int RunConsole(string[] args)
         {
@@ -55,12 +55,18 @@ namespace AssyIdealizer
                     throw new Exception("--run 뒤에 조립품 PRT를 지정하세요.");
                 var settings = new Settings();
                 string output = null;
+                bool live = false; // prints what the comparison window would show
                 for (int i = 2; i < args.Length; i++)
                 {
                     string option = args[i];
-                    if (option == "--skip-fasteners")
+                    if (option == "--with-fasteners")
                     {
-                        settings.SkipFasteners = true;
+                        settings.ExcludeRules.RemoveAll(r => r.Fastener);
+                        continue;
+                    }
+                    if (option == "--live")
+                    {
+                        live = true;
                         continue;
                     }
                     if (option == "--no-coupling")
@@ -79,7 +85,11 @@ namespace AssyIdealizer
                         throw new Exception(option + " 값이 없습니다.");
                     switch (option)
                     {
-                        case "--exclude": settings.SkipNames = args[i]; break;
+                        case "--exclude": 
+                            // Instead of the connector rules.
+                            settings.ExcludeRules.RemoveAll(r => !r.Fastener);
+                            settings.ExcludeRules.AddRange(ExcludeRule.Own(args[i]));
+                            break;
                         case "--out": output = args[i]; break;
                         case "--nx": settings.Runner = Path.GetFullPath(args[i]); break;
                         case "--hole": settings.Hole = Number(args[i]); break;
@@ -93,10 +103,14 @@ namespace AssyIdealizer
                 if (settings.Runner == "")
                     settings.Runner = Engine.FindRunner();
                 var engine = new Engine();
+                if (live)
+                    engine.Live = e => Console.WriteLine("LIVE\t" + e.Kind + "\t" + e.Part + "\t" + e.Text + "\t" + (e.Shape != null ? e.Shape.Triangles : e.Places != null ? e.Places.Count : 0));
                 engine.Run(args[1], output, settings);
                 foreach (var part in engine.Parts)
                     Console.WriteLine(part.Status + "\t" + part.Source + "\t" + part.Output + "\t" + part.Fem + "\t" + part.FemInfo + part.FemError);
                 Console.WriteLine(engine.Result.message);
+                if (engine.Doubtful != "")
+                    Console.WriteLine("확인\t" + engine.Doubtful);
                 if (engine.Afm != "")
                     Console.WriteLine("AFM\t" + engine.Afm + "\t" + engine.AfmInfo);
                 if (engine.Sim != "")

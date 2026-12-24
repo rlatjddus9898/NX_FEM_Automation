@@ -58,6 +58,17 @@ namespace AssyIdealizer
         public bool Visible = true;
         public double[] Center;
         public bool Mapped { get { return Fem != ""; } }
+
+        /// <summary>One line of a placement list: id, parent id, name, PRT, FEM, state, then the matrix if there is a shape.</summary>
+        public static Place Parse(string line)
+        {
+            string[] c = line.Split('\t');
+            if (c.Length != 6 && c.Length != 18)
+                throw new InvalidDataException("배치 목록 형식이 다릅니다. " + line);
+            return new Place { Id = Int32.Parse(c[0]), Parent = Int32.Parse(c[1]), Name = c[2], Part = c[3], Fem = c[4], State = c[5],
+                               Matrix = c.Length == 6 ? null : c.Skip(6).Select(v => Double.Parse(v, CultureInfo.InvariantCulture)).ToArray() };
+        }
+
         /// <summary>A placement that has solids but is not in the AFM.</summary>
         public bool Missing { get { return State == "FEM 없음" || State == "로드 안 됨"; } }
     }
@@ -88,14 +99,10 @@ namespace AssyIdealizer
             var shapes = new Dictionary<string, Shape>(StringComparer.OrdinalIgnoreCase);
             foreach (string line in File.ReadAllLines(list, Encoding.UTF8))
             {
-                string[] c = line.Split('\t');
-                if (c.Length != 6 && c.Length != 18)
-                    throw new InvalidDataException("AFM 배치 목록 형식이 다릅니다. " + list);
-                var place = new Place { Id = Int32.Parse(c[0]), Parent = Int32.Parse(c[1]), Name = c[2], Part = c[3], Fem = c[4], State = c[5] };
+                Place place = Place.Parse(line);
                 model.Places.Add(place);
-                if (c.Length == 6)
+                if (place.Matrix == null)
                     continue;
-                place.Matrix = c.Skip(6).Select(v => Double.Parse(v, CultureInfo.InvariantCulture)).ToArray();
                 Shape shape;
                 if (!shapes.TryGetValue(place.Fem, out shape))
                 {
@@ -195,10 +202,10 @@ namespace AssyIdealizer
         {
             get
             {
-                int missing = Places.Count(p => p.Missing), suppressed = Places.Count(p => p.State == "억제");
+                int missing = Places.Count(p => p.Missing), suppressed = Places.Count(p => p.State == "억제"), skipped = Places.Count(p => p.State == "제외");
                 return "FEM " + Places.Where(p => p.Mapped).Select(p => p.Fem).Distinct(StringComparer.OrdinalIgnoreCase).Count() + "개, 배치 " +
                        Places.Count(p => p.Mapped) + "개" + (missing == 0 ? "" : ", AFM에 없는 부품 배치 " + missing + "개") +
-                       (suppressed == 0 ? "" : ", 억제 " + suppressed + "개") +
+                       (skipped == 0 ? "" : ", 제외 " + skipped + "개") + (suppressed == 0 ? "" : ", 억제 " + suppressed + "개") +
                        (Couplings.Count == 0 ? "" : ", 열 커플링 " + Couplings.Count(c => c.Made) + "개");
             }
         }

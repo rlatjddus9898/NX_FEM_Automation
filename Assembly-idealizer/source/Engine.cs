@@ -14,16 +14,14 @@ namespace AssyIdealizer
     /// <summary>Limits are in mm. 0 turns a feature off.</summary>
     public class Settings
     {
-        // DEFAULT_EXCLUDE of NX_Assy_37.py plus shcs.
-        public const string Fasteners = "insert, 인서트, hscs, shcs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
-        /// <summary>Connector products. No FEM is wanted for them.</summary>
-        public const string Connectors = "connector, 커넥터, V3004, V3305, V2004";
         public double Hole { get; set; }
         public double Blend { get; set; }
         public double Engraving { get; set; }
         public double Step { get; set; }
-        public bool SkipFasteners { get; set; }
-        /// <summary>Parts with one of these texts in the file name are skipped, with everything below them.</summary>
+        /// <summary>Off processes every part, whatever the rules say.</summary>
+        public bool Exclude { get; set; }
+        public List<ExcludeRule> ExcludeRules { get; set; }
+        /// <summary>The names of 1.6.2. Read once, so that names added by the user are kept.</summary>
         public string SkipNames { get; set; }
         public bool MakeFem { get; set; }
         public bool MakeAfm { get; set; }
@@ -33,6 +31,8 @@ namespace AssyIdealizer
         public double ElementSize { get; set; }
         public List<Material> Materials { get; set; }
         public string Runner { get; set; }
+        /// <summary>Opens the window that compares CAD and FEM during the run.</summary>
+        public bool ShowLive { get; set; }
 
         public Settings()
         {
@@ -42,28 +42,17 @@ namespace AssyIdealizer
             MakeFem = true;
             MakeAfm = true;
             MakeCoupling = true;
-            SkipNames = Connectors;
+            ShowLive = true;
+            Exclude = true;
+            ExcludeRules = ExcludeRule.Defaults();
             Runner = "";
             Materials = Material.Defaults();
         }
 
-        /// <summary>exclude_text of the journal, which looks for each text in the file name.</summary>
-        public string ExcludeText(string input)
+        /// <summary>exclude_text of the journal.</summary>
+        public string ExcludeText()
         {
-            string top = Path.GetFileNameWithoutExtension(input);
-            var words = new List<string>();
-            foreach (string word in (SkipNames ?? "").Split(',').Select(w => w.Trim()).Where(w => w != ""))
-            {
-                // V2004 is also written V 2004, V-2004 and V_2004. The journal reads M4 as a screw size.
-                Match number = Regex.Match(word, @"^([A-Za-z]+)[ _-]?(\d+)$");
-                bool split = number.Success && !Regex.IsMatch(word, @"^[mM]\d+$");
-                var forms = split ? new[] { "", " ", "-", "_" }.Select(s => number.Groups[1].Value + s + number.Groups[2].Value) : new[] { word };
-                // The assembly itself is never skipped.
-                words.AddRange(forms.Where(f => top.IndexOf(f, StringComparison.OrdinalIgnoreCase) < 0));
-            }
-            if (SkipFasteners)
-                words.Insert(0, Fasteners);
-            return String.Join(", ", words);
+            return Exclude ? String.Join(", ", ExcludeRules.Where(r => r.On).SelectMany(r => r.Forms())) : "";
         }
 
         static string FilePath { get { return Path.Combine(Engine.Home, "settings.json"); } }
@@ -73,7 +62,17 @@ namespace AssyIdealizer
             try
             {
                 if (File.Exists(FilePath))
-                    return new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+                {
+                    var saved = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new Settings();
+                    if (saved.SkipNames != null)
+                    {
+                        // V3004 and the like are covered by V####.
+                        string own = String.Join(",", ExcludeRule.Split(saved.SkipNames).Where(w => !Regex.IsMatch(w, @"^([Vv][ _-]?\d{4}|connector|커넥터)$", RegexOptions.IgnoreCase)));
+                        saved.ExcludeRules.AddRange(ExcludeRule.Own(own));
+                        saved.SkipNames = null;
+                    }
+                    return saved;
+                }
             }
             catch (Exception ex)
             {
@@ -189,7 +188,7 @@ namespace AssyIdealizer
 
         void WriteStop()
         {
-            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop", "coupling.stop", "heat.stop" })
+            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop", "coupling.stop", "heat.stop", "cad.stop" })
                 File.WriteAllText(Path.Combine(WorkDir, name), "stop");
         }
 
@@ -215,18 +214,41 @@ namespace AssyIdealizer
                 { "input", input }, { "output_dir", outputDir }, { "reference_dir", source },
                 { "hole_mm", settings.Hole }, { "blend_mm", settings.Blend },
                 { "engraving_mm", settings.Engraving }, { "engraving_mode", "recessed" }, { "step_mm", settings.Step },
-                { "exclude_text", settings.ExcludeText(input) },
+                { "exclude_text", settings.ExcludeText() },
                 { "promote", true }, { "preview", false }, { "workers", 1 }
             };
             File.WriteAllText(JobFile, new JavaScriptSerializer().Serialize(request), Utf);
-            string output = Launch(settings.Runner, journal, ReadProgress);
+            if (Live != null)
+                ReadCad(input, settings, true);
+            string starter = At("Idealize.py");
+            File.WriteAllText(starter, Encoding.UTF8.GetString(Resource("Idealize.py")).Replace("__WORK__", new JavaScriptSerializer().Serialize(WorkDir)), Utf);
+            string output = Launch(settings.Runner, starter, ReadProgress);
 
             string reply = JobFile + ".result.json";
             if (!File.Exists(reply))
                 throw new Exception("NX가 결과를 남기지 않고 종료했습니다. NX 라이선스와 Python 저널 환경을 확인하세요.\n" + output.Trim());
             Result = new JavaScriptSerializer().Deserialize<Reply>(File.ReadAllText(reply, Encoding.UTF8));
             ReadParts(input);
+            foreach (PartRow part in Parts)
+                Tell("part", Path.GetFileName(part.Source), part.Saved ? "이상화 완료" : part.Status, part.Problem);
+            KeepReports();
             FollowUp(input, settings);
+        }
+
+        /// <summary>
+        /// The journal writes one CSV per part beside its *_i.prt. 성연 does not want them there, so they go to the
+        /// folder of the run. summary.csv stays.
+        /// </summary>
+        void KeepReports()
+        {
+            var reports = rows.Select(r => r[Details]).Concat(new[] { Result.report ?? "" }).Distinct(Names)
+                              .Where(f => f.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) && Path.GetFileName(f) != "summary.csv" && File.Exists(f));
+            string folder = At("reports");
+            Directory.CreateDirectory(folder);
+            foreach (string file in reports.ToList())
+                try { File.Move(file, Path.Combine(folder, Path.GetFileName(file))); }
+                catch (IOException) { }  // Open in Excel, or a second part of the same name.
+                catch (UnauthorizedAccessException) { }
         }
 
         void NewRun()

@@ -31,6 +31,8 @@ namespace AssyIdealizer
         int bufferWidth, bufferSamples;
 
         public bool MeshLines = true, PartColors;
+        /// <summary>Pale placements get no mesh lines.</summary>
+        public bool PlainPale;
         /// <summary>0 is the real position. Larger values move the parts apart along the AFM's Z axis only.</summary>
         public double Explode
         {
@@ -46,6 +48,8 @@ namespace AssyIdealizer
         /// <summary>The other placements are drawn pale. Empty means that nothing is selected.</summary>
         public HashSet<Place> Selected = new HashSet<Place>();
         public event Action<Place> Picked = delegate { };
+        /// <summary>The user or Fit changed the camera.</summary>
+        public event Action Moved = delegate { };
 
         public AfmView(AfmModel model)
         {
@@ -85,9 +89,11 @@ namespace AssyIdealizer
         /// <summary>Back to the full quality after a drag.</summary>
         void Rest()
         {
-            if (moving)
-                Invalidate();
+            if (!moving)
+                return;
             moving = false;
+            Invalidate();
+            Moved();
         }
 
         /// <summary>The point under the cursor stays where it is.</summary>
@@ -98,6 +104,7 @@ namespace AssyIdealizer
             offsetY += (y - Height * .5 - offsetY) * (1 - next / zoom);
             zoom = next;
             Invalidate();
+            Moved();
         }
 
         /// <summary>Turns about a screen axis: 0 moves the front to the right, 1 moves it down.</summary>
@@ -141,6 +148,7 @@ namespace AssyIdealizer
             }
             start = e.Location;
             Invalidate();
+            Moved();
         }
 
         public void Look(double yaw, double elevation)
@@ -160,6 +168,29 @@ namespace AssyIdealizer
             // The parts move away from the middle of the real position, so that comes first.
             if (Extent(0))
                 Extent(explode);
+            Moved();
+        }
+
+        /// <summary>Fits more parts, unless the user has moved or zoomed.</summary>
+        public void FitUntouched()
+        {
+            if (!moving && zoom == 1 && offsetX == 0 && offsetY == 0)
+                Fit();
+        }
+
+        /// <summary>Takes over the camera of another view of the same assembly.</summary>
+        public void Follow(AfmView other)
+        {
+            for (int i = 0; i < 3; i++)
+                other.turn[i].CopyTo(turn[i], 0);
+            other.center.CopyTo(center, 0);
+            middle = other.middle;
+            radius = other.radius;
+            zoom = other.zoom;
+            offsetX = other.offsetX;
+            offsetY = other.offsetY;
+            moving = other.moving;
+            Invalidate();
         }
 
         bool Extent(double spread)
@@ -270,7 +301,7 @@ namespace AssyIdealizer
                 foreach (var group in place.Shape.Groups)
                 {
                     int color = PartColors && place.Coupling == null ? PartColor(place.Fem) : group.Key;
-                    Fill(group.Value, t, pale ? Pale(color) : color, index, w, h, MeshLines && !moving ? .6 * samples : 0);
+                    Fill(group.Value, t, pale ? Pale(color) : color, index, w, h, MeshLines && !moving && !(pale && PlainPale) ? .6 * samples : 0);
                 }
             }
             Show(g, samples, w);
@@ -385,7 +416,7 @@ namespace AssyIdealizer
             Axis(g, turn[0][0], turn[1][0], Color.IndianRed, "X");
             Axis(g, turn[0][1], turn[1][1], Color.FromArgb(0, 122, 112), "Y");
             Axis(g, turn[0][2], turn[1][2], Color.FromArgb(38, 98, 186), "Z");
-            TextRenderer.DrawText(g, "휠 누르고 드래그: 회전   |   Shift+휠 버튼: 이동   |   휠: 확대/축소   |   더블클릭: 맞춤", small,
+            TextRenderer.DrawText(g, Width < 560 ? "휠 누르고 드래그: 회전   |   휠: 확대/축소" : "휠 누르고 드래그: 회전   |   Shift+휠 버튼: 이동   |   휠: 확대/축소   |   더블클릭: 맞춤", small,
                                   new Rectangle(90, Height - 28, Width - 100, 22), Color.FromArgb(94, 110, 128),
                                   TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }

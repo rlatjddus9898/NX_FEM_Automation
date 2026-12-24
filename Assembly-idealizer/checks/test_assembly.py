@@ -75,14 +75,14 @@ class AssemblyRun(unittest.TestCase):
     def test_every_level_once_and_sources_unchanged(self):
         top = self.assembly()
         before = {p: p.read_bytes() for p in self.cad.glob('*.prt')}
-        run = self.run_exe(top)
+        run = self.run_exe(top, '--with-fasteners')
         self.assertEqual(run.returncode, 0, run.stderr + run.stdout)
         self.assertEqual(self.saved(), {'bracket_i.prt', '패널, A_i.prt', 'beam4_i.prt', 'bolt_M4x10_i.prt'})
         self.assertEqual({p: p.read_bytes() for p in self.cad.glob('*.prt')}, before)
         self.assertEqual(run.stdout.count('bracket.prt\t'), 1)
         job = self.job()
         self.assertEqual([job[k] for k in ('hole_mm', 'blend_mm', 'engraving_mm', 'step_mm', 'promote', 'exclude_text')],
-                         [25, 25, .6, 0, True, 'connector, 커넥터, ' + ', '.join('V' + s + n for n in ('3004', '3305', '2004') for s in ('', ' ', '-', '_'))])
+                         [25, 25, .6, 0, True, 'connector, 커넥터, V####, M####'])
 
     def test_second_run_keeps_first_result(self):
         top = self.assembly()
@@ -94,32 +94,103 @@ class AssemblyRun(unittest.TestCase):
         self.part('bolt_M4x10.prt')
         self.part('NAS1351_SHCS.prt')
         self.part('plate.prt')
-        run = self.run_exe(self.part('top.prt', solid=False, children=['bolt_M4x10.prt', 'NAS1351_SHCS.prt', 'plate.prt']),
-                           '--skip-fasteners')
+        run = self.run_exe(self.part('top.prt', solid=False, children=['bolt_M4x10.prt', 'NAS1351_SHCS.prt', 'plate.prt']))
         self.assertEqual(self.saved(), {'plate_i.prt'})
         self.assertIn('제외\t', run.stdout)
+        self.assertNotIn('확인\t', run.stdout)
+        self.assertFalse(list((self.cad/'top_idealized_parts').glob('bolt*')) + list((self.cad/'top_idealized_parts').glob('NAS*')))
+        self.part('beam4.prt')
+        run = self.run_exe(self.part('top2.prt', solid=False, children=['bolt_M4x10.prt', 'beam4.prt', 'plate.prt']))
+        self.assertIn('확인하세요. beam4.prt', run.stdout)
 
     def test_connectors_get_no_fem(self):
-        parts = ['abc_v3004.prt', 'V 2004-10.prt', 'V-3305.prt', '커넥터.prt']
-        for name in parts + ['pin.prt', 'fpga.prt', 'V9999.prt']:
+        parts = ['abc_v3004.prt', 'v4501-125.prt', 'V 2004-10.prt', 'V-3305.prt', 'm4104.prt', 'M4104-2.prt', '커넥터.prt']
+        kept = ['fpga.prt', 'V45012.prt', 'REV2024.prt', 'plate_M1200.prt', 'M41045.prt', 'V301.prt']
+        for name in parts + kept + ['pin.prt']:
             self.part(name)
         self.part('IO_Connector.prt', solid=False, children=['pin.prt'])
-        children = parts + ['IO_Connector.prt', 'fpga.prt', 'V9999.prt']
-        fems = lambda name: {p.name for p in (self.cad/(name + '_idealized_parts')).glob('*.fem')}
-        run = self.run_exe(self.part('box.prt', solid=False, children=children), fem=True)
-        self.assertEqual((run.returncode, fems('box')), (0, {'fpga_i.fem', 'V9999_i.fem'}), run.stdout + run.stderr)
-        self.assertIn('FEM 2개, 배치 2개', run.stdout)
+        children = parts + kept + ['IO_Connector.prt']
+        run = self.run_exe(self.part('box.prt', solid=False, children=children))
+        self.assertEqual((run.returncode, self.saved('box_idealized_parts')), (0, {n[:-4] + '_i.prt' for n in kept}), run.stdout + run.stderr)
         # The assembly itself is not skipped for its name.
         run = self.run_exe(self.part('V3004_box.prt', solid=False, children=['fpga.prt', 'V-3305.prt']), fem=True)
-        self.assertEqual((run.returncode, fems('V3004_box')), (0, {'fpga_i.fem'}), run.stdout + run.stderr)
-        run = self.run_exe(self.part('all.prt', solid=False, children=children), '--exclude', 'v9999', fem=True)
-        self.assertEqual(len(fems('all')), 6, run.stdout + run.stderr)
+        self.assertEqual({p.name for p in (self.cad/'V3004_box_idealized_parts').glob('*.fem')}, {'fpga_i.fem'}, run.stdout + run.stderr)
+        run = self.run_exe(self.part('all.prt', solid=False, children=children), '--exclude', 'V301, v3004')
+        self.assertEqual(len(self.saved('all_idealized_parts')), len(children) - 2, run.stdout + run.stderr)
+
+    def test_rules_of_an_older_version(self):
+        home = self.base/'home'/'AssyIdealizer'
+        home.mkdir(parents=True)
+        (home/'settings.json').write_text(json.dumps({'SkipFasteners': False, 'SkipNames': 'connector, V3004, heatsink'}), encoding='utf-8')
+        run = subprocess.run(['mono', str(self.settings_probe())], env=dict(self.env, MONO_PATH=str(EXE.parent)), capture_output=True, text=True)
+        self.assertEqual(run.stdout.strip(), 'm3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer, shcs, hscs, insert, 인서트, connector, 커넥터, V####, M####, heatsink', run.stderr)
+
+    def settings_probe(self):
+        source = self.base/'Probe.cs'
+        source.write_text('class P { static void Main() { System.Console.WriteLine(AssyIdealizer.Settings.Load().ExcludeText()); } }')
+        subprocess.run(['mcs', '-r:' + str(EXE), '-out:' + str(self.base/'Probe.exe'), str(source)], check=True)
+        return self.base/'Probe.exe'
+
+    def test_excluded_parts_stay_in_the_cad_of_the_couplings(self):
+        self.stack()
+        for name in ('bolt_M4x10', 'V3004', 'M4104', 'P77', 'pin', 'nut'):
+            self.part(name + '.prt')
+        self.part('screw_M5_set.prt', solid=False, children=['pin.prt', 'nut.prt', 'gone.prt'])
+        self.part('V3305.prt', solid=False, children=['plate.prt'])  # plate has a FEM elsewhere
+        children = ['plate.prt', 'board.prt', 'bolt_M4x10.prt', 'V3004.prt', 'M4104.prt', 'P77.prt', 'screw_M5_set.prt', 'V3305.prt', 'bolt_M4x10.prt']
+        home = self.base/'home'/'AssyIdealizer'
+        top = self.part('top.prt', solid=False, children=children)
+        for number, options in enumerate(([], ['--live'])):
+            run = self.run_exe(top, '--exclude', 'V####, M####, P77', *options, coupling=True)
+            out = self.cad/('top_idealized_parts' + ('_02' if number else ''))
+            self.assertIn('FEM 2개, 배치 2개', run.stdout + run.stderr)
+            self.assertNotIn('원본 없이', run.stdout)
+            self.assertEqual({p.name for p in out.glob('*.prt')}, {n + '.prt' for n in (
+                'top', 'plate', 'plate_i', 'board', 'board_i', 'bolt_M4x10', 'V3004', 'M4104', 'P77', 'screw_M5_set', 'pin', 'nut')})
+            rows = [line.split('\t') for line in (out/'afm_view'/'top_i.afm.tsv').read_text(encoding='utf-8').splitlines()]
+            self.assertEqual({row[5] for row in rows if row[2].split('.')[0] not in ('plate', 'board')} - {'하위 조립품'}, {'제외'}, rows)
+
+    def test_afm_without_the_excluded_cad(self):
+        self.stack()
+        self.part('bolt_M4.prt', solid=False, children=['pin.prt'])
+        self.part('pin.prt')
+        run = self.run_exe(self.part('top.prt', solid=False, children=['plate.prt', 'bolt_M4.prt']), coupling=True, MOCK_CAD_CRASH='1')
+        self.assertIn('FEM 1개, 배치 1개, 제외한 부품의 원본 없이 조립해', run.stdout + run.stderr)
+        self.assertFalse((self.cad/'top_idealized_parts'/'bolt_M4.prt').exists())
 
     def test_couplings_without_the_connector(self):
         scan = self.scan(self.BOND, contacts=(self.CONTACT,))
         run = self.run_exe(self.stack(), '--exclude', 'board', coupling=True, MOCK_SCAN=scan)
         self.assertIn('FEM 1개, 배치 2개', run.stdout + run.stderr)
-        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개', run.stdout)
+        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 제외 1개', run.stdout)
+
+    def test_live_events_and_no_csv_per_part(self):
+        self.stack()
+        self.part('inch.prt', units='inch')
+        self.part('sub.prt', solid=False, children=['plate.prt'], at=[[0, -1, 0, 5, 1, 0, 0, 0, 0, 0, 1, 7]])
+        turned = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 100]
+        self.part('V3004.prt')
+        top = self.part('top.prt', solid=False, children=['plate.prt', 'board.prt', 'inch.prt', 'V3004.prt', 'sub.prt', 'lost.prt'],
+                        at=[turned]*5)
+        run = self.run_exe(top, '--live', fem=True)
+        live = [line.split('\t')[1:] for line in run.stdout.splitlines() if line.startswith('LIVE\t')]
+        kinds = [event[0] for event in live]
+        self.assertEqual(live[0], ['places', '', '', '7'], run.stdout + run.stderr)
+        self.assertEqual({tuple(e[1::2]) for e in live if e[0] == 'cad'}, {(n + '.prt', '12') for n in ('plate', 'board', 'inch', 'V3004')})
+        self.assertLess(max(i for i, k in enumerate(kinds) if k == 'cad'), kinds.index('part'))
+        self.assertIn(['part', 'V3004.prt', '제외', '0'], live)
+        self.assertEqual([e[1:] for e in live if e[0] == 'fem'], [[n, 'FEM 완료, 요소 162개', '108'] for n in ('plate.prt', 'board.prt')])
+        self.assertTrue(any(e[:2] == ['part', 'inch.prt'] and 'FEM 실패' in e[2] for e in live))
+        places, = (self.base/'home').glob('AssyIdealizer/runs/*/cad.places')
+        deep = places.read_text(encoding='utf-8').splitlines()[5].split('\t')
+        self.assertEqual((deep[2:4], [float(v) for v in deep[6:]]), (['plate', 'plate.prt'], [0, -1, 0, 5, 1, 0, 0, 0, 0, 0, 1, 107]))
+        out = self.cad/'top_idealized_parts'
+        self.assertEqual([p.name for p in out.glob('*.csv')], ['summary.csv'])
+        self.assertTrue((places.parent/'reports'/'plate_idealized.csv').is_file())
+        # Without CAD shapes the run goes on.
+        run = self.run_exe(top, '--live', fem=True, MOCK_CAD_FAIL='1')
+        self.assertIn('CAD 형상을 읽지 못함', run.stdout)
+        self.assertIn('FEM 2개, 배치 3개', run.stdout)
 
     def test_same_name_in_two_folders(self):
         self.part('a/plate.prt')
@@ -175,7 +246,7 @@ class AssemblyRun(unittest.TestCase):
         top = self.part('top.prt', solid=False, suppressed='hidden.prt',
                         children=['sub.prt', 'bracket.prt', 'sub.prt', 'hidden.prt', 'bolt_M4x10.prt', 'lost.prt'])
         before = {p: p.read_bytes() for p in self.cad.glob('*.prt')}
-        run = self.run_exe(top, '--skip-fasteners', fem=True)
+        run = self.run_exe(top, fem=True)
         out = self.cad/'top_idealized_parts'
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)  # lost.prt
         self.assertEqual({p.name for p in out.glob('*.fem')}, {'bracket_i.fem', '패널, A_i.fem', 'hidden_i.fem'}, run.stdout)

@@ -43,7 +43,7 @@ def watch(module):
         return group(part, name, label, elements, log, notes)
 
     def create_coupling(part, simulation, name, primary, secondary, *rest):
-        stage('커플링 만들기 ' + name)
+        stage('커플링 만들기 %d/%d %s' % (len(made) + len(broken) + 1, wanted(), name))
         pair = name[1:name.index(']')]
         try:
             result = coupling(part, simulation, name, primary, secondary, *rest)
@@ -56,6 +56,15 @@ def watch(module):
     module.run_bolt_scan, module.collect_elements = run_bolt_scan, collect_elements
     module.create_group, module.create_coupling = create_group, create_coupling
     return made, broken
+
+
+def wanted():
+    """How many joints the scan found with enough confidence. For the progress bar."""
+    try:
+        with io.open(os.path.join(HERE, 'nx_bolt_scan_joints.csv'), encoding='utf-8-sig', newline='') as file:
+            return sum(row.get('confidence') != '낮음' for row in csv.DictReader(file))
+    except (OSError, ValueError):
+        return 0
 
 
 def read_log(path):
@@ -91,7 +100,7 @@ def patch(path, sides):
             file.write(struct.pack('<ii', color, len(points)//9) + struct.pack('<%df' % len(points), *points))
 
 
-def results(module, made, broken):
+def results(module, made, broken, skipped):
     joints = os.path.join(HERE, 'nx_bolt_scan_joints.csv')
     log = os.path.join(HERE, module.LOG_FILENAME)
     if not os.path.isfile(joints):
@@ -119,6 +128,8 @@ def results(module, made, broken):
             note = '신뢰도 낮음, ' + (row['why'] or '이유 없음')
         else:
             state, note = '실패', '만들지 못함. 로그를 확인하세요.'
+        if state == '실패' and skipped.intersection((row['primary'].casefold(), row['secondary'].casefold())):
+            state, note = '제외', 'FEM을 만들지 않기로 한 부품'
         rows.append([state, pair, name, row['primary'], row['secondary'], value, row['kind'], row['size'], row['bolt_count'], note])
     write(at('tsv'), ''.join('\t'.join(line(v) for v in row) + '\n' for row in rows))
 
@@ -143,7 +154,7 @@ def main():
     made, broken = watch(module)
     module.main()
     stage('결과 정리')
-    results(module, made, broken)
+    results(module, made, broken, set(name.casefold() for name in paths['skipped']))
     stage('SIM 저장')
     save(sim)
     return note

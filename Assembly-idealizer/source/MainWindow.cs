@@ -16,12 +16,13 @@ namespace AssyIdealizer
         const AnchorStyles TopRight = AnchorStyles.Top | AnchorStyles.Right;
 
         readonly Settings settings = Settings.Load();
-        readonly Label drop, runner, stage, summary;
+        readonly Label excluded, drop, runner, stage, summary;
         readonly NumericUpDown hole, blend, engraving, step, element;
-        readonly TextBox names;
-        readonly CheckBox fasteners, fem, afm, coupling;
-        readonly Button browse, chooseRunner, start, stop, openResult, openLog, materials, view, heatLoads;
-        readonly ProgressBar meter;
+        readonly CheckBox compare;
+        LiveWindow live;
+        readonly CheckBox exclude, fem, afm, coupling;
+        readonly Button excludeList, browse, chooseRunner, start, stop, openResult, openLog, materials, view, heatLoads;
+        readonly StepBars meter;
         readonly ListView list;
         string input;
         Engine engine;
@@ -29,11 +30,11 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화·FEM·AFM 1.6.2";
+            Text = "조립품 일괄 이상화·FEM·AFM 1.7.0";
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
-            ClientSize = new Size(860, 660);
+            ClientSize = new Size(860, 688);
             MinimumSize = new Size(760, 520);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
@@ -51,11 +52,12 @@ namespace AssyIdealizer
             engraving = AddLimit("음각 최대 깊이", 276, settings.Engraving);
             step = AddLimit("단차 최대 높이", 406, settings.Step);
             Add(new Label { Text = "단위 mm, 0은 제거 안 함", Bounds = new Rectangle(536, 119, 170, 22), ForeColor = Muted });
-            fasteners = Add(new CheckBox { Text = "체결류 제외 (M3~M12, washer, insert, hscs, shcs)",
-                                           Bounds = new Rectangle(16, 150, 330, 24), Checked = settings.SkipFasteners });
-            Add(new Label { Text = "제외할 이름", Bounds = new Rectangle(362, 153, 76, 20) });
-            names = Add(new TextBox { Bounds = new Rectangle(440, 149, 404, 26), Anchor = Wide, Text = settings.SkipNames });
-            new ToolTip().SetToolTip(names, "파일 이름에 이 문구가 있는 부품은 하위 부품까지 이상화와 FEM에서 뺍니다. 쉼표로 나눕니다.");
+            compare = Add(new CheckBox { Text = "CAD | FEM 비교 창", Bounds = new Rectangle(712, 116, 134, 24), Checked = settings.ShowLive });
+            exclude = Add(new CheckBox { Text = "체결류 제외 (M3~M12, Washer + 다음 규칙)", Bounds = new Rectangle(16, 150, 286, 24), Checked = settings.Exclude });
+            excludeList = AddButton("제외 목록", 304, 148, 92, 28, ChooseExcluded);
+            excluded = Add(new Label { Bounds = new Rectangle(404, 150, 440, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
+                                       TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
+            exclude.CheckedChanged += (o, e) => RefreshState();
             fem = Add(new CheckBox { Text = "모든 _i.prt에 FEM 생성 (Space Systems Thermal, TET)", Bounds = new Rectangle(16, 180, 340, 24),
                                      Checked = settings.MakeFem });
             afm = Add(new CheckBox { Text = "최상위 AFM 조립", Bounds = new Rectangle(362, 180, 122, 24), Checked = settings.MakeAfm });
@@ -83,11 +85,11 @@ namespace AssyIdealizer
             stop = AddButton("중지", 740, 256, 104, 40, Stop);
             stop.Anchor = TopRight;
 
-            meter = Add(new ProgressBar { Bounds = new Rectangle(16, 306, 828, 10), Anchor = Wide });
-            stage = Add(new Label { Bounds = new Rectangle(16, 320, 828, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
+            meter = Add(new StepBars { Bounds = new Rectangle(16, 304, 828, 36), Anchor = Wide });
+            stage = Add(new Label { Bounds = new Rectangle(16, 344, 828, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
                                     TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
 
-            list = Add(new ListView { Bounds = new Rectangle(16, 348, 828, 210), View = View.Details, FullRowSelect = true,
+            list = Add(new ListView { Bounds = new Rectangle(16, 372, 828, 214), View = View.Details, FullRowSelect = true,
                                       ShowItemToolTips = true,
                                       Anchor = Wide | AnchorStyles.Bottom });
             list.Columns.Add("상태", 100);
@@ -95,19 +97,20 @@ namespace AssyIdealizer
             list.Columns.Add("이상화 PRT", 150);
             list.Columns.Add("FEM", 220);
             list.Columns.Add("내용", 200);
-            summary = Add(new Label { Bounds = new Rectangle(16, 566, 456, 78), AutoEllipsis = true, UseMnemonic = false,
+            summary = Add(new Label { Bounds = new Rectangle(16, 594, 456, 78), AutoEllipsis = true, UseMnemonic = false,
                                       Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom });
-            openLog = AddButton("실행 기록", 608, 570, 112, 34, () => Open(engine.WorkDir));
-            openResult = AddButton("결과 폴더", 732, 570, 112, 34, () => Open(ResultFolder()));
-            materials = AddButton("FEM 재료 지정", 732, 610, 112, 34, ChooseMaterials);
-            view = AddButton("AFM 3D 보기", 608, 610, 112, 34, () => ShowAfm(false));
-            heatLoads = AddButton("소자 발열 입력", 484, 610, 112, 34, () => ShowAfm(true));
+            openLog = AddButton("실행 기록", 608, 598, 112, 34, () => Open(engine.WorkDir));
+            openResult = AddButton("결과 폴더", 732, 598, 112, 34, () => Open(ResultFolder()));
+            materials = AddButton("FEM 재료 지정", 732, 638, 112, 34, ChooseMaterials);
+            view = AddButton("AFM 3D 보기", 608, 638, 112, 34, () => ShowAfm(false));
+            heatLoads = AddButton("소자 발열 입력", 484, 638, 112, 34, () => ShowAfm(true));
             materials.Anchor = view.Anchor = heatLoads.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
             openLog.Anchor = openResult.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
 
             DragEnter += (o, e) => e.Effect = !running && Dropped(e) != null ? DragDropEffects.Copy : DragDropEffects.None;
             DragDrop += (o, e) => { if (!running && Dropped(e) != null) SelectInput(Dropped(e)); };
             FormClosing += CloseSafely;
+            meter.Begin(settings);
             RefreshState();
             if (file != null)
                 Shown += (o, e) => { if (SelectInput(file)) Start(); };
@@ -157,7 +160,7 @@ namespace AssyIdealizer
             drop.Text = input;
             engine = null;
             list.Items.Clear();
-            meter.Value = 0;
+            meter.Begin(settings);
             stage.Text = "";
             Say("원본은 그대로 두고, 조립품 옆의 새 폴더에 *_i.prt, FEM, AFM을 저장합니다.", false);
             RefreshState();
@@ -176,6 +179,14 @@ namespace AssyIdealizer
             return true;
         }
 
+        void ChooseExcluded()
+        {
+            using (var dialog = new ExcludeWindow(settings.ExcludeRules))
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                    settings.ExcludeRules = dialog.Rules;
+            RefreshState();
+        }
+
         void Start()
         {
             if (input == null || (!Engine.IsRunner(settings.Runner) && !ChooseRunner()))
@@ -184,8 +195,8 @@ namespace AssyIdealizer
             settings.Blend = (double)blend.Value;
             settings.Engraving = (double)engraving.Value;
             settings.Step = (double)step.Value;
-            settings.SkipFasteners = fasteners.Checked;
-            settings.SkipNames = names.Text;
+            settings.Exclude = exclude.Checked;
+            settings.ShowLive = compare.Checked;
             settings.MakeFem = fem.Checked;
             settings.MakeAfm = afm.Checked;
             settings.MakeCoupling = coupling.Checked;
@@ -200,11 +211,22 @@ namespace AssyIdealizer
             catch (UnauthorizedAccessException) { }
 
             list.Items.Clear();
-            meter.Value = 0;
+            meter.Begin(settings);
             stage.Text = "NX를 시작하는 중입니다. 창 없이 실행됩니다.";
             Say("", false);
             var job = engine = new Engine();
             job.Update = p => Post(() => ShowProgress(p));
+            if (live != null)
+                live.Close();
+            live = null;
+            if (settings.ShowLive && settings.MakeFem)
+            {
+                // Closing it does not stop the run.
+                var window = live = new LiveWindow(input, settings);
+                window.FormClosed += (o, e) => { if (live == window) live = null; };
+                job.Live = e => Post(() => { if (live == window) window.Receive(e); });
+                window.Show();
+            }
             running = true;
             RefreshState();
             string file = input;
@@ -239,9 +261,9 @@ namespace AssyIdealizer
 
         void ShowProgress(Progress p)
         {
-            int percent;
-            if (Int32.TryParse(p.percentage, out percent))
-                meter.Value = Math.Max(0, Math.Min(100, percent));
+            meter.ShowProgress(p);
+            if (live != null)
+                live.ShowProgress(p);
             stage.Text = p.overall + "   |   " + p.file + "   |   " + p.stage;
         }
 
@@ -254,6 +276,7 @@ namespace AssyIdealizer
                 return;
             }
             stage.Text = "";
+            meter.Finish(engine, error);
             foreach (var part in engine.Parts.OrderByDescending(p => p.Problem || p.FemError != ""))
             {
                 var row = new ListViewItem(new[] { part.Status, Path.GetFileName(part.Source),
@@ -272,10 +295,10 @@ namespace AssyIdealizer
             {
                 string status = engine.Result.status;
                 bool good = (status == "ok" || status == "unchanged") && engine.Parts.Any(p => p.Saved) && !engine.FollowUpProblem;
-                if (good)
-                    meter.Value = 100;
                 Say((good ? "완료. " : status == "stopped" ? "" : status == "error" ? "실패. " : "확인 필요. ") + engine.Result.message + FollowUpText(), !good);
             }
+            if (live != null)
+                live.Finish(engine, error, summary.Text, summary.ForeColor == Danger);
             RefreshState();
             // Without view data the summary above already says why.
             if (engine.Afm != "" && AfmModel.Exists(ResultFolder()))
@@ -286,6 +309,8 @@ namespace AssyIdealizer
         {
             int made = engine.Parts.Count(p => p.Fem != ""), failed = engine.Parts.Count(p => p.FemError != "");
             string text = made + failed == 0 ? "" : "\nFEM " + made + "개 생성" + (failed == 0 ? "" : ", " + failed + "개 실패");
+            if (engine.Doubtful != "")
+                text += "\n" + engine.Doubtful;
             if (engine.FemError != "")
                 text += "\n" + engine.FemError;
             if (engine.Afm != "")
@@ -367,8 +392,12 @@ namespace AssyIdealizer
         void RefreshState()
         {
             runner.Text = Engine.IsRunner(settings.Runner) ? "NX   " + settings.Runner : "NX를 찾지 못했습니다. [NX 경로]에서 run_journal.exe를 선택하세요.";
-            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, fasteners, names, fem })
+            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, exclude, compare, fem })
                 c.Enabled = !running;
+            excludeList.Enabled = !running && exclude.Checked;
+            var off = settings.ExcludeRules.Where(r => !r.On).Select(r => r.Label).ToList();
+            excluded.Text = !exclude.Checked ? "모든 부품을 처리합니다" :
+                String.Join(", ", settings.ExcludeRules.Where(r => r.On).Select(r => r.Label).Except(new[] { "M3 ~ M12", "Washer" })) + (off.Count == 0 ? "" : "   (제외 안 함: " + String.Join(", ", off) + ")");
             afm.Enabled = element.Enabled = !running && fem.Checked;
             coupling.Enabled = afm.Enabled && afm.Checked;
             start.Enabled = !running && input != null;
