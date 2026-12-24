@@ -31,8 +31,6 @@ namespace AssyIdealizer
         int bufferWidth, bufferSamples;
 
         public bool MeshLines = true, PartColors;
-        /// <summary>Pale placements get no mesh lines.</summary>
-        public bool PlainPale;
         /// <summary>0 is the real position. Larger values move the parts apart along the AFM's Z axis only.</summary>
         public double Explode
         {
@@ -48,8 +46,6 @@ namespace AssyIdealizer
         /// <summary>The other placements are drawn pale. Empty means that nothing is selected.</summary>
         public HashSet<Place> Selected = new HashSet<Place>();
         public event Action<Place> Picked = delegate { };
-        /// <summary>The user or Fit changed the camera.</summary>
-        public event Action Moved = delegate { };
 
         public AfmView(AfmModel model)
         {
@@ -93,7 +89,6 @@ namespace AssyIdealizer
                 return;
             moving = false;
             Invalidate();
-            Moved();
         }
 
         /// <summary>The point under the cursor stays where it is.</summary>
@@ -104,7 +99,6 @@ namespace AssyIdealizer
             offsetY += (y - Height * .5 - offsetY) * (1 - next / zoom);
             zoom = next;
             Invalidate();
-            Moved();
         }
 
         /// <summary>Turns about a screen axis: 0 moves the front to the right, 1 moves it down.</summary>
@@ -148,7 +142,6 @@ namespace AssyIdealizer
             }
             start = e.Location;
             Invalidate();
-            Moved();
         }
 
         public void Look(double yaw, double elevation)
@@ -168,7 +161,6 @@ namespace AssyIdealizer
             // The parts move away from the middle of the real position, so that comes first.
             if (Extent(0))
                 Extent(explode);
-            Moved();
         }
 
         /// <summary>Fits more parts, unless the user has moved or zoomed.</summary>
@@ -176,21 +168,6 @@ namespace AssyIdealizer
         {
             if (!moving && zoom == 1 && offsetX == 0 && offsetY == 0)
                 Fit();
-        }
-
-        /// <summary>Takes over the camera of another view of the same assembly.</summary>
-        public void Follow(AfmView other)
-        {
-            for (int i = 0; i < 3; i++)
-                other.turn[i].CopyTo(turn[i], 0);
-            other.center.CopyTo(center, 0);
-            middle = other.middle;
-            radius = other.radius;
-            zoom = other.zoom;
-            offsetX = other.offsetX;
-            offsetY = other.offsetY;
-            moving = other.moving;
-            Invalidate();
         }
 
         bool Extent(double spread)
@@ -301,7 +278,7 @@ namespace AssyIdealizer
                 foreach (var group in place.Shape.Groups)
                 {
                     int color = PartColors && place.Coupling == null ? PartColor(place.Fem) : group.Key;
-                    Fill(group.Value, t, pale ? Pale(color) : color, index, w, h, MeshLines && !moving && !(pale && PlainPale) ? .6 * samples : 0);
+                    Fill(group.Value, t, pale ? Pale(color) : color, index, w, h, MeshLines && !moving ? .6 * samples : 0);
                 }
             }
             Show(g, samples, w);

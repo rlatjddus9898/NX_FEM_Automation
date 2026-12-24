@@ -284,6 +284,7 @@ namespace AssyIdealizer
             if (Parts.Any(p => p.Fem != "" && Names.Equals(Path.GetFullPath(p.Source), Path.GetFullPath(input))))
                 AfmInfo += ", 최상위 조립품 자체 솔리드의 FEM은 조립할 자리가 없어 제외";
             AfmInfo += without + note;
+            TellAfm();
         }
 
         /// <summary>
@@ -298,7 +299,7 @@ namespace AssyIdealizer
                 return new List<string>();
             // The idealization stops at an excluded assembly. Only NX knows what is below.
             if (!File.Exists(At("cad.json")))
-                ReadCad(input, settings, false);
+                ReadCad(input, settings);
             CheckStop();
             var parts = File.Exists(At("cad.files")) ? File.ReadAllLines(At("cad.files"), Encoding.UTF8).Select(line => line.Split('\t')).ToList() : new List<string[]>();
             var below = parts.ToLookup(c => c[1]);

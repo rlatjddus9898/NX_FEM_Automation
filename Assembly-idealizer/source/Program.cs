@@ -8,12 +8,14 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.7.1.0")]
+[assembly: AssemblyVersion("1.7.2.0")]
 
 namespace AssyIdealizer
 {
     static class Program
     {
+        public static readonly string Version = typeof(Program).Assembly.GetName().Version.ToString(3);
+
         [STAThread]
         static int Main(string[] args)
         {
@@ -55,7 +57,7 @@ namespace AssyIdealizer
                     throw new Exception("--run 뒤에 조립품 PRT를 지정하세요.");
                 var settings = new Settings();
                 string output = null;
-                bool live = false; // prints what the comparison window would show
+                bool live = false; // prints what the 3D window would show
                 for (int i = 2; i < args.Length; i++)
                 {
                     string option = args[i];
@@ -103,6 +105,11 @@ namespace AssyIdealizer
                 if (settings.Runner == "")
                     settings.Runner = Engine.FindRunner();
                 var engine = new Engine();
+                if (live)
+                {
+                    string last = "";
+                    engine.Update = p => { string now = p.overall + "\t" + p.stage; if (now != last) Console.WriteLine("STAGE\t" + (last = now)); };
+                }
                 if (live)
                     engine.Live = e => Console.WriteLine("LIVE\t" + e.Kind + "\t" + e.Part + "\t" + e.Text + "\t" + (e.Shape != null ? e.Shape.Triangles : e.Places != null ? e.Places.Count : 0));
                 engine.Run(args[1], output, settings);

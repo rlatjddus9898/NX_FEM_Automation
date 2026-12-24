@@ -1,4 +1,4 @@
-"""NXOpen stand-in for CadView.py. Run by mocknx.py. The real capture_mesh of NX_Assy_37.py reads the triangles face by face."""
+"""NXOpen stand-in for CadView.py. Run by mocknx.py."""
 import itertools
 import json
 import os
@@ -11,21 +11,11 @@ from types import SimpleNamespace as NS
 if os.environ.get('MOCK_CAD_CRASH'):
     sys.exit('no license')
 tags = itertools.count(1)
-faces = {}
 opened = {}
 
 
 class NXException(Exception):
     pass
-
-
-def box_faces(box):
-    x, y, z, dx, dy, dz = box
-    corner = lambda i: (x + dx*(i & 1), y + dy*(i >> 1 & 1), z + dz*(i >> 2))
-    for a, b, c, d in ((0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)):
-        tag = next(tags)
-        faces[tag] = [(corner(a), corner(b), corner(c)), (corner(a), corner(c), corner(d))]
-        yield NS(Tag=tag, Color=36)
 
 
 class Component:
@@ -62,26 +52,16 @@ def children(part, at):
 def open_part(path):
     if path not in opened:
         data = json.loads(Path(path).read_text(encoding='utf-8'))
-        part = NS(FullPath=path, Leaf=Path(path).stem, Tag=next(tags), data=data, PartUnits='in' if data.get('units') == 'inch' else 'mm',
-                  Colors=NS(Find=lambda i: NS(GetRgb=lambda: NS(**dict(zip('RGB', data.get('rgb', [1.0, .5, 0.0])))))))
-        boxes = data.get('boxes', [[0, 0, 0, 300, 400, 20]]) if data.get('solid', True) else []
-        part.Bodies = [NS(Tag=next(tags), IsSolidBody=True, OwningPart=part, GetFaces=lambda f=list(box_faces(b)): f) for b in boxes]
+        part = NS(FullPath=path, Leaf=Path(path).stem, Tag=next(tags), data=data)
+        part.Bodies = [NS(IsSolidBody=True)] if data.get('solid', True) else []
         part.ComponentAssembly = NS(RootComponent=NS(GetChildren=lambda: children(part, IDENTITY)) if data.get('children') else None)
         opened[path] = part
     return opened[path]
 
 
-def tessellate(tag, params):
-    if os.environ.get('MOCK_CAD_FAIL'):
-        raise NXException('no facets')
-    return tag
-
-
-facet = NS(TessellationParameters=NS, TessellateFace=tessellate, AskNumFacetsInTessellation=lambda h: len(faces[h]), AskFaceOfTessellation=lambda h: h,
-           AskErrorsDuringTessellation=lambda h: ([], 0), AskFacetDataOfTessellation=lambda h, i: (faces[h][i], None), DeleteTessellation=lambda h: None)
-
-
 def transform(tag):
+    if occurrences[tag].DisplayName == os.environ.get('MOCK_NO_PLACE'):
+        raise NXException('no transform')
     return [occurrences[tag].at[r:r + 4] for r in (0, 4, 8)] + [[0, 0, 0, 1]]
 
 
@@ -99,9 +79,9 @@ parts = NS(LoadOptions=NS(SetSearchDirectories=lambda paths, deep: None), OpenBa
 nx = sys.modules['NXOpen'] = types.ModuleType('NXOpen')
 nx.NXException = NXException
 nx.Session = NS(GetSession=lambda: NS(Parts=parts))
-nx.BasePart = NS(Units=NS(Millimeters='mm', Inches='in'))
+nx.BasePart = NS(Units=NS(Millimeters='mm'))
 nx.LoadOptions = NS(LoadMethod=NS(SearchDirectories=1), LoadComponents=NS(All=1), LoadOption=NS(FullyLoad=1))
 nx.CAE = sys.modules['NXOpen.CAE'] = types.ModuleType('NXOpen.CAE')
 nx.UF = sys.modules['NXOpen.UF'] = types.ModuleType('NXOpen.UF')
-nx.UF.UFSession = NS(GetUFSession=lambda: NS(Facet=facet, Assem=NS(AskTransformOfOcc=transform)))
+nx.UF.UFSession = NS(GetUFSession=lambda: NS(Assem=NS(AskTransformOfOcc=transform)))
 runpy.run_path(sys.argv[1], run_name='__main__')

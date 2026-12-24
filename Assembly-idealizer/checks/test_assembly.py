@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -176,8 +177,8 @@ class AssemblyRun(unittest.TestCase):
         live = [line.split('\t')[1:] for line in run.stdout.splitlines() if line.startswith('LIVE\t')]
         kinds = [event[0] for event in live]
         self.assertEqual(live[0], ['places', '', '', '7'], run.stdout + run.stderr)
-        self.assertEqual({tuple(e[1::2]) for e in live if e[0] == 'cad'}, {(n + '.prt', '12') for n in ('plate', 'board', 'inch', 'V3004')})
-        self.assertLess(max(i for i, k in enumerate(kinds) if k == 'cad'), kinds.index('part'))
+        self.assertEqual(live[-1][0], 'afm')
+        self.assertLess(kinds.index('part'), kinds.index('fem'))
         self.assertIn(['part', 'V3004.prt', '제외', '0'], live)
         self.assertEqual([e[1:] for e in live if e[0] == 'fem'], [[n, 'FEM 완료, 요소 162개', '108'] for n in ('plate.prt', 'board.prt')])
         self.assertTrue(any(e[:2] == ['part', 'inch.prt'] and 'FEM 실패' in e[2] for e in live))
@@ -187,9 +188,10 @@ class AssemblyRun(unittest.TestCase):
         out = self.cad/'top_idealized_parts'
         self.assertEqual([p.name for p in out.glob('*.csv')], ['summary.csv'])
         self.assertTrue((places.parent/'reports'/'plate_idealized.csv').is_file())
-        # Without CAD shapes the run goes on.
-        run = self.run_exe(top, '--live', fem=True, MOCK_CAD_FAIL='1')
-        self.assertIn('CAD 형상을 읽지 못함', run.stdout)
+        # An unreadable placement is only a note, and the other components are still listed.
+        run = self.run_exe(top, '--live', fem=True, MOCK_NO_PLACE='plate')
+        self.assertIn('LIVE\tplaces\t\t\t7', run.stdout)
+        self.assertIn('부품의 배치를 읽지 못함. plate.prt: no transform', run.stdout)
         self.assertIn('FEM 2개, 배치 3개', run.stdout)
 
     def test_same_name_in_two_folders(self):
@@ -399,6 +401,7 @@ class AssemblyRun(unittest.TestCase):
         live = [text.split('\t')[2:] for text in run.stdout.splitlines() if text.startswith('LIVE\tcoupling\t')]
         self.assertEqual(live, [['TC001', '대기', '0'], ['TC002', '제외', '0'], ['TC001', '요소 고르는 중', '0'], ['TC001', '만드는 중', '0'],
                                 ['TC001', '생성', '36'], ['TC001', '생성', '0'], ['TC002', '제외', '0']], run.stdout + run.stderr)
+        self.assertLess(run.stdout.index('LIVE\tafm'), run.stdout.index('LIVE\tcoupling'))
         out = self.cad/'top_idealized_parts'
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn('열 커플링 1개 (볼트 0, 본딩 1), 제외 1개', run.stdout)
@@ -425,6 +428,24 @@ class AssemblyRun(unittest.TestCase):
         # Materials still find only the solid collector.
         run, fem = self.materials('board_i.fem=PCB:1900:1100:20')
         self.assertEqual((run.returncode, fem('board_i.fem')['used']), (0, 'PCB'), run.stdout + run.stderr)
+
+    def test_every_long_step_of_the_couplings_names_its_parts(self):
+        run = self.run_exe(self.stack(), '--live', coupling=True, MOCK_SCAN=self.scan(self.BOND, contacts=(self.CONTACT,)), MOCK_DELAY='.7')
+        stages = [line.split('\t')[2] for line in run.stdout.splitlines() if line.startswith('STAGE\t열 커플링\t')]
+        for wanted in ('부품 면 읽기 2/2 · board', '체결 방식 비교 2/2 · 볼트 1/2 · plate', '체결된 부품 찾기 2/2 · M3_2 ↔ board',
+                       '맞닿은 면 찾기 · plate ↔ board · 1번째', '떨어져 마주 본 면 찾기 · board ↔ plate · 2번째', '커플링 만들기 1/1 · plate ↔ board'):
+            self.assertIn(wanted, stages, run.stderr)
+
+    def test_the_real_scan_has_the_functions_that_are_followed(self):
+        steps = (HERE.parent/'source'/'journals'/'ScanSteps.py').read_text(encoding='utf-8')
+        scan = (HERE.parent.parent/'Thermo-coupling'/'journal'/'nx_boltscan.py').read_text(encoding='utf-8')
+        names = re.findall(r"^(?:wrap|announce)\('(\w+)'", steps, re.M) + ['run_methods']
+        self.assertGreater(len(names), 10)
+        for name in names:
+            self.assertRegex(scan, r'(?m)^def %s\(' % name)
+        # The parts come first.
+        for name, first in (('planar_faces_of', 'component'), ('cached_hole_walls', 'part, bolt'), ('contact_patch', 'first, second'), ('detect_joints', 'bolts')):
+            self.assertIn('def %s(%s' % (name, first), scan)
 
     def test_touching_solids_get_no_coat_between_them(self):
         self.part('two.prt', solids=2, boxes=[[0, 0, 0, 30, 30, 3], [0, 0, 3, 30, 30, 3]])

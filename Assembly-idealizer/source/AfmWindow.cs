@@ -20,6 +20,8 @@ namespace AssyIdealizer
         readonly Settings settings;
         HeatWindow heat;
         bool changing;
+        /// <summary>The run whose AFM it shows.</summary>
+        public Engine From;
 
         public AfmWindow(AfmModel model, Settings settings)
         {

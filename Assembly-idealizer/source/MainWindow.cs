@@ -18,8 +18,10 @@ namespace AssyIdealizer
         readonly Settings settings = Settings.Load();
         readonly Label excluded, drop, runner, stage, summary;
         readonly NumericUpDown hole, blend, engraving, step, element;
-        readonly CheckBox compare;
+        readonly CheckBox showLive;
         LiveWindow live;
+        AfmWindow result;
+        StageClock clock;
         readonly CheckBox exclude, fem, afm, coupling;
         readonly Button excludeList, browse, chooseRunner, start, stop, openResult, openLog, materials, view, heatLoads;
         readonly StepBars meter;
@@ -30,7 +32,7 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화·FEM·AFM 1.7.1";
+            Text = "조립품 일괄 이상화·FEM·AFM " + Program.Version;
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
@@ -52,7 +54,7 @@ namespace AssyIdealizer
             engraving = AddLimit("음각 최대 깊이", 276, settings.Engraving);
             step = AddLimit("단차 최대 높이", 406, settings.Step);
             Add(new Label { Text = "단위 mm, 0은 제거 안 함", Bounds = new Rectangle(536, 119, 170, 22), ForeColor = Muted });
-            compare = Add(new CheckBox { Text = "CAD | FEM 비교 창", Bounds = new Rectangle(712, 116, 134, 24), Checked = settings.ShowLive });
+            showLive = Add(new CheckBox { Text = "실시간 3D 창", Bounds = new Rectangle(712, 116, 134, 24), Checked = settings.ShowLive });
             exclude = Add(new CheckBox { Text = "체결류 제외 (M3~M12, Washer + 다음 규칙)", Bounds = new Rectangle(16, 150, 286, 24), Checked = settings.Exclude });
             excludeList = AddButton("제외 목록", 304, 148, 92, 28, ChooseExcluded);
             excluded = Add(new Label { Bounds = new Rectangle(404, 150, 440, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
@@ -62,10 +64,10 @@ namespace AssyIdealizer
                                      Checked = settings.MakeFem });
             afm = Add(new CheckBox { Text = "최상위 AFM 조립", Bounds = new Rectangle(362, 180, 122, 24), Checked = settings.MakeAfm });
             coupling = Add(new CheckBox { Text = "열 커플링 (SIM)", Bounds = new Rectangle(488, 180, 118, 24), Checked = settings.MakeCoupling });
-            Add(new Label { Text = "요소 크기", Bounds = new Rectangle(614, 183, 58, 20) });
-            element = Add(new NumericUpDown { Bounds = new Rectangle(674, 180, 80, 26), DecimalPlaces = 1, Maximum = 100000,
+            Add(new Label { Text = "요소 크기", Bounds = new Rectangle(608, 183, 74, 20) });
+            element = Add(new NumericUpDown { Bounds = new Rectangle(684, 180, 68, 26), DecimalPlaces = 1, Maximum = 100000,
                                               Value = (decimal)Math.Max(0, Math.Min(100000, settings.ElementSize)) });
-            Add(new Label { Text = "mm, 0은 자동", Bounds = new Rectangle(758, 183, 90, 20), ForeColor = Muted });
+            Add(new Label { Text = "mm, 0은 자동", Bounds = new Rectangle(756, 183, 100, 20), ForeColor = Muted });
             fem.CheckedChanged += (o, e) => RefreshState();
             afm.CheckedChanged += (o, e) => RefreshState();
 
@@ -196,7 +198,7 @@ namespace AssyIdealizer
             settings.Engraving = (double)engraving.Value;
             settings.Step = (double)step.Value;
             settings.Exclude = exclude.Checked;
-            settings.ShowLive = compare.Checked;
+            settings.ShowLive = showLive.Checked;
             settings.MakeFem = fem.Checked;
             settings.MakeAfm = afm.Checked;
             settings.MakeCoupling = coupling.Checked;
@@ -214,17 +216,30 @@ namespace AssyIdealizer
             meter.Begin(settings);
             stage.Text = "NX를 시작하는 중입니다. 창 없이 실행됩니다.";
             Say("", false);
+            clock = new StageClock();
             var job = engine = new Engine();
             job.Update = p => Post(() => ShowProgress(p));
             if (live != null)
                 live.Close();
             live = null;
+            // One 3D window at a time.
+            Point? place = null;
+            if (result != null)
+            {
+                place = result.Location;
+                result.Close();
+            }
             if (settings.ShowLive && settings.MakeFem)
             {
                 // Closing it does not stop the run.
                 var window = live = new LiveWindow(input, settings);
                 window.FormClosed += (o, e) => { if (live == window) live = null; };
                 job.Live = e => Post(() => { if (live == window) window.Receive(e); });
+                if (place != null)
+                {
+                    window.StartPosition = FormStartPosition.Manual;
+                    window.Location = place.Value;
+                }
                 window.Show();
             }
             running = true;
@@ -264,7 +279,7 @@ namespace AssyIdealizer
             meter.ShowProgress(p);
             if (live != null)
                 live.ShowProgress(p);
-            stage.Text = p.overall + "   |   " + p.file + "   |   " + p.stage;
+            stage.Text = p.overall + "   |   " + p.stage + "   |   " + clock.Tell(p) + "   |   " + p.file;
         }
 
         void Finish(string error)
@@ -358,14 +373,37 @@ namespace AssyIdealizer
         /// <summary>Shows the AFM of this run, or of an earlier result folder.</summary>
         void ShowAfm(bool heat)
         {
+            // The window of this run is still open, maybe with an unfinished heat table.
+            if (result != null && engine != null && engine.Afm != "" && result.From == engine)
+            {
+                result.Activate();
+                if (heat)
+                    result.OpenHeat();
+                return;
+            }
             string folder = engine != null && engine.Afm != "" ? ResultFolder() : AskFolder("AFM이 있는 결과 폴더 선택");
             if (folder == null)
                 return;
             // Not owned by this window, so either one can be brought to the front.
             try
             {
-                var window = new AfmWindow(AfmModel.Read(folder), settings);
+                var window = new AfmWindow(AfmModel.Read(folder), settings) { From = engine };
+                // It takes the place of the window that showed the run, or of the last result.
+                Form before = live != null ? (Form)live : result;
+                if (before != null)
+                {
+                    window.StartPosition = FormStartPosition.Manual;
+                    window.Bounds = before.WindowState == FormWindowState.Normal ? before.Bounds : before.RestoreBounds;
+                }
+                window.FormClosed += (o, e) => { if (result == window) result = null; };
                 window.Show();
+                if (before != null)
+                {
+                    if (before.WindowState == FormWindowState.Maximized)
+                        window.WindowState = FormWindowState.Maximized;
+                    before.Close();
+                }
+                result = window;
                 window.Activate();
                 if (heat)
                     window.OpenHeat();
@@ -392,7 +430,7 @@ namespace AssyIdealizer
         void RefreshState()
         {
             runner.Text = Engine.IsRunner(settings.Runner) ? "NX   " + settings.Runner : "NX를 찾지 못했습니다. [NX 경로]에서 run_journal.exe를 선택하세요.";
-            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, exclude, compare, fem })
+            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, exclude, showLive, fem })
                 c.Enabled = !running;
             excludeList.Enabled = !running && exclude.Checked;
             var off = settings.ExcludeRules.Where(r => !r.On).Select(r => r.Label).ToList();

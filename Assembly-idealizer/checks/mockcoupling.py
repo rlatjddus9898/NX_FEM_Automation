@@ -26,7 +26,34 @@ else:
             shutil.copyfile(file, scan.parent/file.name)
     else:
         (scan.parent/'nx_bolt_scan_joints.csv').write_text('status,confidence,pair,primary,secondary,value,why,kind,size,bolt_count\n')
-    scan.write_text('import os, glob\ndef main():\n    for f in glob.glob(os.path.join(os.path.dirname(__file__), "*.csv")): os.utime(f)\n')
+    # The functions that ScanSteps.py follows, called in the order of the real scan.
+    scan.write_text('''import glob, os, time
+METHODS, LAST_RUN = [("A", "", {}), ("B", "", {})], {}
+def wait(): time.sleep(float(os.environ.get("MOCK_DELAY", 0))/2)
+def walk_components(part): wait()
+def planar_faces_of(item, config, stats): wait()
+def cached_hole_walls(part, bolt, *rest): wait()
+def detect_joints(bolts, parts):
+    for bolt in bolts:
+        for part in parts: cached_hole_walls(part, bolt)
+def run_methods(bolts, parts):
+    for method in METHODS: detect_joints(bolts, parts)
+def contact_patch(first, second, *rest): wait()
+def near_contacts(parts): contact_patch(parts[1], parts[0])
+def design_contacts(parts):
+    contact_patch(parts[0], parts[1])
+    near_contacts(parts)
+def main():
+    parts = [dict(name=n, category="part") for n in ("plate", "board")]
+    bolts = [dict(name="M3_%d" % n, category="bolt") for n in (1, 2)]
+    LAST_RUN["items"] = parts + bolts
+    walk_components(None)
+    for part in parts: planar_faces_of(part, {}, {})
+    run_methods(bolts, parts)
+    detect_joints(bolts, parts)
+    design_contacts(parts)
+    for f in glob.glob(os.path.join(os.path.dirname(__file__), "*.csv")): os.utime(f)
+''', encoding='utf-8')
 
 tags = iter(range(1, 10**9))
 

@@ -5,14 +5,15 @@ import io
 import json
 import os
 import sys
+import time
 import traceback
 
 import NXOpen
 import NXOpen.CAE
 
 
-# Set by Coupling.py for ScanSteps.py.
-scan_stage = [lambda text: None]
+# Set by Coupling.py for ScanSteps.py: Job.stage and Job.brief.
+scan_stage, scan_brief = [lambda text: None], [lambda text: None]
 
 
 class Stopped(BaseException):
@@ -23,7 +24,7 @@ class Job:
     """The files <action>.json, .stop, .stage, .ok, .error and .log in the folder of this run."""
 
     def __init__(self, work, action):
-        self.work, self.action = work, action
+        self.work, self.action, self.told = work, action, 0
 
     def at(self, name):
         return os.path.join(self.work, self.action + '.' + name)
@@ -39,6 +40,12 @@ class Job:
             write(self.at('stage'), text)
         except OSError:
             pass  # The program is reading it.
+
+    def brief(self, text):
+        """For fast loops: at most ten times a second."""
+        if not 0 <= time.time() - self.told < .1:
+            self.stage(text)
+            self.told = time.time()
 
     def run(self, main):
         """main returns a note for the user."""

@@ -6,6 +6,38 @@ using System.Windows.Forms;
 
 namespace AssyIdealizer
 {
+    /// <summary>
+    /// How long the current step takes, and since when nothing has changed. NX is often busy for minutes with one part,
+    /// so the text has to keep moving. The engine reports every 300 ms even without a change.
+    /// </summary>
+    class StageClock
+    {
+        string step = "", last = "";
+        DateTime begun, changed;
+
+        public string Tell(Progress p)
+        {
+            DateTime now = DateTime.UtcNow;
+            string current = p.overall ?? "", stage = p.stage ?? "";
+            if (StepBars.StepOf(current) == 3)
+                current += StepBars.CouplingSteps[StepBars.CouplingStep(stage)];
+            if (current != step)
+                begun = now;
+            if (current != step || last != stage)
+                changed = now;
+            step = current;
+            last = stage;
+            double still = (now - changed).TotalSeconds;
+            return Text(now - begun) + "째" + (still < 10 || changed == begun ? "" : ", 같은 작업 " + Text(now - changed) + "째");
+        }
+
+        public static string Text(TimeSpan t)
+        {
+            int s = (int)t.TotalSeconds;
+            return s < 60 ? s + "초" : s < 3600 ? s / 60 + "분 " + s % 60 + "초" : s / 3600 + "시간 " + s / 60 % 60 + "분";
+        }
+    }
+
     /// <summary>One progress bar for each kind of work: idealization, FEM, AFM and couplings.</summary>
     class StepBars : Control
     {
@@ -13,8 +45,11 @@ namespace AssyIdealizer
         // NX does not report a percentage for these, only the stage it is in. Matched in this order.
         static readonly Tuple<string, int>[] AfmStages = Table("NX 시작", 2, "조립품 열기", 6, "새 Assembly FEM", 12, "CAD 조립품 연결", 20, "Map Existing", 35, "업데이트", 55,
                                                                "저장된 AFM 재열기", 88, "기존 FEM 확인", 90, "Thermal 확인", 95, "배치와 연결된 FEM", 60, "Assembly FEM 저장", 68);
-        static readonly Tuple<string, int>[] CouplingStages = Table("NX 시작", 2, "조립품과 AFM", 5, "SIM 만들기", 10, "볼트와 접촉면", 14, "부품과 볼트", 15, "부품 면 읽기", 18, "볼트 축", 30,
-                                                                    "체결된 부품", 33, "맞닿은 면", 38, "2D 요소", 45, "요소 고르기", 50, "커플링 만들기", 65, "결과 정리", 92, "SIM 저장", 96);
+        static readonly Tuple<string, int>[] CouplingStages = Table("NX 시작", 2, "조립품과 AFM", 5, "SIM 만들기", 10, "볼트와 접촉면", 14, "부품과 볼트", 15, "부품 면 읽기", 18, "볼트 축", 26, "체결 방식", 28,
+                                                                    "체결된 부품", 32, "맞닿은 면", 36, "떨어져 마주", 40, "TEC", 42, "스캔 결과", 43, "2D 요소", 45, "요소 고르기", 58, "커플링 만들기", 65, "결과 정리", 92, "SIM 저장", 96);
+        /// <summary>The steps of the couplings as the user sees them, and the percentage where each one starts.</summary>
+        public static readonly string[] CouplingSteps = { "AFM 열기", "볼트 찾기", "접촉면 찾기", "2D 요소 읽기", "커플링 만들기", "SIM 저장" };
+        static readonly int[] CouplingStarts = { 0, 14, 36, 45, 58, 96 };
         static readonly Color Accent = Color.FromArgb(0, 122, 112), Muted = Color.FromArgb(94, 110, 128), Danger = Color.FromArgb(178, 44, 44),
                               Track = Color.FromArgb(226, 233, 238), Ink = Color.FromArgb(24, 34, 48);
 
@@ -56,8 +91,8 @@ namespace AssyIdealizer
             string overall = p.overall ?? "", stage = p.stage ?? "";
             int step = StepOf(overall), percent = 0;
             string text = "";
-            if (overall.StartsWith("CAD"))
-                text = "CAD 읽는 중";
+            if (overall == "배치 읽기")
+                text = overall;
             else if (step < 2)
             {
                 Int32.TryParse(p.percentage, out percent);
@@ -72,20 +107,29 @@ namespace AssyIdealizer
             if (overall == "AFM 확인")
                 percent = Math.Max(85, percent);
             // "커플링 만들기 3/12 · A ↔ B" fills the part of the bar up to the next stage.
-            Match count = Regex.Match(stage, @"^\D+ (\d+)/(\d+)");
+            Match count = Regex.Match(stage, @"^[^·]+ (\d+)/(\d+)");
+            if (step == 3)
+                text = CouplingSteps[CouplingStep(stage)] + "  ";
             if (step == 3 && count.Success)
             {
                 int n = Int32.Parse(count.Groups[1].Value), all = Math.Max(n, Int32.Parse(count.Groups[2].Value));
                 int next = CouplingStages.First(t => t.Item2 > percent).Item2;
                 percent += (next - percent) * (n - 1) / Math.Max(1, all);
-                text = (stage.StartsWith("커플링") ? "" : stage.StartsWith("요소") ? "요소 " : "면 ") + n + " / " + all + "  ";
+                text += n + " / " + all + "  ";
             }
             // The number of parts grows while the idealization finds them, but a bar never goes back.
             percent = Math.Max(steps[step].Percent, Math.Min(99, percent));
             for (int i = 0; i < step; i++)
                 if (steps[i].Active)
                     Set(i, 100, "완료", false, false);
-            Set(step, percent, overall.StartsWith("CAD") ? text : text + percent + "%", true, false);
+            Set(step, percent, overall == "배치 읽기" ? text : text + percent + "%", true, false);
+        }
+
+        /// <summary>Index into CouplingSteps.</summary>
+        public static int CouplingStep(string stage)
+        {
+            int percent = StageOf(CouplingStages, stage);
+            return Enumerable.Range(0, CouplingStarts.Length).Last(i => CouplingStarts[i] <= percent);
         }
 
         static int StageOf(Tuple<string, int>[] table, string stage)

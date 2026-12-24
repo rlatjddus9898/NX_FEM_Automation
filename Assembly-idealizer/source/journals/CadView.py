@@ -1,14 +1,11 @@
 # -*- coding: utf-8 -*-
-"""The CAD shapes of an assembly for the live comparison. Nothing is changed or saved.
+"""The components of an assembly and where they are. Nothing is changed or saved.
 
-The triangles come from capture_mesh of NX_Assy_37.py, which also makes panel's CAD preview.
-cad.files has the file of every component. cad.places has one line per component in the format of the 3D view. Then every part gets cad_<n>.view and a line
-in cad.tsv as soon as it is ready.
+cad.files has the file of every component. cad.places has one line per component in the format of the 3D view, which
+puts every finished FEM at its place while the AFM does not exist yet.
 """
-import collections
 import io
 import os
-import struct
 import sys
 
 import NXOpen
@@ -17,24 +14,9 @@ import NXOpen.UF
 WORK = __WORK__
 HERE = os.path.join(WORK, 'cad')
 sys.path.insert(0, HERE)
-from SimCommon import Job, line, load_journal, show  # noqa: E402
+from SimCommon import Job, line, show  # noqa: E402
 
 job = Job(WORK, 'cad')
-
-
-class Report:
-    """What capture_mesh expects of a report and its monitor."""
-    mesh_label = 'CAD 형상'
-
-    def __init__(self):
-        self.monitor = self
-
-    def row(self, *cells):
-        with io.open(job.at('log'), 'a', encoding='utf-8') as file:
-            file.write(' '.join('%s' % c for c in cells) + '\n')
-
-    def update(self, stage, done=None, total=0, unit='', force=False):
-        job.stage(self.mesh_label)
 
 
 def matrix(uf, component):
@@ -50,15 +32,15 @@ def matrix(uf, component):
     return flat[:12]
 
 
-def solids(assy, part):
-    return [body for body in assy.local_bodies(part) if body.IsSolidBody]
+def has_solid(part):
+    return any(body.IsSolidBody and not getattr(body, 'IsOccurrence', False) for body in part.Bodies)
 
 
-def walk(assy, uf, parent, number, lines, files, parts, depth=0):
+def walk(uf, parent, number, lines, files, errors, depth=0):
     if depth > 100:
         raise RuntimeError('조립 계층이 너무 깊습니다.')
     for child in parent.GetChildren():
-        job.stage('조립 배치 읽기')
+        job.brief('배치 읽기 · 부품 %d개' % len(lines))
         place = len(lines) + 1
         part = None
         try:
@@ -69,40 +51,24 @@ def walk(assy, uf, parent, number, lines, files, parts, depth=0):
         state = '억제' if child.IsSuppressed else '' if name else '로드 안 됨'
         cells = [place, number, line(child.DisplayName), name, '', state]
         if state == '':
-            if solids(assy, part):
-                cells += matrix(uf, child)
-                parts.setdefault(part.FullPath, part)
-            else:
-                cells[5] = '하위 조립품'
+            # The couplings need cad.files, so one unreadable part must not end the walk.
+            try:
+                if has_solid(part):
+                    cells += matrix(uf, child)
+                else:
+                    cells[5] = '하위 조립품'
+            except Exception as ex:
+                cells[5] = '배치 모름'
+                errors.append('%s: %s' % (name, line(ex)))
         lines.append(cells)
         files.append([place, number, line(child.DisplayName), part.FullPath if name else ''])
         if state == '':
-            walk(assy, uf, child, place, lines, files, parts, depth + 1)
-
-
-def color(part, bodies):
-    """The most frequent face colour as 0xRRGGBB, or -1."""
-    try:
-        faces = collections.Counter(face.Color for body in bodies for face in body.GetFaces())
-        rgb = part.Colors.Find(faces.most_common(1)[0][0]).GetRgb()
-        values = [float(getattr(rgb, name)) for name in 'RGB']
-        if max(values) <= 1:
-            values = [255*v for v in values]
-        red, green, blue = (int(round(min(255, max(0, v)))) for v in values)
-        return red << 16 | green << 8 | blue
-    except Exception:
-        return -1
+            walk(uf, child, place, lines, files, errors, depth + 1)
 
 
 def main():
-    request = job.read()
-    path = request['input']
+    path = job.read()['input']
     session, uf = NXOpen.Session.GetSession(), NXOpen.UF.UFSession.GetUFSession()
-    assy = load_journal(HERE, 'NX_Assy_37')
-    assy.NXOpen = NXOpen  # Its own main would import it.
-    # A view needs fewer triangles than the review of one part.
-    assy._MESH_SETTINGS = ((.2, 20.), (1., 32.), (4., 48.))
-    assy._MESH_LIMIT = 40000
     options = session.Parts.LoadOptions
     options.AbortOnFailure = False
     options.AllowSubstitution = False
@@ -112,37 +78,18 @@ def main():
     options.PartLoadOption = NXOpen.LoadOptions.LoadOption.FullyLoad
     job.stage('조립품 열기')
     top = show(session, path)
-    lines, files, parts = [], [], collections.OrderedDict()
-    if solids(assy, top):
+    lines, files, errors = [], [], []
+    if has_solid(top):
         lines.append([1, 0, line(top.Leaf), os.path.basename(top.FullPath), '', '', 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0])
-        parts[top.FullPath] = top
     root = top.ComponentAssembly.RootComponent
     if root is not None:
-        walk(assy, uf, root, 0, lines, files, parts)
+        walk(uf, root, 0, lines, files, errors)
     for name, rows in (('files', files), ('places', lines)):
         # Renamed, so that the program never reads half a list.
         with io.open(job.at(name + '.tmp'), 'w', encoding='utf-8') as file:
             file.write(''.join('\t'.join('%s' % c for c in cells) + '\n' for cells in rows))
         os.rename(job.at(name + '.tmp'), job.at(name))
-    if not request['shapes']:
-        return ''
-    report = Report()
-    for number, (source, part) in enumerate(parts.items()):
-        name, error = os.path.basename(source), ''
-        report.mesh_label = 'CAD 읽기 %d/%d · %s' % (number + 1, len(parts), name)
-        try:
-            # The STL writers work on the displayed part.
-            shown = show(session, source)
-            mesh = assy.capture_mesh(shown, uf, report)
-            with io.open(os.path.join(WORK, 'cad_%d.view' % number), 'wb') as file:
-                file.write(struct.pack('<4i', 0x31575641, 1, color(shown, solids(assy, shown)), mesh['triangles']))
-                file.write(mesh['data'])
-        except Exception as ex:
-            error = line(ex)
-            report.row(name, error)
-        with io.open(job.at('tsv'), 'a', encoding='utf-8') as file:
-            file.write('%d\t%s\t%s\n' % (number, name, error or 'OK'))
-    return ''
+    return '%d개 부품의 배치를 읽지 못함. %s' % (len(errors), errors[0]) if errors else ''
 
 
 job.run(main)

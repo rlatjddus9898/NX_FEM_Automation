@@ -50,7 +50,7 @@ def watch(module):
     """Records what the journal creates. Its own functions do the work."""
     members, made, broken = {}, {}, {}
     names, seen, left = {}, [], set()
-    SimCommon.scan_stage[0] = stage
+    SimCommon.scan_stage[0], SimCommon.scan_brief[0] = stage, job.brief
 
     def follow(log):
         """The journal logs every pair before it picks the elements."""
@@ -84,9 +84,36 @@ def watch(module):
         follow(log)
         return done
 
-    def collect_elements(*args):
-        stage('2D 요소 읽기')
-        return collect(*args)
+    def collect_elements(occurrences, config, log, notes):
+        """By far the longest step: the journal asks NX for every element of every placed FEM."""
+        plain_fem, plain_points = module.occurrence_fem, module.element_points
+        wanted = set(int(v) for v in config.get('element_dimensions') or [])
+        fems, text, count = [0], ['2D 요소 읽기'], [0]
+        stage(text[0])
+
+        def occurrence_fem(occurrence):
+            fems[0] += 1
+            count[0] = 0
+            text[0] = '2D 요소 읽기 %d/%d · %s' % (fems[0], max(fems[0], len(occurrences)), module.occurrence_file(occurrence))
+            stage(text[0])
+            return plain_fem(occurrence)
+
+        def element_points(element, notes):
+            count[0] += 1
+            if count[0] % 50 == 0:
+                job.brief('%s · 요소 %s개째' % (text[0], format(count[0], ',')))
+            # The journal drops solid elements after it has read all their nodes. Their type alone is enough.
+            dimension = module.element_dimension(element, [], notes) if wanted else None
+            if dimension == 3 and 3 not in wanted:
+                key = '3D 뺌'
+                module.ELEMENT_STATS[key] = module.ELEMENT_STATS.get(key, 0) + 1
+                return []
+            return plain_points(element, notes)
+        module.occurrence_fem, module.element_points = occurrence_fem, element_points
+        try:
+            return collect(occurrences, config, log, notes)
+        finally:
+            module.occurrence_fem, module.element_points = plain_fem, plain_points
 
     def create_group(part, name, label, elements, log, notes):
         members[name] = elements

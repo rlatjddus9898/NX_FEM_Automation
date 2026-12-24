@@ -2,7 +2,7 @@
 
 A test PRT is JSON: {"solid": bool, "children": [file names], "suppressed": "a.prt|b.prt", "fail": bool,
 "wait": bool}. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys. The coupling and heat journals run
-with mockcoupling.py, the CAD shapes of the live window with mockcad.py.
+with mockcoupling.py, the list of the components with mockcad.py.
 """
 import importlib.util
 import json

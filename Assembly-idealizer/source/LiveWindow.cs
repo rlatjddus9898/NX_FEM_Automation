@@ -8,90 +8,86 @@ using System.Windows.Forms;
 namespace AssyIdealizer
 {
     /// <summary>
-    /// Opens with the run. Left the CAD, right the FEMs at the same places, seen by the same camera. The FEM side
-    /// starts as a pale copy of the CAD, and every part turns into its mesh once NX has made it.
+    /// The one 3D window of a run. Every FEM appears as soon as NX has made it, then the contacts of the couplings.
+    /// When the AFM is ready the main window puts the AFM window in its place.
     /// </summary>
     class LiveWindow : Form
     {
         const string All = "전체 조립품";
         static readonly Color Muted = Color.FromArgb(94, 110, 128), Danger = Color.FromArgb(178, 44, 44), Good = Color.FromArgb(0, 122, 112);
-        /// <summary>Keeps the other parts pale while no FEM is ready.</summary>
+        static readonly double[] Origin = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+        /// <summary>Keeps the parts pale while no contact is ready.</summary>
         static readonly Place Nothing = new Place();
-        readonly AfmModel cad = new AfmModel(), fem = new AfmModel();
-        readonly AfmView cadView, femView;
-        readonly ListView list;
+        readonly AfmModel model = new AfmModel();
+        readonly AfmView view;
+        readonly ListView list, joints;
         readonly StepBars bars;
         readonly TabControl tabs;
-        readonly ListView joints;
         readonly Dictionary<string, Place> patches = new Dictionary<string, Place>();
-        readonly Label cadTitle, femTitle, status;
+        readonly Label now, detail, steps, status;
         readonly Dictionary<string, ListViewItem> rows = new Dictionary<string, ListViewItem>(StringComparer.OrdinalIgnoreCase);
         readonly HashSet<string> made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly StageClock clock = new StageClock();
+        readonly DateTime?[] begun = new DateTime?[StepBars.CouplingSteps.Length];
+        int couplingStep = -1;
+        /// <summary>Without placements the FEMs are shown one at a time.</summary>
+        bool placed;
         bool finished, idealized;
-        string jointStage = "";
 
         public LiveWindow(string input, Settings settings)
         {
-            Text = "CAD | FEM 실시간 비교 · " + Path.GetFileName(input);
+            Text = "3D 보기 · " + Path.GetFileName(input) + " · " + Program.Version;
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
-            ClientSize = new Size(1260, 700);
-            MinimumSize = new Size(900, 420);
+            ClientSize = new Size(1180, 740);
+            MinimumSize = new Size(900, 480);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.White;
             const AnchorStyles Left = AnchorStyles.Left, Top = AnchorStyles.Top, Right = AnchorStyles.Right, Bottom = AnchorStyles.Bottom;
 
-            tabs = Add(new TabControl { Bounds = new Rectangle(12, 14, 380, 596), Anchor = Left | Top | Bottom });
+            now = Add(new Label { Bounds = new Rectangle(16, 8, 1148, 28), Anchor = Left | Top | Right, AutoEllipsis = true, UseMnemonic = false,
+                                  TextAlign = ContentAlignment.MiddleLeft, Font = new Font(Font.FontFamily, 12f, FontStyle.Bold), Text = "NX를 시작하는 중입니다." });
+            detail = Add(new Label { Bounds = new Rectangle(16, 36, 1148, 22), Anchor = Left | Top | Right, AutoEllipsis = true, UseMnemonic = false,
+                                     TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
+            bars = Add(new StepBars { Bounds = new Rectangle(16, 62, 1148, 36), Anchor = Left | Top | Right });
+            bars.Begin(settings);
+            tabs = Add(new TabControl { Bounds = new Rectangle(16, 110, 400, 592), Anchor = Left | Top | Bottom, ShowToolTips = true });
             tabs.TabPages.Add("부품");
             tabs.TabPages.Add("열 커플링");
-            list = AddList(0, new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true,
-                                      HideSelection = false, MultiSelect = false, ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.Nonclickable });
-            list.Columns.Add("부품", 150);
-            list.Columns.Add("상태", 200);
-            list.Items.Add(new ListViewItem(new[] { All, "" }));
-            joints = AddList(1, new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false,
-                                               ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.Nonclickable });
-            joints.Columns.Add("번호", 54);
-            joints.Columns.Add("부품 사이", 146);
-            joints.Columns.Add("종류", 62);
-            joints.Columns.Add("상태", 94);
-            joints.SelectedIndexChanged += (o, e) => ShowPlaces();
-            tabs.SelectedIndexChanged += (o, e) => { ShowPlaces(); Titles(); };
-            list.SelectedIndexChanged += (o, e) => { if (list.SelectedItems.Count > 0) ShowPart(); };
-
-            cadView = new AfmView(cad) { Dock = DockStyle.Fill, MeshLines = false };
-            femView = new AfmView(fem) { Dock = DockStyle.Fill, PlainPale = true };
-            cadView.Moved += () => femView.Follow(cadView);
-            femView.Moved += () => cadView.Follow(femView);
-            cadView.Picked += Pick;
-            femView.Picked += Pick;
-            cadTitle = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
-            femTitle = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
-            var panes = Add(new TableLayoutPanel { Bounds = new Rectangle(400, 12, 848, 598), Anchor = Left | Top | Right | Bottom, ColumnCount = 2, RowCount = 2 });
-            panes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            panes.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            panes.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-            panes.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            panes.Controls.Add(cadTitle, 0, 0);
-            panes.Controls.Add(femTitle, 1, 0);
-            panes.Controls.Add(cadView, 0, 1);
-            panes.Controls.Add(femView, 1, 1);
-            bars = Add(new StepBars { Bounds = new Rectangle(12, 620, 1236, 36), Anchor = Left | Right | Bottom });
-            bars.Begin(settings);
-            status = Add(new Label { Bounds = new Rectangle(12, 664, 1236, 28), Anchor = Left | Right | Bottom, AutoEllipsis = true, UseMnemonic = false,
-                                     TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted, Text = "NX를 시작하는 중입니다." });
-            tabs.TabPages[0].ToolTipText = "부품을 고르면 그 부품만 비교합니다.";
+            tabs.TabPages[0].ToolTipText = "부품을 고르면 그 부품만 봅니다.";
             tabs.TabPages[1].ToolTipText = "커플링을 고르면 그 접촉면만 표시합니다. 빨강이 Primary, 파랑이 Secondary입니다.";
-            tabs.ShowToolTips = true;
+            list = AddList(0, Tuple.Create("부품", 160), Tuple.Create("상태", 210));
+            list.Items.Add(new ListViewItem(new[] { All, "" }));
+            joints = AddList(1, Tuple.Create("번호", 54), Tuple.Create("부품 사이", 160), Tuple.Create("종류", 62), Tuple.Create("상태", 96));
+            steps = new Label { Dock = DockStyle.Top, Height = 124, Padding = new Padding(6, 8, 6, 4), UseMnemonic = false, BackColor = Color.White };
+            tabs.TabPages[1].Controls.Add(steps);
+            view = Add(new AfmView(model) { Bounds = new Rectangle(428, 110, 736, 592), Anchor = Left | Top | Right | Bottom });
+            status = Add(new Label { Bounds = new Rectangle(16, 706, 1148, 26), Anchor = Left | Right | Bottom, AutoEllipsis = true, UseMnemonic = false,
+                                     TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
+
+            joints.SelectedIndexChanged += (o, e) => ShowPlaces();
+            tabs.SelectedIndexChanged += (o, e) => ShowPlaces();
+            list.SelectedIndexChanged += (o, e) => {
+                if (list.SelectedItems.Count == 0)
+                    return;
+                ShowPlaces();
+                view.Fit();
+            };
+            view.Picked += Pick;
+            ShowSteps();
             ShowPlaces();
             Titles();
         }
 
-        ListView AddList(int page, ListView view)
+        ListView AddList(int page, params Tuple<string, int>[] columns)
         {
-            tabs.TabPages[page].Controls.Add(view);
-            return view;
+            var added = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false,
+                                       ShowItemToolTips = true, HeaderStyle = ColumnHeaderStyle.Nonclickable };
+            foreach (var column in columns)
+                added.Columns.Add(column.Item1, column.Item2);
+            tabs.TabPages[page].Controls.Add(added);
+            return added;
         }
 
         T Add<T>(T control) where T : Control
@@ -105,7 +101,7 @@ namespace AssyIdealizer
             ListViewItem row;
             if (!rows.TryGetValue(part, out row))
             {
-                int count = cad.Places.Count(p => p.Part.Equals(part, StringComparison.OrdinalIgnoreCase));
+                int count = model.Places.Count(p => Same(p, part));
                 row = new ListViewItem(new[] { Path.GetFileNameWithoutExtension(part) + (count > 1 ? "  x" + count : ""), "대기" }) { Tag = part, ForeColor = Muted };
                 rows[part] = row;
                 list.Items.Add(row);
@@ -123,21 +119,21 @@ namespace AssyIdealizer
         public void Receive(LiveEvent e)
         {
             if (e.Kind == "places")
-                foreach (Place place in e.Places)
-                {
-                    cad.Places.Add(place);
-                    fem.Places.Add(new Place { Id = place.Id, Parent = place.Parent, Name = place.Name, Part = place.Part, Fem = "", State = place.State, Matrix = place.Matrix });
-                }
-            if (e.Kind == "places")
-                foreach (Place place in e.Places.Where(p => p.Matrix != null))
+            {
+                model.Places.AddRange(e.Places);
+                placed = e.Places.Any(p => p.Matrix != null);
+                foreach (Place place in e.Places.Where(p => p.Matrix != null || p.State == "배치 모름"))
                     Row(place.Part);
-            if (e.Kind == "cad")
-                for (int i = 0; i < cad.Places.Count; i++)
-                    if (cad.Places[i].Matrix != null && Same(cad.Places[i], e.Part))
-                    {
-                        cad.Places[i].Take(e.Shape);
-                        fem.Places[i].Take(e.Shape);
-                    }
+            }
+            if (e.Kind == "afm" && e.Places.Any(p => p.Shape != null))
+            {
+                // Same parts, but as NX has put them into the AFM.
+                model.Places.Clear();
+                model.Places.AddRange(e.Places.Where(p => p.Shape != null));
+                if (!placed && list.SelectedItems.Count > 0)
+                    list.SelectedItems[0].Selected = false;
+                placed = true;
+            }
             if (e.Kind == "part")
             {
                 idealized = true;
@@ -160,26 +156,25 @@ namespace AssyIdealizer
             if (e.Kind == "coupling")
                 Joint(e.Coupling, e.Shape);
             ShowPlaces();
-            if (e.Kind == "cad" || e.Kind == "fem")
-            {
-                cadView.FitUntouched();
-                if (!cad.Places.Any(p => p.Shape != null))
-                    femView.FitUntouched();
-            }
+            if (e.Kind == "afm" || e.Kind == "fem")
+                view.FitUntouched();
             Titles();
         }
 
         void Mesh(string part, Shape shape)
         {
             made.Add(part);
-            if (!fem.Places.Any(p => p.Matrix != null && Same(p, part)))
+            var places = model.Places.Where(p => p.Matrix != null && Same(p, part)).ToList();
+            if (places.Count == 0)
             {
-                // Without the CAD there is no placement. The part can still be looked at alone.
-                fem.Places.Add(new Place { Id = fem.Places.Count + 1, Name = part, Part = part, Fem = "", State = "", Matrix = new double[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } });
-                cad.Places.Add(new Place { Id = fem.Places.Count, Name = part, Part = part, Fem = "", State = "" });
-                Row(part).Selected = true;
+                // The part can still be looked at alone.
+                var alone = new Place { Id = model.Places.Count + 1, Name = part, Part = part, Fem = "", State = "", Matrix = Origin };
+                model.Places.Add(alone);
+                places.Add(alone);
+                if (!placed)
+                    Row(part).Selected = true;
             }
-            foreach (Place place in fem.Places.Where(p => p.Matrix != null && Same(p, part)))
+            foreach (Place place in places)
                 place.Take(shape);
         }
 
@@ -187,12 +182,7 @@ namespace AssyIdealizer
         {
             ListViewItem row = joints.Items.Cast<ListViewItem>().FirstOrDefault(i => ((Coupling)i.Tag).Pair == c.Pair);
             if (row == null)
-            {
-                // The first coupling of a run opens its page once.
-                if (joints.Items.Count == 0)
-                    tabs.SelectedIndex = 1;
                 row = joints.Items.Add(new ListViewItem(new[] { c.Pair, c.Primary + " ↔ " + c.Secondary, c.Bond ? "본딩" : c.Size + " x " + c.Count, "" }));
-            }
             row.Tag = c;
             row.SubItems[3].Text = c.State;
             row.ToolTipText = c.About;
@@ -202,10 +192,10 @@ namespace AssyIdealizer
             if (shape != null && shape.Triangles > 0 && !patches.ContainsKey(c.Pair))
             {
                 // The elements were read in AFM coordinates.
-                var place = new Place { Id = 0, Name = c.Name, Part = "", Fem = "", State = "커플링", Coupling = c, Matrix = new double[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 } };
+                var place = new Place { Id = 0, Name = c.Name, Part = "", Fem = "", State = "커플링", Coupling = c, Matrix = Origin };
                 place.Take(shape);
                 patches[c.Pair] = place;
-                fem.Places.Add(place);
+                model.Places.Add(place);
             }
         }
 
@@ -213,40 +203,25 @@ namespace AssyIdealizer
 
         static bool Same(Place place, string part) { return place.Part.Equals(part, StringComparison.OrdinalIgnoreCase); }
 
-        string Chosen { get { return list.SelectedItems.Count == 0 ? null : (string)list.SelectedItems[0].Tag; } }
+        string Chosen { get { return Joints || list.SelectedItems.Count == 0 ? null : (string)list.SelectedItems[0].Tag; } }
 
         void ShowPlaces()
         {
-            string part = Joints ? null : Chosen;
-            // Pale are the parts without a FEM so far, or everything but the contacts.
-            femView.Selected.Clear();
-            femView.Selected.Add(Nothing);
+            string part = Chosen;
+            Place first = part == null ? null : model.Places.FirstOrDefault(p => p.Shape != null && Same(p, part));
             string chosen = joints.SelectedItems.Count == 0 ? null : ((Coupling)joints.SelectedItems[0].Tag).Pair;
-            foreach (var patch in patches)
-            {
-                patch.Value.Visible = Joints && (chosen == null || patch.Key == chosen);
-                femView.Selected.Add(patch.Value);
-            }
-            if (!Joints)
-                foreach (Place place in fem.Places.Where(p => p.Matrix != null && made.Contains(p.Part)))
-                    femView.Selected.Add(place);
-            for (int i = 0; i < cad.Places.Count; i++)
-            {
-                // Equal parts look the same, so one of them is enough.
-                bool wanted = part == null || (Same(fem.Places[i], part) && fem.Places[i].Matrix != null && !cad.Places.Take(i).Any(p => p.Matrix != null && Same(p, part)));
-                cad.Places[i].Visible = wanted;
-                fem.Places[i].Visible = wanted && (!finished || made.Contains(fem.Places[i].Part));
-            }
-            cadView.Invalidate();
-            femView.Invalidate();
-        }
-
-        void ShowPart()
-        {
-            ShowPlaces();
-            AfmView whole = cad.Places.Any(p => p.Visible && p.Shape != null) ? cadView : femView;
-            whole.Fit();
-            Titles();
+            view.Selected.Clear();
+            if (Joints)
+                view.Selected.Add(Nothing);
+            foreach (Place place in model.Places)
+                if (place.Coupling == null)
+                    place.Visible = part == null || place == first; // Equal parts look the same.
+                else
+                {
+                    place.Visible = Joints && (chosen == null || place.Coupling.Pair == chosen);
+                    view.Selected.Add(place);
+                }
+            view.Invalidate();
         }
 
         void Pick(Place place)
@@ -261,8 +236,6 @@ namespace AssyIdealizer
                 joint.EnsureVisible();
                 return;
             }
-            if (list.SelectedItems.Count > 0)
-                list.SelectedItems[0].Selected = false;
             ListViewItem row = place == null ? list.Items[0] : Row(place.Part);
             row.Selected = true;
             row.EnsureVisible();
@@ -270,28 +243,56 @@ namespace AssyIdealizer
 
         void Titles()
         {
+            int waiting = rows.Values.Count(r => r.SubItems[1].Text != "제외" && !(idealized && r.SubItems[1].Text == "대기"));
+            tabs.TabPages[0].Text = "부품" + (waiting == 0 ? "" : "  FEM " + made.Count + " / " + waiting);
             if (joints.Items.Count > 0)
                 tabs.TabPages[1].Text = "열 커플링 " + joints.Items.Cast<ListViewItem>().Count(i => ((Coupling)i.Tag).Made) + " / " + joints.Items.Count;
-            string part = Joints ? null : Chosen;
-            cadTitle.Text = "CAD 원본   " + (part ?? "");
-            femTitle.Text = Joints && jointStage != "" && !finished ? jointStage : Joints ? "열 커플링 접촉면   빨강 Primary, 파랑 Secondary" : "FEM   " + (part == null ? made.Count + " / " + rows.Values.Count(r => r.SubItems[1].Text != "제외" && !(idealized && r.SubItems[1].Text == "대기")) + " 부품" : made.Contains(part) ? rows[part].SubItems[1].Text : finished ? "없음" : "아직 만들지 않음 (흐린 모양은 CAD)");
+        }
+
+        /// <summary>The list of the couplings is only known after the scan, so the steps are shown from the start.</summary>
+        void ShowSteps()
+        {
+            DateTime time = DateTime.UtcNow;
+            string text = "";
+            for (int i = 0; i < begun.Length; i++)
+            {
+                // A short step may pass unseen between two reports.
+                bool done = i < couplingStep || (finished && begun[i] != null);
+                DateTime end = done ? begun.Skip(i + 1).FirstOrDefault(b => b != null) ?? time : time;
+                text += (done ? "✓  " : i == couplingStep ? "▶  " : "○  ") + (i + 1) + ". " + StepBars.CouplingSteps[i] +
+                        (begun[i] == null ? "" : "   " + StageClock.Text(end - begun[i].Value)) + "\n";
+            }
+            if (steps.Text != text)
+                steps.Text = text;
         }
 
         public void ShowProgress(Progress p)
         {
+            if (finished)
+                return;
             bars.ShowProgress(p);
-            if (StepBars.StepOf(p.overall) == 3 && jointStage != p.stage)
+            bool coupling = StepBars.StepOf(p.overall) == 3;
+            if (coupling)
             {
-                jointStage = p.stage;
-                Titles();
+                if (couplingStep < 0)
+                    tabs.SelectedIndex = 1;
+                int step = StepBars.CouplingStep(p.stage);
+                if (step > couplingStep)
+                {
+                    couplingStep = step;
+                    begun[step] = DateTime.UtcNow;
+                }
+                ShowSteps();
             }
-            Say(p.overall + "   |   " + p.file + "   |   " + p.stage, false);
+            string time = clock.Tell(p);
+            now.Text = coupling ? "열 커플링  " + p.stage : p.overall + "  " + p.file;
+            detail.Text = (coupling ? couplingStep + 1 + "단계 / " + begun.Length + "단계  " + StepBars.CouplingSteps[couplingStep] : p.stage) + "   |   " + time;
             bool meshing = StepBars.StepOf(p.overall) == 1;
             string stem = Path.GetFileNameWithoutExtension(p.file ?? "");
             if (meshing && stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
                 stem = stem.Substring(0, stem.Length - 2);
             ListViewItem row;
-            if (p.overall.StartsWith("CAD") || (idealized && !meshing) || !rows.TryGetValue(stem + ".prt", out row) || made.Contains(stem + ".prt") || row.ForeColor == Danger)
+            if (p.overall == "배치 읽기" || (idealized && !meshing) || !rows.TryGetValue(stem + ".prt", out row) || made.Contains(stem + ".prt") || row.ForeColor == Danger)
                 return;
             foreach (ListViewItem other in rows.Values.Where(r => r != row && r.ForeColor == Color.Black))
             {
@@ -315,9 +316,14 @@ namespace AssyIdealizer
                 // Parts below an excluded assembly are never reported.
                 row.SubItems[1].Text = idealized && row.SubItems[1].Text == "대기" ? "제외" : "FEM 없음";
             }
+            ShowSteps();
             ShowPlaces();
             Titles();
-            Say(text.Replace("\n", "   "), problem);
+            string[] lines = text.Split('\n');
+            now.Text = lines[0];
+            now.ForeColor = problem ? Danger : Good;
+            detail.Text = String.Join("   ", lines.Skip(1));
+            Say("", false);
         }
 
         void Say(string text, bool problem)

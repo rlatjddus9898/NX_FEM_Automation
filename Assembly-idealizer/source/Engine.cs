@@ -31,7 +31,7 @@ namespace AssyIdealizer
         public double ElementSize { get; set; }
         public List<Material> Materials { get; set; }
         public string Runner { get; set; }
-        /// <summary>Opens the window that compares CAD and FEM during the run.</summary>
+        /// <summary>Opens the 3D window that shows the FEMs and the couplings during the run.</summary>
         public bool ShowLive { get; set; }
 
         public Settings()
@@ -219,7 +219,7 @@ namespace AssyIdealizer
             };
             File.WriteAllText(JobFile, new JavaScriptSerializer().Serialize(request), Utf);
             if (Live != null)
-                ReadCad(input, settings, true);
+                ReadCad(input, settings);
             string starter = At("Idealize.py");
             File.WriteAllText(starter, Encoding.UTF8.GetString(Resource("Idealize.py")).Replace("__WORK__", new JavaScriptSerializer().Serialize(WorkDir)), Utf);
             string output = Launch(settings.Runner, starter, ReadProgress);
