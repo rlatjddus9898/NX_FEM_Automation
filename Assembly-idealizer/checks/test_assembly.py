@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -475,10 +476,52 @@ class AssemblyRun(unittest.TestCase):
                        '맞닿은 면 찾기 · plate ↔ board · 1번째', '떨어져 마주 본 면 찾기 · board ↔ plate · 2번째', '커플링 만들기 1/1 · plate ↔ board'):
             self.assertIn(wanted, stages, run.stderr)
 
+    def test_same_parts_get_the_same_bond_although_a_bolt_passes_below_one(self):
+        """The real bond_joints of nx_boltscan.py, followed by ScanSteps.py."""
+        journals = self.base/'journals'
+        journals.mkdir()
+        shutil.copy(HERE.parent/'source'/'journals'/'ScanSteps.py', journals)
+        shutil.copy(HERE.parent.parent/'Thermo-coupling'/'journal'/'nx_boltscan.py', journals)
+        (journals/'SimCommon.py').write_text('''import importlib, sys, types
+for name in ('NXOpen', 'NXOpen.UF', 'NXOpen.CAE', 'NXOpen.Assemblies'): sys.modules[name] = types.ModuleType(name)
+def load_journal(folder, name): return importlib.import_module(name)
+scan_brief = scan_stage = [print]
+''', encoding='utf-8')
+        (journals/'run.py').write_text('''import json, sys
+import ScanSteps
+def contact(name, x):
+    return dict(first='BOARD', second=name, origin=(x, 0, 2), normal=(0, 0, 1), u=(1, 0, 0), cell=1, rows=[[(0, 30)]]*30, area=900, gap=0)
+parts = [dict(name=n, base_name=n.split('#')[0], category='structure') for n in ('BOARD', 'DCDC', 'DCDC#2', 'HOUSING')]
+def bolt(x, top, **more):
+    return dict(name='SHCS_M3', category='bolt', point=(x + 10, 10, 0), direction=(0, 0, 1), box=(x + 7, 7, -8, x + 13, 13, top), **more)
+def joint(name, bolt):
+    # The board is below z = 2 and the component above.
+    return {'a': dict(primary=name, secondary='BOARD', bolts=[bolt], levels={id(bolt): {name: (2, 1), 'BOARD': (2, -1)}})}
+contacts = [contact('DCDC', 0), contact('DCDC#2', 100), contact('HOUSING', 200)]
+def bonds(joints, *bolts):
+    found = ScanSteps.module.bond_joints(joints, contacts, parts + list(bolts), {})
+    return ' '.join(b['second'] + '*' * ('볼트' in b['note']) for b in found) + ' | %d' % len(joints)
+short, deep = bolt(200, 2.0), bolt(200, 6.0)
+solid = bolt(100, 6.0, solid_axis=['DCDC#2'])
+drilled = bolt(100, 6.0, hole_of={'DCDC#2': ('탭', 2.5), 'BOARD': ('관통', 3.4)})
+print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), bonds(joint('HOUSING', short), short), bonds(joint('HOUSING', deep), deep),
+                  bonds(joint('DCDC#2', solid), solid), bonds(joint('DCDC#2', drilled), drilled)]))
+''', encoding='utf-8')
+        run = subprocess.run([sys.executable, 'run.py'], cwd=str(journals), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout.splitlines()[-1]), [
+            'DCDC DCDC#2 HOUSING | 0',
+            'DCDC DCDC#2* | 0',         # A bolt through the contact rules it out, but not for one of two equal parts.
+            'DCDC DCDC#2 HOUSING | 0',  # A bolt that ends at the contact does not.
+            'DCDC DCDC#2 HOUSING* | 0', # Nor does it make a joint there.
+            'DCDC DCDC#2 | 1',          # A real joint stays.
+            'DCDC DCDC#2* HOUSING | 0', # No hole in the component, and its equal is bonded.
+            'DCDC HOUSING | 1'])        # A hole that fits the bolt: a real joint.
+
     def test_the_real_scan_has_the_functions_that_are_followed(self):
         steps = (HERE.parent/'source'/'journals'/'ScanSteps.py').read_text(encoding='utf-8')
         scan = (HERE.parent.parent/'Thermo-coupling'/'journal'/'nx_boltscan.py').read_text(encoding='utf-8')
-        names = re.findall(r"^(?:wrap|announce)\('(\w+)'", steps, re.M) + ['run_methods']
+        names = re.findall(r"^(?:wrap|announce)\('(\w+)'", steps, re.M) + ['run_methods', 'bond_joints', 'bolt_crosses', 'segment_from_box']
         self.assertGreater(len(names), 10)
         for name in names:
             self.assertRegex(scan, r'(?m)^def %s\(' % name)
