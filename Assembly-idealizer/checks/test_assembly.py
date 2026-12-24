@@ -85,7 +85,7 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual(run.stdout.count('bracket.prt\t'), 1)
         job = self.job()
         self.assertEqual([job[k] for k in ('hole_mm', 'blend_mm', 'engraving_mm', 'step_mm', 'promote', 'exclude_text')],
-                         [25, 25, .6, 0, True, 'connector, 커넥터, V####, M####'])
+                         [25, 25, .6, 0, True, 'connector, 커넥터, [con], [conn], vrram, V####, M####'])
 
     def test_second_run_keeps_first_result(self):
         top = self.assembly()
@@ -107,8 +107,9 @@ class AssemblyRun(unittest.TestCase):
         self.assertIn('확인하세요. beam4.prt', run.stdout)
 
     def test_connectors_get_no_fem(self):
-        parts = ['abc_v3004.prt', 'v4501-125.prt', 'V 2004-10.prt', 'V-3305.prt', 'm4104.prt', 'M4104-2.prt', '커넥터.prt']
-        kept = ['fpga.prt', 'V45012.prt', 'REV2024.prt', 'plate_M1200.prt', 'M41045.prt', 'V301.prt']
+        parts = ['abc_v3004.prt', 'v4501-125.prt', 'V 2004-10.prt', 'V-3305.prt', 'm4104.prt', 'M4104-2.prt', '커넥터.prt', 'CON1.prt', 'J_CON_2.prt', '전원CON.prt', 'Conn-3.prt', 'DDR_VRRAM.prt']
+        kept = ['fpga.prt', 'V45012.prt', 'REV2024.prt', 'plate_M1200.prt', 'M41045.prt', 'V301.prt',
+                'Converter.prt', 'DC-CONVERTER.prt', 'MICON.prt', 'Controller2.prt']
         for name in parts + kept + ['pin.prt']:
             self.part(name)
         self.part('IO_Connector.prt', solid=False, children=['pin.prt'])
@@ -124,9 +125,16 @@ class AssemblyRun(unittest.TestCase):
     def test_rules_of_an_older_version(self):
         home = self.base/'home'/'AssyIdealizer'
         home.mkdir(parents=True)
-        (home/'settings.json').write_text(json.dumps({'SkipFasteners': False, 'SkipNames': 'connector, V3004, heatsink'}), encoding='utf-8')
+        (home/'settings.json').write_text(json.dumps({'SkipFasteners': False, 'SkipNames': 'connector, V3004, con, heatsink'}), encoding='utf-8')
         run = subprocess.run(['mono', str(self.settings_probe())], env=dict(self.env, MONO_PATH=str(EXE.parent)), capture_output=True, text=True)
-        self.assertEqual(run.stdout.strip(), 'm3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer, shcs, hscs, insert, 인서트, connector, 커넥터, V####, M####, heatsink', run.stderr)
+        self.assertEqual(run.stdout.strip(), 'm3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer, shcs, hscs, insert, 인서트, connector, 커넥터, [con], [conn], vrram, V####, M####, heatsink', run.stderr)
+
+        # A list saved by 1.12.0, where "con" typed by hand also left out converters. V#### was switched off.
+        rule = lambda words, note, on=True: dict(Label=words, Words=words, Note=note, On=on)
+        (home/'settings.json').write_text(json.dumps({'ExcludeRules': [rule('washer', '와셔'), rule('V####', '', False), rule('CON', '직접 추가'),
+                                                                       rule('vrram', '직접 추가'), rule('heatsink', '직접 추가')]}), encoding='utf-8')
+        run = subprocess.run(['mono', str(self.base/'Probe.exe')], env=dict(self.env, MONO_PATH=str(EXE.parent)), capture_output=True, text=True)
+        self.assertEqual(run.stdout.strip(), 'washer, [con], [conn], vrram, heatsink', run.stderr)
 
     def settings_probe(self):
         source = self.base/'Probe.cs'
@@ -519,14 +527,14 @@ class AssemblyRun(unittest.TestCase):
         name = '[TC][001][plate_2_board]'
         # A missing value is not guessed.
         lead = 'length=2,count=48,'
-        for kind, values, text in (('Thermal pad', 'h=0', '0보다'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
+        for kind, values, text in (('Thermal pad (값)', 'h=0', '0보다'), ('Lead soldering', 'count=48,area=.05', 'Lead 길이'), ('Lead soldering', lead + 'width=.3', '모두'),
                                    ('Lead soldering', lead + 'width=.3,height=.2,area=.06', '한 가지'), ('Ball lead', 'count=2.5,radius=.3', '정수'),
                                    ('Ball lead', 'count=100,radius=-1', '0보다'), ('Glue', 'k=1', '종류')):
             run, sim, rows = self.contacts('plate|board::%s::%s' % (kind, values))
             self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (1, [], '미지정', ''), values)
             self.assertIn(text, run.stderr)
         # The default conductivities are 0.33 and 0.05 W/mmK, the default depth is the radius. The pad covers 900 mm2 and is joined with 1 W/mm2K. The older coupling is replaced.
-        for kind, values, wanted in (('Thermal pad', 'h=1', 900), ('Thermal pad', 'h=.1', 90), ('Lead soldering', lead + 'width=.3,height=.2', .4752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
+        for kind, values, wanted in (('Thermal pad (값)', 'h=1', 900), ('Thermal pad (값)', 'h=.1', 90), ('Lead soldering', lead + 'width=.3,height=.2', .4752), ('Lead soldering', lead + 'area=.05,k=.4', .48),
                                      ('Ball lead', 'count=100,radius=.3', 4.71239), ('Ball lead', 'count=100,radius=.3,depth=.6', 2.35619), ('직접 입력', 'total=7', 7)):
             run, sim, rows = self.contacts('board|plate::%s::%s' % (kind, values))
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
@@ -539,6 +547,23 @@ class AssemblyRun(unittest.TestCase):
         run, after, rows = self.contacts('plate|board::직접 입력::total=5', MOCK_BC_FAIL='[TC]')
         self.assertEqual((run.returncode, after, rows[0][7]), (1, sim, '직접 입력'))
         self.assertIn('커플링 커밋 실패', run.stderr)
+        # The pad gets the Perfect Contact type, without a value. If this NX uses an unknown name, nothing changes until the SIM has one.
+        run, after, rows = self.contacts('plate|board::Thermal pad', MOCK_PERFECT='Ideal Perfect 1')
+        self.assertEqual((run.returncode, after, rows[0][7]), (0, sim, '직접 입력'), run.stderr)
+        self.assertIn('Perfect Contact 1개는 만들지 못했습니다', run.stdout)
+        out = self.cad/'top_idealized_parts'
+        self.assertIn('%s : Contact Thermal Coupling' % name, (out/'contact_report.txt').read_text(encoding='utf-8'))
+        by_hand = dict(sim, couplings=sim['couplings'] + [dict(sim['couplings'][0], name='mine', descriptor='Ideal Perfect 1')])
+        (out/'top_i_sim1.sim').write_text(json.dumps(by_hand), encoding='utf-8')
+        run, sim, rows = self.contacts('plate|board::Thermal pad', MOCK_PERFECT='Ideal Perfect 1')
+        self.assertEqual([(c['name'], c['descriptor'], c['value'] is None) for c in sim['couplings']], [('mine', 'Ideal Perfect 1', False), (name, 'Ideal Perfect 1', True)], run.stderr)
+        self.assertEqual(rows[0][:1] + rows[0][5:8:2], ['생성', 'Perfect Contact', 'Thermal pad'])
+        (out/'top_i_sim1.sim').write_text(json.dumps(dict(sim, couplings=[])), encoding='utf-8')
+        # The name is kept for the next SIM.
+        run, sim, rows = self.contacts('plate|board::Thermal pad', MOCK_PERFECT='Ideal Perfect 1')
+        self.assertEqual([c['descriptor'] for c in sim['couplings']], ['Ideal Perfect 1'], run.stderr)
+        run, sim, rows = self.contacts('plate|board::Thermal pad')
+        self.assertEqual([c['descriptor'] for c in sim['couplings']], ['Perfect Contact'], run.stderr)
         run, sim, rows = self.contacts('plate|board')
         self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (0, [], '미지정', ''), run.stderr)
 

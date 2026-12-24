@@ -21,6 +21,8 @@ namespace AssyIdealizer
         /// <summary>Off processes every part, whatever the rules say.</summary>
         public bool Exclude { get; set; }
         public List<ExcludeRule> ExcludeRules { get; set; }
+        /// <summary>CON and VRRAM, new in 1.13.0, are in the rules.</summary>
+        public bool ShortNames { get; set; }
         /// <summary>The names of 1.6.2. Read once, so that names added by the user are kept.</summary>
         public string SkipNames { get; set; }
         public bool MakeFem { get; set; }
@@ -76,13 +78,16 @@ namespace AssyIdealizer
                         saved.ExcludeRules.AddRange(ExcludeRule.Own(own));
                         saved.SkipNames = null;
                     }
+                    if (!saved.ShortNames)
+                        ExcludeRule.Update(saved.ExcludeRules);
+                    saved.ShortNames = true;
                     if (!saved.PadMaterial)
                     {
                         if (!saved.Materials.Any(m => m.Name == Material.Pad))
                             saved.Materials.Add(new Material { Name = Material.Pad });
                         saved.PadMaterial = true;
                     }
-                    // In 1.11.0 a pad contact had the conductivity and the thickness of the pad.
+                    // Values of an older version that no longer fit.
                     saved.Contacts = saved.Contacts.Where(c => c.Value != null && c.Value.Problem() == "").ToDictionary(c => c.Key, c => c.Value);
                     return saved;
                 }
@@ -93,7 +98,7 @@ namespace AssyIdealizer
                       ex is InvalidOperationException))
                     throw;
             }
-            return new Settings();
+            return new Settings { ShortNames = true, PadMaterial = true };
         }
 
         public void Save()

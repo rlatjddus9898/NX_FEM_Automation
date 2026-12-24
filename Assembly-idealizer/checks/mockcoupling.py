@@ -122,7 +122,8 @@ class Simulation:
         return Thing(name)
 
     def CreateBcBuilderForSimulationObjectDescriptor(self, descriptor, name, kind):
-        assert (descriptor, kind) == ('Contact Thermal Coupling', 35)
+        if descriptor not in ('Contact Thermal Coupling', os.environ.get('MOCK_PERFECT', 'Perfect Contact')) or kind != 35:
+            raise RuntimeError('invalid descriptor')
         sides = {}
         table = Table()
 
@@ -130,7 +131,7 @@ class Simulation:
             time.sleep(float(os.environ.get('MOCK_DELAY', 0)))
             if os.environ.get('MOCK_BC_FAIL', 'no such name') in name:
                 raise RuntimeError('BC refused')
-            self.objects.append(Thing(name, data=dict(name=name, value=table.value, text=getattr(table, 'text', ''),
+            self.objects.append(Thing(name, DescriptorName=descriptor, data=dict(name=name, descriptor=descriptor, value=table.value, text=getattr(table, 'text', ''),
                                                       folder=builder.DestinationFolder and builder.DestinationFolder.Name,
                                                       sides=[points(sides[i].items) for i in (0, 1)])))
             return self.objects[-1]
@@ -218,7 +219,7 @@ class Parts(list):
             part = Sim(path)
             part.FinalizeCreation(self.BaseWork, -1, [])
             assert data['afm'] == part.afm.FullPath
-            part.Simulation.objects = [Thing(o['name'], data=o) for o in data['couplings']]
+            part.Simulation.objects = [Thing(o['name'], data=o, DescriptorName=o['descriptor']) for o in data['couplings']]
             part.Simulation.ActiveSolution = data['solution'] and Thing(data['solution'])
             part.Simulation.Loads = [Thing(o['name'], data=o) for o in data['loads']]
             part.FieldManager.Fields.extend(Field(n, d) for n, d in data['fields'].items())

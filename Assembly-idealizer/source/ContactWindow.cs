@@ -160,7 +160,7 @@ namespace AssyIdealizer
             var areas = list.SelectedItems.Cast<ListViewItem>().SelectMany(Contacts).Select(c => c.Area).ToList();
             if (problem != "")
                 text += "\n" + problem;
-            else if (type.Name != ContactType.Pad || areas.Count > 0)
+            else if (!type.Perfect && (type.Name != ContactType.PadValue || areas.Count > 0))
                 text += "\n접촉 1곳당 " + Range((areas.Count > 0 ? areas : new List<double> { 0 }).Select(type.Conductance), "G4") + " W/K";
             result.Text = text;
         }
@@ -219,7 +219,7 @@ namespace AssyIdealizer
                 if (type != null)
                 {
                     name = type.Name;
-                    value = Range(contacts.Select(c => type.Conductance(c.Area)), "G4");
+                    value = type.Perfect ? "완전 접촉" : Range(contacts.Select(c => type.Conductance(c.Area)), "G4");
                     state = contacts.All(c => c.Has(type)) ? "반영됨" : "반영 대기";
                 }
                 else if (decided && made.Count > 0)
@@ -228,7 +228,7 @@ namespace AssyIdealizer
                 {
                     // Made with another PC or an older version.
                     name = made[0].Size;
-                    value = Range(made.Select(c => Double.Parse(c.Value, CultureInfo.InvariantCulture)), "G4");
+                    value = made.Any(c => !Char.IsDigit(c.Value[0])) ? "완전 접촉" : Range(made.Select(c => Double.Parse(c.Value, CultureInfo.InvariantCulture)), "G4");
                     state = "반영됨";
                 }
                 item.SubItems[2].Text = name;

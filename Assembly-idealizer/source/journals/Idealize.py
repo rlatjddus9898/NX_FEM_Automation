@@ -3,7 +3,8 @@
 
 V#### means V and exactly four digits, so V4501-125 is skipped and V45012 is not. The letters may not continue a word,
 and "V 2004", "V-2004" and "V_2004" count too. A pattern with M counts only at the start of a name (M4104), because M
-and digits elsewhere are often a size. =NAME is the whole name of one part, with ? for a comma. The assembly itself is
+and digits elsewhere are often a size. [con] is a word of its
+own: CON1 and J_CON_2, but not CONVERTER. =NAME is the whole name of one part, with ? for a comma. The assembly itself is
 never skipped for its name.
 
 The program adds a line to skip.txt for every part that the user skips during the run. A part that waits is excluded.
@@ -25,7 +26,10 @@ with io.open(os.path.join(WORK, 'job.json'), encoding='utf-8-sig') as file:
 
 
 def pattern(word):
-    """The expression for a word such as V####, or None for a plain text."""
+    """The expression for a word such as V#### or [con], or None for a plain text."""
+    if re.match(r'\[[^\[\]]+\]$', word):
+        # Only as a word of its own: CON1 and J_CON_2, but not CONVERTER. Korean letters next to it do not count.
+        return '(?<![a-z])' + re.escape(word[1:-1]) + '(?![a-z])'
     found = re.match(r'([^\W\d_]+)[ _-]?(#+)$', word)
     if not found:
         return None

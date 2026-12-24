@@ -29,6 +29,52 @@ def couplings(sim, name):
     return [o for o in sim.Simulation.SimulationObjects if (o.Name or '').upper() == name.upper()]
 
 
+# NX names every type of the Thermal Coupling dialog with a descriptor. Only "Contact Thermal Coupling" is known from a recording,
+# the names of the Perfect Contact type are not documented. A name that NX does not know is refused without an effect.
+PERFECT = ['Perfect Contact Thermal Coupling', 'Perfect Contact', 'Perfect Thermal Contact', 'Perfect Thermal Coupling',
+           'Thermal Coupling Perfect Contact', 'Thermal Perfect Contact', 'Perfect Contact Coupling']
+
+
+def descriptor_of(item):
+    try:
+        return item.DescriptorName or ''
+    except Exception:
+        return ''
+
+
+def report(sim, refused):
+    """What this NX calls its couplings and their properties, for contacts that were refused."""
+    lines = ['Perfect Contact 이름으로 시도: ' + ', '.join(PERFECT), 'NX의 답: ' + refused, '']
+    for item in sim.Simulation.SimulationObjects:
+        lines.append('%s : %s' % (item.Name, descriptor_of(item)))
+        try:
+            table = item.PropertyTable
+            lines += ['    ' + table.GetPropertyNameByIndex(i) for i in range(table.GetPropertyCount())]
+        except Exception as error:
+            lines.append('    ' + str(error))
+    with io.open(os.path.join(WORK, 'contact_report.txt'), 'w', encoding='utf-8') as file:
+        file.write('\n'.join(lines) + '\n')
+
+
+def perfect_descriptor(sim, known):
+    """The name this NX takes, or None. A Perfect Contact that the user has made in the SIM tells it."""
+    names = [d for d in map(descriptor_of, sim.Simulation.SimulationObjects) if 'PERFECT' in d.upper()]
+    answer = ''
+    for name in names + [known] * bool(known) + PERFECT:
+        try:
+            builder = sim.Simulation.CreateBcBuilderForSimulationObjectDescriptor(name, 'Perfect Contact test', 35)
+        except Exception as error:
+            answer = str(error)
+            continue
+        if builder is not None:
+            builder.Destroy()
+            with io.open(os.path.join(WORK, 'contact.perfect'), 'w', encoding='utf-8') as file:
+                file.write(name)
+            return name
+    report(sim, answer)
+    return None
+
+
 def remove(session, sim, name):
     old = couplings(sim, name)
     if not old:
@@ -49,10 +95,16 @@ def main():
     open_afm(session, paths['master'], paths['afm'])
     job.stage('SIM 열기')
     sim = show(session, paths['sim'])
-    contacts = paths['contacts']
+    contacts, refused, perfect = paths['contacts'], [], None
+    if any(contact['perfect'] for contact in contacts):
+        job.stage('Perfect Contact 확인')
+        perfect = perfect_descriptor(sim, paths['perfect'])
     for number, contact in enumerate(contacts, 1):
         name = contact['name']
         job.stage('접촉 입력 %d/%d · %s' % (number, len(contacts), name))
+        if contact['perfect'] and perfect is None:
+            refused.append(name)
+            continue
         groups = [cc.find_group(sim, group) for group in contact['groups']]
         if None in groups:
             raise RuntimeError('SIM에 이 접촉의 요소 그룹이 없습니다. ' + name)
@@ -60,15 +112,21 @@ def main():
         if contact['value'] is None:
             continue
         notes = set()
+        kind = dict(config, bc_type_descriptor=perfect) if contact['perfect'] else config
         try:
-            cc.create_coupling(sim, sim.Simulation, name, groups[0], groups[1], contact['value'], config, Log(), notes, contact['text'])
+            cc.create_coupling(sim, sim.Simulation, name, groups[0], groups[1], contact['value'], kind, Log(), notes, contact['text'])
         except RuntimeError as error:
             raise RuntimeError(' '.join(str(error).split()))  # The window shows one line.
         # The function only notes it when NX does not take the value.
-        if not any(note.startswith('값 설정: ') for note in notes):
+        if not contact['perfect'] and not any(note.startswith('값 설정: ') for note in notes):
             raise RuntimeError('NX에 W/K 값을 넣지 못했습니다. %s (%s)' % (name, ', '.join(sorted(notes))))
         if not couplings(sim, name):
             raise RuntimeError('SIM에서 만든 커플링을 찾지 못했습니다. ' + name)
+    if refused:
+        with io.open(os.path.join(WORK, 'contact.refused'), 'w', encoding='utf-8') as file:
+            file.write('\n'.join(refused))
+        if len(refused) == len(contacts):
+            return
     job.stage('SIM 저장')
     save(sim)
 

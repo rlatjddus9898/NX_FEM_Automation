@@ -35,16 +35,16 @@ namespace AssyIdealizer
         {
             State = type == null ? "미지정" : "생성";
             Size = type == null ? "BOND" : type.Name;
-            Value = type == null ? "" : ContactType.Text(type.Conductance(Area));
+            Value = type == null ? "" : type.Shown(Area);
         }
 
-        public bool Has(ContactType type) { return Made && Size == type.Name && Value == ContactType.Text(type.Conductance(Area)); }
+        public bool Has(ContactType type) { return Made && Size == type.Name && Value == type.Shown(Area); }
 
         public Coupling Copy() { return (Coupling)MemberwiseClone(); }
         /// <summary>Both parts, the kind with its value, and the note, one per line.</summary>
         public string About
         {
-            get { return Primary + " / " + Secondary + "\n" + (!Bond ? "볼트 " + Size + " x " + Count : (Made ? Size : "접촉, 종류 미지정") + (Area > 0 ? ", " + ContactType.Text(Area) + " mm²" : "")) + (Value == "" ? "" : ", " + Value + " W/K") + "\n" + Note; }
+            get { return Primary + " / " + Secondary + "\n" + (!Bond ? "볼트 " + Size + " x " + Count : (Made ? Size : "접촉, 종류 미지정") + (Area > 0 ? ", " + ContactType.Text(Area) + " mm²" : "")) + (Value == "" ? "" : ", " + Value + (Char.IsDigit(Value[0]) ? " W/K" : "")) + "\n" + Note; }
         }
 
         /// <summary>As Coupling.py writes it.</summary>

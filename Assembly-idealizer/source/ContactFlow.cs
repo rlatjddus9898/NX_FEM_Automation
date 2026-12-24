@@ -33,13 +33,19 @@ namespace AssyIdealizer
     /// </summary>
     public class ContactType
     {
-        public const string Lead = "Lead soldering", Ball = "Ball lead", Pad = "Thermal pad", Direct = "직접 입력";
+        public const string Lead = "Lead soldering", Ball = "Ball lead", Pad = "Thermal pad", PadValue = "Thermal pad (값)", Direct = "직접 입력";
         public string Name { get; set; }
         public Dictionary<string, double> Values { get; set; }
 
+        /// <summary>
+        /// NX's Perfect Contact, without a value. A thermal pad is a part with its own FEM, which already has its resistance, so its faces
+        /// are only joined.
+        /// </summary>
+        public bool Perfect { get { return Name == Pad; } }
+
         public ContactType() { Values = new Dictionary<string, double>(); }
 
-        public static readonly string[] Names = { Lead, Ball, Pad, Direct };
+        public static readonly string[] Names = { Lead, Ball, Pad, PadValue, Direct };
 
         public static ContactField[] Fields(string name)
         {
@@ -53,9 +59,8 @@ namespace AssyIdealizer
                 case Ball:
                     return new[] { new ContactField("count", "Ball 개수", "개"), new ContactField("radius", "Ball 반지름", "mm"),
                                    new ContactField("k", "Solder 전도도", "W/mm·K", .05), new ContactField("depth", "실장깊이", "mm", null, "빈칸이면 Ball 반지름") };
-                case Pad:
-                    // The pad is a part with its own FEM, which already has its resistance. Its faces are only joined, without a contact resistance.
-                    // 1e6 W/m2K is what Maya advises in place of the Perfect Contact type, which may not converge on meshes that do not match:
+                case PadValue:
+                    // 1e6 W/m2K is what Maya advises where Perfect Contact does not converge:
                     // https://help.mayahtt.com/kb/topics/troubleshooting_convergence_issues.html
                     return new[] { new ContactField("h", "접촉 열전달계수", "W/mm²·K", 1) };
                 case Direct:
@@ -67,7 +72,8 @@ namespace AssyIdealizer
         public static string Formula(string name)
         {
             return name == Lead ? "G = 개수 × 전도도 × 단면적 ÷ 길이" : name == Ball ? "G = 개수 × 전도도 × π × 반지름² ÷ 실장깊이" :
-                   name == Pad ? "G = 접촉 열전달계수 × 맞닿은 넓이\n접촉저항을 무시하려고 크게 둔 값입니다. 패드 저항은 패드 FEM의 재료 전도도로 계산됩니다." : name == Direct ? "G = 입력한 값" : "";
+                   name == Pad ? "NX의 Perfect Contact로 잇습니다. 접촉저항이 없습니다.\n패드 저항은 패드 FEM의 재료 전도도로 계산됩니다." :
+                   name == PadValue ? "G = 접촉 열전달계수 × 맞닿은 넓이\nPerfect Contact로 수렴하지 않을 때 쓰는, 접촉저항이 거의 없는 값입니다." : name == Direct ? "G = 입력한 값" : "";
         }
 
         double? Get(string key)
@@ -79,7 +85,7 @@ namespace AssyIdealizer
         public string Problem()
         {
             var fields = Fields(Name);
-            if (fields.Length == 0)
+            if (!Names.Contains(Name))
                 return "접촉 종류를 고르세요.";
             foreach (ContactField f in fields)
             {
@@ -109,14 +115,18 @@ namespace AssyIdealizer
             {
                 case Lead: return Values["count"] * Values["k"] * (Get("area") ?? Values["width"] * Values["height"]) / Values["length"];
                 case Ball: return Values["count"] * Values["k"] * Math.PI * Values["radius"] * Values["radius"] / (Get("depth") ?? Values["radius"]);
-                case Pad: return Values["h"] * area;
+                case Pad: return Double.PositiveInfinity;
+                case PadValue: return Values["h"] * area;
                 default: return Values["total"];
             }
         }
 
+        /// <summary>The value as the lists show it.</summary>
+        public string Shown(double area) { return Perfect ? "Perfect Contact" : Text(Conductance(area)); }
+
         public string About
         {
-            get { return String.Join(", ", Fields(Name).Where(f => Get(f.Key) != null).Select(f => f.Label + " " + Text(Get(f.Key)) + " " + f.Unit)); }
+            get { return Perfect ? "Perfect Contact" : String.Join(", ", Fields(Name).Where(f => Get(f.Key) != null).Select(f => f.Label + " " + Text(Get(f.Key)) + " " + f.Unit)); }
         }
 
         public static string Text(double? value) { return value == null ? "" : value.Value.ToString("G6", CultureInfo.InvariantCulture); }
@@ -124,6 +134,8 @@ namespace AssyIdealizer
 
     public partial class Engine
     {
+        /// <summary>What this NX calls its Perfect Contact type, once a SIM has shown it.</summary>
+        static string PerfectName { get { return Path.Combine(Home, "perfect_contact.txt"); } }
         static readonly string[] ContactFiles = { "nx_create_couplings.py", "create_couplings.json", "SimCommon.py" };
 
         /// <summary>
@@ -149,7 +161,7 @@ namespace AssyIdealizer
             foreach (var pair in wanted)
             {
                 Coupling own = model.Couplings.FirstOrDefault(c => c.Pair == pair.Key.Pair && c.Contact);
-                if (own == null || (pair.Value != null && pair.Value.Name == ContactType.Pad && own.Area <= 0))
+                if (own == null || (pair.Value != null && pair.Value.Name == ContactType.PadValue && own.Area <= 0))
                     throw new Exception("접촉 정보를 찾지 못했습니다. " + pair.Key.Name);
                 jobs[own] = pair.Value;
             }
@@ -159,16 +171,22 @@ namespace AssyIdealizer
             foreach (string name in ContactFiles)
                 File.WriteAllBytes(Path.Combine(scripts, name), Resource(name));
             var json = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue };
-            File.WriteAllText(At("contact.json"), json.Serialize(new { master, afm, sim, contacts = jobs.Select(j => new {
-                name = j.Key.Name, groups = j.Key.Groups, value = j.Value == null ? (double?)null : j.Value.Conductance(j.Key.Area),
+            File.WriteAllText(At("contact.json"), json.Serialize(new { master, afm, sim, perfect = File.Exists(PerfectName) ? File.ReadAllText(PerfectName, Utf) : "", contacts = jobs.Select(j => new {
+                name = j.Key.Name, groups = j.Key.Groups, perfect = j.Value != null && j.Value.Perfect,
+                value = j.Value == null ? (double?)null : j.Value.Perfect ? 0 : j.Value.Conductance(j.Key.Area),
                 text = j.Value == null ? "" : j.Value.Name + ", " + j.Value.About + ", 맞닿은 넓이 " + ContactType.Text(j.Key.Area) + " mm²" }).ToList() }), Utf);
             File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("Contact.py")).Replace("__WORK__", json.Serialize(WorkDir)), Utf);
             File.Copy(sim, backup);
+            string[] refused = { };
             try
             {
                 CheckStop();
                 RunSimJournal("contact", "접촉 반영", journal, sim, runner);
-                foreach (var job in jobs)
+                // Contacts for which this NX did not take the Perfect Contact type. They are as they were.
+                refused = File.Exists(At("contact.refused")) ? File.ReadAllLines(At("contact.refused"), Utf) : refused;
+                if (File.Exists(At("contact.perfect")))
+                    File.Copy(At("contact.perfect"), PerfectName, true);
+                foreach (var job in jobs.Where(j => !refused.Contains(j.Key.Name)))
                     job.Key.Assign(job.Value);
                 File.WriteAllLines(Path.Combine(folder, AfmModel.FolderName, model.Afm + ".couplings"), model.Couplings.Select(c => c.Line), Utf);
             }
@@ -178,8 +196,14 @@ namespace AssyIdealizer
                     File.Copy(backup, sim, true);
                 throw;
             }
+            finally
+            {
+                if (File.Exists(At("contact_report.txt")))
+                    File.Copy(At("contact_report.txt"), Path.Combine(folder, "contact_report.txt"), true);
+            }
             int left = model.Couplings.Count(c => c.Open);
-            return Path.GetFileName(sim) + "에 접촉 " + jobs.Count(j => j.Value != null) + "개 반영" + (left == 0 ? "" : ", 종류 미지정 " + left + "개");
+            return Path.GetFileName(sim) + "에 접촉 " + jobs.Count(j => j.Value != null && !refused.Contains(j.Key.Name)) + "개 반영" + (left == 0 ? "" : ", 종류 미지정 " + left + "개") +
+                   (refused.Length == 0 ? "" : ". Perfect Contact " + refused.Length + "개는 만들지 못했습니다. 이 NX에서 쓰는 이름을 찾지 못했습니다. SIM에 Perfect Contact를 손으로 하나 만들고 저장한 뒤 다시 누르면 이름을 읽어 씁니다.");
         }
     }
 }

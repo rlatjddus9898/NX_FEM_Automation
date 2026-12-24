@@ -1,4 +1,4 @@
-# 조립품 일괄 이상화·FEM·AFM 1.12.0
+# 조립품 일괄 이상화·FEM·AFM 1.13.0
 
 [AssyIdealizer.exe 다운로드](dist/AssyIdealizer.exe?raw=true) · [ZIP 다운로드](dist/AssyIdealizer.zip?raw=true)
 
@@ -53,10 +53,13 @@
 |---|---|---|
 | M3 ~ M12 | `bolt_M4x10` | `M30`, `M3.5` |
 | Washer / SHCS, HSCS / Insert, 인서트 / Connector, 커넥터 | 이름에 그 글자가 있는 부품 | |
+| CON, CONN | `CON1`, `J_CON_2`, `CONN-3` | `Converter`, `Controller`, `MICON` |
+| VRRAM | 이름에 VRRAM이 있는 부품 | |
 | V#### | `V3004`, `V4501-125`, `V 2004` | `V45012`, `REV2024` |
 | M#### | `M4104`, `M4104-2` | `M41045`, `plate_M1200` |
 
 - `#`은 숫자 한 자리입니다. `M####`은 이름이 M으로 시작할 때만 찾습니다.
+- 대괄호는 따로 떨어진 단어를 뜻합니다. `[CON]`은 앞뒤에 영문자가 없을 때만 제외합니다. 직접 추가할 때도 `[PIN]`처럼 쓸 수 있습니다.
 - 이름만 보고 판단합니다. `connector_bracket.prt`나 `beam4.prt`(`m4`) 같은 일반 부품도 제외되며, 나사 크기로 잘못 본 것 같은 이름은 실행 뒤에 알려 줍니다. 최상위 조립품은 이름 때문에 제외되지 않습니다.
 - 제외한 부품도 **원본 PRT는 하위 부품까지 결과 폴더에 복사**합니다. `_i.prt`와 FEM만 만들지 않습니다. 열 커플링이 볼트 위치를 원본에서 찾기 때문입니다. FEM을 만드는 부품이 제외한 조립품 안에도 들어 있으면 AFM 배치 수가 달라지므로 그 조립품은 복사하지 않습니다.
 
@@ -144,13 +147,15 @@
 |---|---|---|
 | Lead soldering | 길이, 단면 가로와 세로 또는 1개 단면적, 개수, Lead 선 전도도 (0.33) | G = 개수 × 전도도 × 단면적 ÷ 길이 |
 | Ball lead | 개수, 반지름, Solder 전도도 (0.05), 실장깊이 (Ball 반지름) | G = 개수 × 전도도 × π × 반지름² ÷ 실장깊이 |
-| Thermal pad | 접촉 열전달계수 (1 W/mm²·K = 1e6 W/m²·K) | G = 접촉 열전달계수 × 맞닿은 넓이. 접촉저항을 무시하는 연결 |
+| Thermal pad | 없음 | NX의 Perfect Contact. 접촉저항 없음 |
+| Thermal pad (값) | 접촉 열전달계수 (1 W/mm²·K = 1e6 W/m²·K) | G = 접촉 열전달계수 × 맞닿은 넓이 |
 | 직접 입력 | W/K | 입력한 값 |
 
 3. **SIM에 반영**을 누르면 `[TC][001][Primary_2_Secondary]` 커플링을 만들거나 바꿉니다. 지정을 해제하고 반영하면 지웁니다. 볼트 커플링과 발열은 그대로이고, 실패하면 SIM을 이전 상태로 되돌립니다.
 
 - **Thermal pad는 패드도 부품으로 모델링합니다.** 패드 저항은 패드 FEM이 재료 전도도와 두께로 계산하므로 커플링에는 넣지 않습니다. 소자↔패드와 패드↔구조물 두 접촉에 모두 Thermal pad를 지정하고, 패드 FEM에는 [FEM 재료 지정]에서 패드 전도도를 넣으세요. 패드 두께는 눌린 뒤의 두께로 모델링하고 양쪽 면이 맞닿게 둡니다.
-- NX의 Perfect Contact는 메시가 서로 맞지 않으면 수렴 문제가 생길 수 있어, Maya가 대신 권하는 1e5~1e6 W/m²·K 중 큰 값을 기본으로 씁니다([설명](https://help.mayahtt.com/kb/topics/troubleshooting_convergence_issues.html)). 두 접촉이 더하는 저항은 전도도 0.003 W/mm·K, 두께 0.8 mm 패드에서 패드 저항의 0.75%입니다. 수렴하지 않으면 0.1로 낮추세요(같은 패드에서 7.5%).
+- Perfect Contact는 Primary 요소마다 가장 가까운 Secondary 요소를 저항 없이 잇습니다. 패드와 맞닿는 부품의 요소 크기를 비슷하게 두세요. [Maya 설명](https://help.mayahtt.com/kb/topics/thermal_coupling_types.html)에 따르면 메시가 맞지 않으면 수렴 문제가 생길 수 있습니다. 그때는 **Thermal pad (값)**으로 바꾸세요. 기본값 1이 더하는 저항은 전도도 0.003 W/mm·K, 두께 0.8 mm 패드에서 패드 저항의 0.75%입니다.
+- Perfect Contact의 NX Open 이름은 공개 문서에 없습니다. 프로그램은 SIM에 이미 있는 Perfect Contact에서 이름을 읽거나 후보를 차례로 시도합니다. 찾지 못하면 다른 접촉만 반영하고 알려 줍니다. SIM에 Perfect Contact를 손으로 하나 만들고 저장한 뒤 다시 반영하면 그 이름을 읽어 다음에도 씁니다. 손으로 만든 것은 지우세요. 그래도 안 되면 결과 폴더의 `contact_report.txt`를 보내 주세요.
 - 개수는 소자 하나의 Lead나 Ball 개수입니다. 맞닿은 넓이는 Thermal pad 계산에만 쓰고, 커플링은 맞닿은 면 전체의 요소에 겁니다.
 - 원본 CAD에서 소자와 PCB가 0.1 mm 넘게 떨어져 있으면 맞닿은 면으로 찾지 못해 목록에 나오지 않습니다.
 - 지정한 값은 부품 이름별로 저장되어 다음 실행에서도 채워집니다. 새 SIM에는 **SIM에 반영**을 한 번 눌러야 들어갑니다. 1.10.0에서 지정한 값과 1.11.0의 Thermal pad 값은 이어지지 않습니다.

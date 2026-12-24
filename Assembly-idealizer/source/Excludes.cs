@@ -10,7 +10,7 @@ namespace AssyIdealizer
     /// <summary>One line of the exclusion list. Matching parts get no *_i.prt and no FEM.</summary>
     public class ExcludeRule
     {
-        /// <summary>Texts to find in the file name, separated by commas. # is a digit, see Idealize.py.</summary>
+        /// <summary>Texts to find in the file name, separated by commas. # is a digit and [con] a word of its own, see Idealize.py.</summary>
         public string Words { get; set; }
         public string Label { get; set; }
         public string Note { get; set; }
@@ -36,9 +36,24 @@ namespace AssyIdealizer
                 new ExcludeRule { Label = "SHCS, HSCS", Words = "shcs, hscs", Note = "육각 홈 볼트. NAS1351_SHCS", Fastener = true, On = true },
                 new ExcludeRule { Label = "Insert, 인서트", Words = "insert, 인서트", Note = "나사 인서트", Fastener = true, On = true },
                 new ExcludeRule { Label = "Connector, 커넥터", Words = "connector, 커넥터", Note = "커넥터 제품", On = true },
+                new ExcludeRule { Label = "CON, CONN", Words = "[con], [conn]", Note = "커넥터 약자. CON1, J_CON_2 (Converter는 남김)", On = true },
+                new ExcludeRule { Label = "VRRAM", Words = "vrram", Note = "VRRAM 소자", On = true },
                 new ExcludeRule { Label = "V####", Words = "V####", Note = "V + 숫자 4자리. V3004, V4501-125", On = true },
                 new ExcludeRule { Label = "M####", Words = "M####", Note = "M + 숫자 4자리로 시작. M4104", On = true }
             };
+        }
+
+        /// <summary>Adds what 1.13.0 brought to the list of an older version.</summary>
+        public static void Update(List<ExcludeRule> rules)
+        {
+            // Typed by hand it also left out converters.
+            rules.RemoveAll(r => r.Note == Added && Regex.IsMatch(r.Words.Trim(), "^conn?$", RegexOptions.IgnoreCase));
+            foreach (ExcludeRule rule in Defaults().Where(r => (r.Label == "CON, CONN" || r.Label == "VRRAM") && !rules.Any(old => old.Label == r.Label && !old.CanRemove)).ToList())
+            {
+                rules.RemoveAll(r => r.Note == Added && r.Words.Trim().Equals(rule.Words, StringComparison.OrdinalIgnoreCase));
+                int at = rules.FindIndex(r => r.Label == "V####");
+                rules.Insert(at < 0 ? rules.Count : at, rule);
+            }
         }
 
         public static IEnumerable<ExcludeRule> Own(string names)
@@ -104,7 +119,7 @@ namespace AssyIdealizer
             name.TextChanged += (o, e) => RefreshState();
             // Enter in the box adds the name instead of closing the window.
             name.Enter += (o, e) => AcceptButton = add;
-            Add(new Label { Text = "파일 이름에 이 글자가 있으면 제외합니다. #은 숫자 한 자리입니다.\n삭제는 직접 추가하거나 건너뛴 이름만 됩니다. 기본 항목은 체크를 끄세요.",
+            Add(new Label { Text = "이름에 있으면 제외합니다. #은 숫자 한 자리, [CON]은 독립된 단어입니다.\n삭제는 직접 추가하거나 건너뛴 이름만 됩니다. 기본 항목은 체크를 끄세요.",
                             Bounds = new Rectangle(16, 336, 488, 40), ForeColor = Muted });
             var ok = Add(new Button { Text = "확인", Bounds = new Rectangle(308, 386, 94, 30), DialogResult = DialogResult.OK });
             CancelButton = Add(new Button { Text = "취소", Bounds = new Rectangle(410, 386, 94, 30), DialogResult = DialogResult.Cancel });
@@ -146,7 +161,7 @@ namespace AssyIdealizer
         {
             foreach (ExcludeRule rule in ExcludeRule.Own(name.Text))
             {
-                ListViewItem known = list.Items.Cast<ListViewItem>().FirstOrDefault(i => ExcludeRule.Split(((ExcludeRule)i.Tag).Words).Contains(rule.Words, StringComparer.OrdinalIgnoreCase));
+                ListViewItem known = list.Items.Cast<ListViewItem>().FirstOrDefault(i => ExcludeRule.Split(((ExcludeRule)i.Tag).Words).Select(w => w.Trim('[', ']')).Contains(rule.Words.Trim('[', ']'), StringComparer.OrdinalIgnoreCase));
                 if (known != null)
                     known.Checked = true;
                 else
