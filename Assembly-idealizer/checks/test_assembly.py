@@ -194,6 +194,22 @@ class AssemblyRun(unittest.TestCase):
         self.assertIn('부품의 배치를 읽지 못함. plate.prt: no transform', run.stdout)
         self.assertIn('FEM 2개, 배치 3개', run.stdout)
 
+    def test_shapes_that_are_left_are_named(self):
+        self.part('rail.prt', left=[['블렌드 R', 2, 'Tool, "face" lost'], ['홀 Ø', 3.2, 'no cap'], ['홀 Ø', 3.2, 'no cap']])
+        self.part('cover.prt', left=[])
+        run = self.run_exe(self.part('top.prt', solid=False, children=['rail.prt', 'cover.prt']), fem=True)
+        rows = {Path(c[1]).name: c for c in (line.split('\t') for line in run.stdout.splitlines()) if len(c) == 6}
+        self.assertEqual((rows['rail.prt'][0], rows['rail.prt'][5]), ('이상화 일부 남음', '지우지 못한 형상: 블렌드 R2 1개, 홀 Ø3.2 2개 (Tool, "face" lost). '
+                         '원래 모양으로 남음. 홀 2개, 블렌드 2그룹, 음각 0개 제거, 3개는 지우지 못함'), run.stdout + run.stderr)
+        self.assertEqual((rows['cover.prt'][0], rows['cover.prt'][5]),
+                         ('이상화 확인 필요', '홀 2개, 블렌드 2그룹, 음각 0개 제거. 확인할 점: 각도 미확인 원통면 1개'))
+        # Both still get their FEM, and nothing points to a CSV that is not there.
+        self.assertIn('FEM 2개, 배치 2개', run.stdout)
+        self.assertNotIn('CSV 확인', run.stdout)
+        self.assertEqual(run.returncode, 2)
+        single = self.run_exe(self.cad/'rail.prt')
+        self.assertIn('이상화 일부 남음\t', single.stdout)
+
     def test_same_name_in_two_folders(self):
         self.part('a/plate.prt')
         self.part('b/plate.prt')

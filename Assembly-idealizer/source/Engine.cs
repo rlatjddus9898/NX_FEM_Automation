@@ -108,12 +108,14 @@ namespace AssyIdealizer
 
     public class PartRow
     {
+        /// <summary>The PRT is saved, but shapes are left that NX could not remove, or the journal only has a remark.</summary>
+        public const string Partly = "이상화 일부 남음", Unsure = "이상화 확인 필요";
         public string Source, Status, Output, Detail;
         public string Fem = "", FemInfo = "", FemError = "";
         public bool Saved { get { return Output != ""; } }
         public bool Problem
         {
-            get { return Status == "실패" || Status == "참조 미해결" || Status == "일부 처리" || Status == "중지" || Status == "미실행"; }
+            get { return Status == "실패" || Status == "참조 미해결" || Status == Partly || Status == Unsure || Status == "중지" || Status == "미실행"; }
         }
     }
 
@@ -230,7 +232,7 @@ namespace AssyIdealizer
             Result = new JavaScriptSerializer().Deserialize<Reply>(File.ReadAllText(reply, Encoding.UTF8));
             ReadParts(input);
             foreach (PartRow part in Parts)
-                Tell("part", Path.GetFileName(part.Source), part.Saved ? "이상화 완료" : part.Status, part.Problem);
+                Tell("part", Path.GetFileName(part.Source), part.Saved && !part.Problem ? "이상화 완료" : part.Status, part.Problem);
             KeepReports();
             FollowUp(input, settings);
         }
@@ -338,7 +340,10 @@ namespace AssyIdealizer
                 // A part without components has no part list.
                 string state = Result.status == "ok" || Result.status == "unchanged" ? "완료"
                              : Result.status == "partial" ? "일부 처리" : Result.status == "stopped" ? "중지" : "실패";
-                Parts.Add(new PartRow { Source = input, Status = state, Output = Result.output ?? "", Detail = Result.message });
+                var single = new PartRow { Source = input, Status = state, Output = Result.output ?? "", Detail = Result.message };
+                Explain(single, Result.report);
+                Parts.Add(single);
+                Result.message = Plain(Result.message);
                 return;
             }
             foreach (string line in File.ReadLines(Result.report, Encoding.UTF8).Skip(1))
@@ -349,9 +354,51 @@ namespace AssyIdealizer
                 rows.Add(c);
                 if (c[9] == "중복")
                     continue;
-                Parts.Add(new PartRow { Source = new[] { c[8], c[6], c[4], c[5] }.FirstOrDefault(v => v != "") ?? "?",
-                                        Status = c[9], Output = c[14], Detail = c[16] });
+                var part = new PartRow { Source = new[] { c[8], c[6], c[4], c[5] }.FirstOrDefault(v => v != "") ?? "?",
+                                         Status = c[9], Output = c[14], Detail = c[16] };
+                Explain(part, c[Details]);
+                Parts.Add(part);
             }
+            Result.message = Plain(Result.message).Replace("일부 처리", "일부 남음");
+        }
+
+        /// <summary>"실패 1개" of the journal is the number of shapes, not of parts or steps.</summary>
+        static string Plain(string text)
+        {
+            text = Regex.Replace(text ?? "", @" 처리 · 실패 (\d+)개 · CSV 확인 필요", m => " 제거" + (m.Groups[1].Value == "0" ? "" : ", " + m.Groups[1].Value + "개는 지우지 못함"));
+            return Regex.Replace(text, @"^모든 대상 처리 실패 · ", "이상화할 형상을 하나도 지우지 못함. ");
+        }
+
+        /// <summary>Names the shapes that are left and why, from the CSV of the part.</summary>
+        static void Explain(PartRow part, string report)
+        {
+            bool partly = part.Status == "일부 처리";
+            part.Detail = Plain(part.Detail);
+            if (!partly)
+                return;
+            var left = new List<string[]>();
+            var remarks = new List<string>();
+            try
+            {
+                if (File.Exists(report))
+                    foreach (string[] c in File.ReadLines(report, Encoding.UTF8).Skip(1).Select(Cells).Where(c => c.Length == 10))
+                        if (c[0] == "실패")
+                            left.Add(c);
+                        else if (c[0] == "참고" || c[0] == "잔여 홀 후보" || c[0] == "잔여 음각 후보")
+                            remarks.Add(c[1] == "" ? c[9] : c[1] + c[2] + " 남음, " + c[9]);
+            }
+            catch (IOException) { }  // The state alone still says that it was the idealization.
+            // The journal counts the failures in its message, also when the CSV cannot be read.
+            part.Status = left.Count > 0 || part.Detail.Contains("지우지 못함") ? PartRow.Partly : PartRow.Unsure;
+            if (left.Count > 0)
+            {
+                var kinds = left.GroupBy(c => c[1] + (c[1].EndsWith("R") || c[1].EndsWith("Ø") ? "" : " ") + c[2]).ToList();
+                string reason = left[0][9].Trim();
+                part.Detail = "지우지 못한 형상: " + String.Join(", ", kinds.Take(4).Select(g => g.Key + " " + g.Count() + "개")) + (kinds.Count > 4 ? " 등 " + left.Count + "개" : "") +
+                              (reason == "" ? "" : " (" + (reason.Length > 160 ? reason.Substring(0, 160) + "…" : reason) + ")") + ". 원래 모양으로 남음. " + part.Detail;
+            }
+            else if (part.Status == PartRow.Unsure)
+                part.Detail += remarks.Count == 0 ? "" : ". 확인할 점: " + String.Join(", ", remarks.Distinct().Take(3));
         }
 
         // The journal removes line breaks from cells, so one line is one record.

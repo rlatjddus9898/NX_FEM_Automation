@@ -1,4 +1,4 @@
-# 조립품 일괄 이상화·FEM·AFM 1.7.2
+# 조립품 일괄 이상화·FEM·AFM 1.7.3
 
 [AssyIdealizer.exe 다운로드](dist/AssyIdealizer.exe?raw=true) · [ZIP 다운로드](dist/AssyIdealizer.zip?raw=true)
 
@@ -29,6 +29,17 @@
 - 부품마다 따로 만들던 CSV는 결과 폴더에 두지 않습니다. 전체 목록 `summary.csv` 하나만 남기고, 부품별 기록은 **실행 기록** 폴더의 `reports`에 있습니다.
 - 여러 번 쓰인 부품은 한 번만 처리합니다. 억제된 부품도 처리합니다.
 - 실패하거나 찾지 못한 부품이 있어도 나머지는 계속 처리하고, 목록 위쪽에 빨간색으로 표시합니다. 자세한 내용은 결과 폴더의 `summary.csv`에 있습니다.
+
+## 결과 목록 읽기
+
+| 이상화 칸 | 뜻 |
+|---|---|
+| 완료, 변경 없이 복사 | `_i.prt`를 저장했습니다. |
+| 이상화 일부 남음 | `_i.prt`는 저장했고 FEM도 만들지만, 지우려던 홀·블렌드·음각 가운데 NX가 지우지 못한 것이 있습니다. **이상화 내용** 칸에 종류, 크기, 개수, 이유가 나옵니다. |
+| 이상화 확인 필요 | 지우지 못한 형상은 없지만 저널이 남긴 참고 사항이 있습니다. |
+| 실패 | `_i.prt`를 만들지 못했습니다. |
+
+FEM 문제는 **FEM** 칸에, AFM과 열 커플링 문제는 아래 요약에 따로 나옵니다. 형상마다의 위치는 **실행 기록** 폴더의 `reports/부품이름_idealized.csv`에 있습니다.
 
 ## 제외 목록
 
@@ -83,7 +94,7 @@
 - FEM이 없는 부품(제외, 실패, inch 단위)은 AFM에서 빠집니다. 억제된 배치도 빠집니다. 최상위 조립품 자체의 솔리드는 FEM만 만듭니다.
 - 이름이 같은 서로 다른 PRT가 있으면 AFM을 만들지 않고 알려 줍니다.
 
-명령줄에서는 `AssyIdealizer.exe --run 조립품.prt [--out 폴더] [--nx run_journal.exe] [--hole 25] [--blend 25] [--engraving 0.6] [--step 0] [--with-fasteners] [--exclude "이름, 이름"] [--no-fem] [--no-afm] [--no-coupling] [--element 0]`로 실행합니다. 종료 코드는 완료 0, 실패 1, 일부 처리 또는 중지 2입니다.
+명령줄에서는 `AssyIdealizer.exe --run 조립품.prt [--out 폴더] [--nx run_journal.exe] [--hole 25] [--blend 25] [--engraving 0.6] [--step 0] [--with-fasteners] [--exclude "이름, 이름"] [--no-fem] [--no-afm] [--no-coupling] [--element 0]`로 실행합니다. 종료 코드는 완료 0, 실패 1, 일부 남음 또는 중지 2입니다.
 
 ## 열 커플링
 

@@ -142,8 +142,8 @@ namespace AssyIdealizer
         public void Finish(Engine engine, string error)
         {
             bool stopped = engine.Result != null && engine.Result.status == "stopped";
-            int saved = engine.Parts.Count(p => p.Saved), bad = engine.Parts.Count(p => p.Problem);
-            End(0, error == null && !stopped && saved > 0, saved + "개 완료", bad, stopped, true);
+            int saved = engine.Parts.Count(p => p.Saved), bad = engine.Parts.Count(p => p.Problem && !p.Saved), left = engine.Parts.Count(p => p.Problem && p.Saved);
+            End(0, error == null && !stopped && saved > 0, saved + "개 저장" + (left > 0 ? ", " + left + "개 확인" : ""), bad, stopped, true);
             int fems = engine.Parts.Count(p => p.Fem != ""), failed = engine.Parts.Count(p => p.FemError != "");
             End(1, engine.FemError == "" && fems > 0, fems + "개 완료", failed, stopped, engine.FemError != "" || failed > 0);
             End(2, engine.Afm != "", "완료", 0, stopped, engine.AfmError != "");

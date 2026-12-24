@@ -67,6 +67,13 @@ def process(job, report, state, session, uf, model):
     staged.write_text(json.dumps(dict(part, idealized=True)), encoding='utf-8')
     journal.publish_pair(str(source), str(staged), report.target, report)
     staged.unlink()
+    if 'left' in part:
+        # What Runner.process of the journal leaves behind for shapes it could not remove.
+        for label, size, why in part['left']:
+            report.writer.writerow(['실패', label, size, 1, 2, 3, 7, '11 12', '', why])
+        report.row('참고', '각도 미확인 원통면 1개')
+        report.file.flush()
+        return 'partial', '홀 2개, 블렌드 2그룹, 음각 0개 처리 · 실패 %d개 · CSV 확인 필요' % len(part['left']), report.target, 2, 2
     return 'ok', 'cleaned', report.target, 1, 2
 
 

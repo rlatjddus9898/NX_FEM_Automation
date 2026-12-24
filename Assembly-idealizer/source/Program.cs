@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.7.2.0")]
+[assembly: AssemblyVersion("1.7.3.0")]
 
 namespace AssyIdealizer
 {
@@ -114,7 +114,7 @@ namespace AssyIdealizer
                     engine.Live = e => Console.WriteLine("LIVE\t" + e.Kind + "\t" + e.Part + "\t" + e.Text + "\t" + (e.Shape != null ? e.Shape.Triangles : e.Places != null ? e.Places.Count : 0));
                 engine.Run(args[1], output, settings);
                 foreach (var part in engine.Parts)
-                    Console.WriteLine(part.Status + "\t" + part.Source + "\t" + part.Output + "\t" + part.Fem + "\t" + part.FemInfo + part.FemError);
+                    Console.WriteLine(part.Status + "\t" + part.Source + "\t" + part.Output + "\t" + part.Fem + "\t" + part.FemInfo + part.FemError + "\t" + part.Detail);
                 Console.WriteLine(engine.Result.message);
                 if (engine.Doubtful != "")
                     Console.WriteLine("확인\t" + engine.Doubtful);

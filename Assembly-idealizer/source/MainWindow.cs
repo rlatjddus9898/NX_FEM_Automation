@@ -91,15 +91,15 @@ namespace AssyIdealizer
             stage = Add(new Label { Bounds = new Rectangle(16, 344, 828, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
                                     TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
 
-            list = Add(new ListView { Bounds = new Rectangle(16, 372, 828, 214), View = View.Details, FullRowSelect = true,
+            list = Add(new ListView { Bounds = new Rectangle(16, 372, 828, 190), View = View.Details, FullRowSelect = true,
                                       ShowItemToolTips = true,
                                       Anchor = Wide | AnchorStyles.Bottom });
-            list.Columns.Add("상태", 100);
-            list.Columns.Add("부품", 150);
-            list.Columns.Add("이상화 PRT", 150);
+            list.Columns.Add("이상화", 116);
+            list.Columns.Add("부품", 140);
+            list.Columns.Add("_i.prt", 144);
             list.Columns.Add("FEM", 220);
-            list.Columns.Add("내용", 200);
-            summary = Add(new Label { Bounds = new Rectangle(16, 594, 456, 78), AutoEllipsis = true, UseMnemonic = false,
+            list.Columns.Add("이상화 내용", 420);
+            summary = Add(new Label { Bounds = new Rectangle(16, 570, 456, 110), AutoEllipsis = true, UseMnemonic = false,
                                       Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom });
             openLog = AddButton("실행 기록", 608, 598, 112, 34, () => Open(engine.WorkDir));
             openResult = AddButton("결과 폴더", 732, 598, 112, 34, () => Open(ResultFolder()));
@@ -310,7 +310,7 @@ namespace AssyIdealizer
             {
                 string status = engine.Result.status;
                 bool good = (status == "ok" || status == "unchanged") && engine.Parts.Any(p => p.Saved) && !engine.FollowUpProblem;
-                Say((good ? "완료. " : status == "stopped" ? "" : status == "error" ? "실패. " : "확인 필요. ") + engine.Result.message + FollowUpText(), !good);
+                Say((good ? "완료. " : status == "stopped" ? "" : status == "error" ? "실패. " : "확인 필요. ") + "이상화: " + engine.Result.message + FollowUpText(), !good);
             }
             if (live != null)
                 live.Finish(engine, error, summary.Text, summary.ForeColor == Danger);
