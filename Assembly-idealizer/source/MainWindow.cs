@@ -82,6 +82,7 @@ namespace AssyIdealizer
                                      Checked = settings.MakeFem });
             afm = Add(new CheckBox { Text = "최상위 AFM 조립", Bounds = new Rectangle(362, 180, 122, 24), Checked = settings.MakeAfm });
             coupling = Add(new CheckBox { Text = "열 커플링 (SIM)", Bounds = new Rectangle(488, 180, 118, 24), Checked = settings.MakeCoupling });
+            new ToolTip { AutoPopDelay = 15000 }.SetToolTip(coupling, Coupling.NameRule);
             Add(new Label { Text = "요소 크기", Bounds = new Rectangle(608, 183, 74, 20) });
             element = Add(new NumericUpDown { Bounds = new Rectangle(684, 180, 68, 26), DecimalPlaces = 1, Maximum = 100000,
                                               Value = (decimal)Math.Max(0, Math.Min(100000, settings.ElementSize)) });

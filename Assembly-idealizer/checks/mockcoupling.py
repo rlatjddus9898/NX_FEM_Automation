@@ -122,7 +122,7 @@ class Simulation:
 
         def commit():
             time.sleep(float(os.environ.get('MOCK_DELAY', 0)))
-            if os.environ.get('MOCK_BC_FAIL', '-') in name:
+            if os.environ.get('MOCK_BC_FAIL', 'no such name') in name:
                 raise RuntimeError('BC refused')
             self.made.append(dict(name=name, value=table.value, folder=builder.DestinationFolder.Name,
                                   sides=[[[[n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z] for n in e.GetNodes()] for e in sides[i].items] for i in (0, 1)]))
@@ -138,7 +138,7 @@ class Simulation:
         target, table = [], Table()
 
         def commit():
-            if os.environ.get('MOCK_BC_FAIL', '-') in name:
+            if os.environ.get('MOCK_BC_FAIL', 'no such name') in name:
                 raise RuntimeError('BC refused')
             (index, kind, group), = target
             assert (index, kind) == (0, 'ShellElement') and set(e.Shape for e in group.items) == {'Tri'} and group.Name == name + ' Bottom'

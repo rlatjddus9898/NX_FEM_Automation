@@ -432,7 +432,7 @@ class AssemblyRun(unittest.TestCase):
         sim = json.loads((out/'top_i_sim1.sim').read_text(encoding='utf-8'))
         coupling, = sim['couplings']
         self.assertEqual((sim['afm'], sim['solution'], coupling['name'], coupling['value'], coupling['folder']),
-                         (str(out/'top_i.afm'), 'Solution 1', '[TC001]_plate_board_Bond_1.305WK', ['Total Conductance', ['1.305', 'ThermalConductance_Metric2']],
+                         (str(out/'top_i.afm'), 'Solution 1', '[TC][001][plate_2_board]', ['Total Conductance', ['1.305', 'ThermalConductance_Metric2']],
                           'Thermal Coupling'))
         # Both sides are the touching faces only, and not those of the second plate.
         for side in coupling['sides']:
@@ -448,6 +448,25 @@ class AssemblyRun(unittest.TestCase):
         # Materials still find only the solid collector.
         run, fem = self.materials('board_i.fem=PCB:1900:1100:20')
         self.assertEqual((run.returncode, fem('board_i.fem')['used']), (0, 'PCB'), run.stdout + run.stderr)
+
+    def test_the_primary_part_comes_first_in_the_name(self):
+        converter, board = '3_3V_DC-DC-Converter', 'ICU_ICP_M_Board'
+        self.part(converter + '.prt', boxes=[[0, 0, 0, 30, 30, 2]])
+        self.part(board + '.prt', boxes=[[0, 0, 0, 90, 90, 2]])
+        at = [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, z] for z in (0, 2)]
+        top = self.part('top.prt', solid=False, children=[board + '.prt', converter + '.prt'], at=at)
+        # The scan lists the board first, but the smaller side becomes the primary one.
+        scan = self.scan(self.BOND.replace('plate,board', board + ',' + converter), contacts=(self.CONTACT.replace('plate,board', board + ',' + converter),))
+        run = self.run_exe(top, '--live', coupling=True, MOCK_SCAN=scan, MOCK_DELAY='.7')
+        out = self.cad/'top_idealized_parts'
+        self.assertTrue((out/'top_i_sim1.sim').is_file(), run.stdout + run.stderr)
+        made, = json.loads((out/'top_i_sim1.sim').read_text(encoding='utf-8'))['couplings']
+        self.assertEqual(made['name'], '[TC][001][3_3V_DC-DC-Converter_2_ICU_ICP_M_Board]')
+        width = [max(p[0] for e in side for p in e) for side in made['sides']]
+        self.assertEqual((width[0], width[1] >= 30), (30, True))
+        row = (out/'afm_view'/'top_i.afm.couplings').read_text(encoding='utf-8').split('\t')
+        self.assertEqual(row[2:5], [made['name'], converter, board])
+        self.assertIn('커플링 만들기 1/1 · %s ↔ %s' % (converter, board), run.stdout)
 
     def test_every_long_step_of_the_couplings_names_its_parts(self):
         run = self.run_exe(self.stack(), '--live', coupling=True, MOCK_SCAN=self.scan(self.BOND, contacts=(self.CONTACT,)), MOCK_DELAY='.7')
@@ -481,7 +500,7 @@ class AssemblyRun(unittest.TestCase):
         run = self.run_exe(self.stack(), coupling=True, MOCK_SCAN='fail')
         self.assertEqual((run.returncode, (out/'top_i.afm').is_file(), list(out.glob('*.sim'))), (2, True, []), run.stdout)
         self.assertIn('scan failed', run.stdout)
-        run = self.run_exe(self.cad/'top.prt', '--live', coupling=True, MOCK_SCAN=scan, MOCK_BC_FAIL='TC001', MOCK_NO_SOLUTION='1')
+        run = self.run_exe(self.cad/'top.prt', '--live', coupling=True, MOCK_SCAN=scan, MOCK_BC_FAIL='[TC][001]', MOCK_NO_SOLUTION='1')
         self.assertIn('LIVE\tcoupling\tTC001\t실패', run.stdout)
         self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 미생성 1개, 솔루션은 만들지 못함', run.stdout)
         self.part('plate.prt', nocoat=True, boxes=[[0, 0, 0, 30, 30, 2]])

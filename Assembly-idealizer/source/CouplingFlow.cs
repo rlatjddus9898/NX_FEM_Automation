@@ -11,6 +11,8 @@ namespace AssyIdealizer
     class Coupling
     {
         public string State, Pair, Name, Primary, Secondary, Value, Kind, Size, Count, Note;
+        /// <summary>For the user. The names are made in Coupling.py.</summary>
+        public const string NameRule = "이름 규칙: [TC][번호][Primary_2_Secondary]. Primary가 항상 먼저 옵니다.";
         public bool Made { get { return State == "생성"; } }
         /// <summary>The state in the words of the window.</summary>
         public string Shown { get { return State == "실패" ? "미생성" : State; } }
@@ -130,6 +132,12 @@ namespace AssyIdealizer
                     {
                         coupling.State = states[c[0]];
                         coupling.Note = c.Length > 3 ? c[2] : "";
+                        // Only now it is settled which part is the primary one.
+                        if (c.Length == 6 && c[3] != "" && c[4] != "")
+                        {
+                            coupling.Primary = c[3];
+                            coupling.Secondary = c[4];
+                        }
                         if (c[0] == "failed" && (skipped.Contains(coupling.Primary) || skipped.Contains(coupling.Secondary)))
                             coupling.State = "제외";
                     }

@@ -69,7 +69,7 @@ namespace AssyIdealizer
                 ShowPlaces();
             };
             joints = AddList(1, Tuple.Create("번호", 54), Tuple.Create("부품 사이", 160), Tuple.Create("종류", 62), Tuple.Create("상태", 96));
-            steps = new Label { Dock = DockStyle.Top, Height = 124, Padding = new Padding(6, 8, 6, 4), UseMnemonic = false, BackColor = Color.White };
+            steps = new Label { Dock = DockStyle.Top, Height = 160, Padding = new Padding(6, 8, 6, 4), UseMnemonic = false, BackColor = Color.White };
             tabs.TabPages[1].Controls.Add(steps);
             view = Add(new AfmView(model) { Bounds = new Rectangle(428, 148, 736, 554), Anchor = Left | Top | Right | Bottom });
             Tools = Add(new ViewTools(view) { Location = new Point(428, 110) });
@@ -194,6 +194,7 @@ namespace AssyIdealizer
             if (row == null)
                 row = joints.Items.Add(new ListViewItem(new[] { c.Pair, c.Primary + " ↔ " + c.Secondary, c.Bond ? "본딩" : c.Size + " x " + c.Count, "" }));
             row.Tag = c;
+            row.SubItems[1].Text = c.Primary + " ↔ " + c.Secondary;
             row.SubItems[3].Text = c.Shown;
             row.ToolTipText = c.About;
             row.ForeColor = c.Made ? Good : c.State.EndsWith("중") ? Color.Black : Muted;
@@ -273,6 +274,7 @@ namespace AssyIdealizer
                 text += (done ? "✓  " : i == couplingStep ? "▶  " : "○  ") + (i + 1) + ". " + StepBars.CouplingSteps[i] +
                         (begun[i] == null ? "" : "   " + StageClock.Text(end - begun[i].Value)) + "\n";
             }
+            text += "\n" + Coupling.NameRule;
             if (steps.Text != text)
                 steps.Text = text;
         }

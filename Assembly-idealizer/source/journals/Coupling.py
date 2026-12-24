@@ -4,6 +4,7 @@
 Creates <assembly>_i_sim1.sim for the AFM and runs Thermo-coupling's nx_create_couplings.py on it. That journal
 and nx_boltscan.py lie next to SimCommon.py, without changes. Nothing but the new SIM is saved.
 """
+import collections
 import csv
 import io
 import json
@@ -36,6 +37,17 @@ def tell(*cells):
     with io.open(at('live'), 'a', encoding='utf-8') as file:
         # The dot marks a complete line.
         file.write('\t'.join([line(c) for c in cells] + ['.']) + '\n')
+
+
+def coupling_name(pair, primary, secondary):
+    """성연's rule: [TC][001][Primary_2_Secondary]. The primary side always comes first, "_2_" means "to"."""
+    return '[TC][%s][%s_2_%s]' % (re.sub(r'^TC', '', pair), primary, secondary)
+
+
+def part_name(elements):
+    """The part whose FEM most of the elements belong to: 3_3V_DC-DC-Converter_i.fem is 3_3V_DC-DC-Converter."""
+    files = collections.Counter(item['file'] for item in elements)
+    return re.sub(r'_i$', '', files.most_common(1)[0][0]) if files else ''
 
 
 def joint_list():
@@ -123,18 +135,24 @@ def watch(module):
         pair = name[1:name.index(']')]
         # Merged pairs become one coupling, and a pair without elements gets none.
         number = len(made) + len(broken) + 1
+        # Here the journal has settled which side is the primary one. The scan may have listed them the other way round.
+        sides = [members.get(module.named(g)) or [] for g in (primary, secondary)]
+        ends = [part_name(side) for side in sides]
+        if all(ends):
+            name = coupling_name(pair, *ends)
+            names[pair] = '%s ↔ %s' % tuple(ends)
         left.discard(pair)
         stage('커플링 만들기 %d/%d · %s' % (number, max(number, len(names) - len(left - set(broken))), names.get(pair, name)))
-        tell('make', pair)
+        tell('make', pair, '', *ends)
         try:
             result = coupling(part, simulation, name, primary, secondary, *rest)
         except Exception as ex:
             broken[pair] = line(ex)
             tell('failed', pair, broken[pair])
             raise
-        made[pair] = (name, rest[0], [members.get(module.named(g)) or [] for g in (primary, secondary)])
+        made[pair] = (name, rest[0], sides, ends)
         patch(os.path.join(WORK, 'coupling.%s.live' % pair), made[pair][2])
-        tell('made', pair)
+        tell('made', pair, '', *ends)
         return result
 
     module.run_bolt_scan, module.collect_elements = run_bolt_scan, collect_elements
@@ -188,8 +206,10 @@ def results(module, made, broken, skipped):
     rows = []
     for row in joint_rows:
         pair, name, state, note, value = row['pair'], '', '제외', '', row['value']
+        ends = [row['primary'], row['secondary']]
         if pair in made:
-            name, value, sides = made[pair]
+            name, value, sides, final = made[pair]
+            ends = final if all(final) else ends
             state = '생성'
             note = '%s개 / %s개 요소' % tuple(len(side) for side in sides)
             patch(os.path.join(WORK, 'coupling.%d.view' % len(rows)), sides)
@@ -203,7 +223,7 @@ def results(module, made, broken, skipped):
             state, note = '실패', '만들지 못함. 로그를 확인하세요.'
         if state == '실패' and skipped.intersection((row['primary'].casefold(), row['secondary'].casefold())):
             state, note = '제외', 'FEM을 만들지 않기로 한 부품'
-        rows.append([state, pair, name, row['primary'], row['secondary'], value, row['kind'], row['size'], row['bolt_count'], note])
+        rows.append([state, pair, name, ends[0], ends[1], value, row['kind'], row['size'], row['bolt_count'], note])
     write(at('tsv'), ''.join('\t'.join(line(v) for v in row) + '\n' for row in rows))
 
 
