@@ -1,4 +1,4 @@
-# 조립품 일괄 이상화·FEM·AFM 1.6.1
+# 조립품 일괄 이상화·FEM·AFM 1.6.2
 
 [AssyIdealizer.exe 다운로드](dist/AssyIdealizer.exe?raw=true) · [ZIP 다운로드](dist/AssyIdealizer.zip?raw=true)
 
@@ -17,6 +17,7 @@
 | 음각 최대 깊이 | 0.6 mm | 이 값 이하의 각인 제거 |
 | 단차 최대 높이 | 0 (끔) | 이 값 이하의 단차 정리 |
 | 체결류 제외 | 끔 | 이름에 M3~M12, washer, insert, 인서트, HSCS, SHCS가 있는 부품을 건너뜀. `beam4.prt`처럼 이름에 `m4`가 들어간 일반 부품도 제외됩니다. |
+| 제외할 이름 | connector, 커넥터, V3004, V3305, V2004 | 파일 이름에 이 문구가 있는 부품을 하위 부품까지 건너뜀. 쉼표로 나눠 추가하거나 지울 수 있고 다음 실행에도 유지됩니다. `V2004`는 `V 2004`, `V-2004`, `V_2004`도 찾습니다. `connector_bracket.prt`처럼 문구가 들어간 일반 부품도 제외됩니다. |
 | FEM 생성 | 켬 | 저장된 모든 `*_i.prt`에 `*_i.fem` 생성 |
 | 최상위 AFM 조립 | 켬 | `<조립품 이름>_i.afm` 생성 |
 | 열 커플링 (SIM) | 켬 | `<조립품 이름>_i_sim1.sim`에 볼트·본딩 커플링 생성. AFM 조립이 켜져 있어야 함 |
@@ -36,7 +37,7 @@
 - FEM이 없는 부품(제외, 실패, inch 단위)은 AFM에서 빠집니다. 억제된 배치도 빠집니다. 최상위 조립품 자체의 솔리드는 FEM만 만듭니다.
 - 이름이 같은 서로 다른 PRT가 있으면 AFM을 만들지 않고 알려 줍니다.
 
-명령줄에서는 `AssyIdealizer.exe --run 조립품.prt [--out 폴더] [--nx run_journal.exe] [--hole 25] [--blend 25] [--engraving 0.6] [--step 0] [--skip-fasteners] [--no-fem] [--no-afm] [--no-coupling] [--element 0]`로 실행합니다. 종료 코드는 완료 0, 실패 1, 일부 처리 또는 중지 2입니다.
+명령줄에서는 `AssyIdealizer.exe --run 조립품.prt [--out 폴더] [--nx run_journal.exe] [--hole 25] [--blend 25] [--engraving 0.6] [--step 0] [--skip-fasteners] [--exclude "이름, 이름"] [--no-fem] [--no-afm] [--no-coupling] [--element 0]`로 실행합니다. 종료 코드는 완료 0, 실패 1, 일부 처리 또는 중지 2입니다.
 
 ## 열 커플링
 
@@ -46,7 +47,7 @@
 - 볼트는 원래 조립품의 형상에서 찾습니다. 체결류를 제외해도, 이상화로 구멍을 막아도 찾습니다. 조립품에 볼트 부품이 없으면 볼트 커플링도 없습니다.
 - 신뢰도가 낮은 조인트는 만들지 않고 이유와 함께 목록에 남깁니다. 조인트 목록과 로그는 결과 폴더의 `coupling_report`에 있습니다.
 - 접촉면에 걸친 요소가 통째로 들어갑니다. 접촉면보다 요소가 크면 커플링 영역이 넓어지므로 요소 크기를 줄이세요.
-- 커플링에 실패해도 FEM과 AFM은 그대로 남습니다.
+- 커플링에 실패해도 FEM과 AFM은 그대로 남습니다. FEM에서 제외한 부품(커넥터 등)과의 접촉도 커플링 실패로 세고 만들지 않습니다.
 
 ## 소자 발열 입력
 

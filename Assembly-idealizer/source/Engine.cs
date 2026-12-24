@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace AssyIdealizer
@@ -15,11 +16,15 @@ namespace AssyIdealizer
     {
         // DEFAULT_EXCLUDE of NX_Assy_37.py plus shcs.
         public const string Fasteners = "insert, 인서트, hscs, shcs, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, washer";
+        /// <summary>Connector products. No FEM is wanted for them.</summary>
+        public const string Connectors = "connector, 커넥터, V3004, V3305, V2004";
         public double Hole { get; set; }
         public double Blend { get; set; }
         public double Engraving { get; set; }
         public double Step { get; set; }
         public bool SkipFasteners { get; set; }
+        /// <summary>Parts with one of these texts in the file name are skipped, with everything below them.</summary>
+        public string SkipNames { get; set; }
         public bool MakeFem { get; set; }
         public bool MakeAfm { get; set; }
         /// <summary>Bolted and bonded contacts as thermal couplings in a SIM of the AFM.</summary>
@@ -37,8 +42,28 @@ namespace AssyIdealizer
             MakeFem = true;
             MakeAfm = true;
             MakeCoupling = true;
+            SkipNames = Connectors;
             Runner = "";
             Materials = Material.Defaults();
+        }
+
+        /// <summary>exclude_text of the journal, which looks for each text in the file name.</summary>
+        public string ExcludeText(string input)
+        {
+            string top = Path.GetFileNameWithoutExtension(input);
+            var words = new List<string>();
+            foreach (string word in (SkipNames ?? "").Split(',').Select(w => w.Trim()).Where(w => w != ""))
+            {
+                // V2004 is also written V 2004, V-2004 and V_2004. The journal reads M4 as a screw size.
+                Match number = Regex.Match(word, @"^([A-Za-z]+)[ _-]?(\d+)$");
+                bool split = number.Success && !Regex.IsMatch(word, @"^[mM]\d+$");
+                var forms = split ? new[] { "", " ", "-", "_" }.Select(s => number.Groups[1].Value + s + number.Groups[2].Value) : new[] { word };
+                // The assembly itself is never skipped.
+                words.AddRange(forms.Where(f => top.IndexOf(f, StringComparison.OrdinalIgnoreCase) < 0));
+            }
+            if (SkipFasteners)
+                words.Insert(0, Fasteners);
+            return String.Join(", ", words);
         }
 
         static string FilePath { get { return Path.Combine(Engine.Home, "settings.json"); } }
@@ -190,7 +215,7 @@ namespace AssyIdealizer
                 { "input", input }, { "output_dir", outputDir }, { "reference_dir", source },
                 { "hole_mm", settings.Hole }, { "blend_mm", settings.Blend },
                 { "engraving_mm", settings.Engraving }, { "engraving_mode", "recessed" }, { "step_mm", settings.Step },
-                { "exclude_text", settings.SkipFasteners ? Settings.Fasteners : "" },
+                { "exclude_text", settings.ExcludeText(input) },
                 { "promote", true }, { "preview", false }, { "workers", 1 }
             };
             File.WriteAllText(JobFile, new JavaScriptSerializer().Serialize(request), Utf);

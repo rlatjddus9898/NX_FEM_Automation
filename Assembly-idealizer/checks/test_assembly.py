@@ -82,7 +82,7 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual(run.stdout.count('bracket.prt\t'), 1)
         job = self.job()
         self.assertEqual([job[k] for k in ('hole_mm', 'blend_mm', 'engraving_mm', 'step_mm', 'promote', 'exclude_text')],
-                         [25, 25, .6, 0, True, ''])
+                         [25, 25, .6, 0, True, 'connector, 커넥터, ' + ', '.join('V' + s + n for n in ('3004', '3305', '2004') for s in ('', ' ', '-', '_'))])
 
     def test_second_run_keeps_first_result(self):
         top = self.assembly()
@@ -98,6 +98,28 @@ class AssemblyRun(unittest.TestCase):
                            '--skip-fasteners')
         self.assertEqual(self.saved(), {'plate_i.prt'})
         self.assertIn('제외\t', run.stdout)
+
+    def test_connectors_get_no_fem(self):
+        parts = ['abc_v3004.prt', 'V 2004-10.prt', 'V-3305.prt', '커넥터.prt']
+        for name in parts + ['pin.prt', 'fpga.prt', 'V9999.prt']:
+            self.part(name)
+        self.part('IO_Connector.prt', solid=False, children=['pin.prt'])
+        children = parts + ['IO_Connector.prt', 'fpga.prt', 'V9999.prt']
+        fems = lambda name: {p.name for p in (self.cad/(name + '_idealized_parts')).glob('*.fem')}
+        run = self.run_exe(self.part('box.prt', solid=False, children=children), fem=True)
+        self.assertEqual((run.returncode, fems('box')), (0, {'fpga_i.fem', 'V9999_i.fem'}), run.stdout + run.stderr)
+        self.assertIn('FEM 2개, 배치 2개', run.stdout)
+        # The assembly itself is not skipped for its name.
+        run = self.run_exe(self.part('V3004_box.prt', solid=False, children=['fpga.prt', 'V-3305.prt']), fem=True)
+        self.assertEqual((run.returncode, fems('V3004_box')), (0, {'fpga_i.fem'}), run.stdout + run.stderr)
+        run = self.run_exe(self.part('all.prt', solid=False, children=children), '--exclude', 'v9999', fem=True)
+        self.assertEqual(len(fems('all')), 6, run.stdout + run.stderr)
+
+    def test_couplings_without_the_connector(self):
+        scan = self.scan(self.BOND, contacts=(self.CONTACT,))
+        run = self.run_exe(self.stack(), '--exclude', 'board', coupling=True, MOCK_SCAN=scan)
+        self.assertIn('FEM 1개, 배치 2개', run.stdout + run.stderr)
+        self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개', run.stdout)
 
     def test_same_name_in_two_folders(self):
         self.part('a/plate.prt')

@@ -18,6 +18,7 @@ namespace AssyIdealizer
         readonly Settings settings = Settings.Load();
         readonly Label drop, runner, stage, summary;
         readonly NumericUpDown hole, blend, engraving, step, element;
+        readonly TextBox names;
         readonly CheckBox fasteners, fem, afm, coupling;
         readonly Button browse, chooseRunner, start, stop, openResult, openLog, materials, view, heatLoads;
         readonly ProgressBar meter;
@@ -28,7 +29,7 @@ namespace AssyIdealizer
 
         public MainWindow(string file)
         {
-            Text = "조립품 일괄 이상화·FEM·AFM 1.6.1";
+            Text = "조립품 일괄 이상화·FEM·AFM 1.6.2";
             Font = new Font("Malgun Gothic", 9f);
             AutoScaleMode = AutoScaleMode.Dpi;
             AutoScaleDimensions = new SizeF(96, 96);
@@ -50,8 +51,11 @@ namespace AssyIdealizer
             engraving = AddLimit("음각 최대 깊이", 276, settings.Engraving);
             step = AddLimit("단차 최대 높이", 406, settings.Step);
             Add(new Label { Text = "단위 mm, 0은 제거 안 함", Bounds = new Rectangle(536, 119, 170, 22), ForeColor = Muted });
-            fasteners = Add(new CheckBox { Text = "체결류 제외 (M3~M12, washer, insert, 인서트, hscs, shcs가 이름에 있는 부품)",
-                                           Bounds = new Rectangle(16, 150, 560, 24), Checked = settings.SkipFasteners });
+            fasteners = Add(new CheckBox { Text = "체결류 제외 (M3~M12, washer, insert, hscs, shcs)",
+                                           Bounds = new Rectangle(16, 150, 330, 24), Checked = settings.SkipFasteners });
+            Add(new Label { Text = "제외할 이름", Bounds = new Rectangle(362, 153, 76, 20) });
+            names = Add(new TextBox { Bounds = new Rectangle(440, 149, 404, 26), Anchor = Wide, Text = settings.SkipNames });
+            new ToolTip().SetToolTip(names, "파일 이름에 이 문구가 있는 부품은 하위 부품까지 이상화와 FEM에서 뺍니다. 쉼표로 나눕니다.");
             fem = Add(new CheckBox { Text = "모든 _i.prt에 FEM 생성 (Space Systems Thermal, TET)", Bounds = new Rectangle(16, 180, 340, 24),
                                      Checked = settings.MakeFem });
             afm = Add(new CheckBox { Text = "최상위 AFM 조립", Bounds = new Rectangle(362, 180, 122, 24), Checked = settings.MakeAfm });
@@ -181,6 +185,7 @@ namespace AssyIdealizer
             settings.Engraving = (double)engraving.Value;
             settings.Step = (double)step.Value;
             settings.SkipFasteners = fasteners.Checked;
+            settings.SkipNames = names.Text;
             settings.MakeFem = fem.Checked;
             settings.MakeAfm = afm.Checked;
             settings.MakeCoupling = coupling.Checked;
@@ -362,7 +367,7 @@ namespace AssyIdealizer
         void RefreshState()
         {
             runner.Text = Engine.IsRunner(settings.Runner) ? "NX   " + settings.Runner : "NX를 찾지 못했습니다. [NX 경로]에서 run_journal.exe를 선택하세요.";
-            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, fasteners, fem })
+            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, fasteners, names, fem })
                 c.Enabled = !running;
             afm.Enabled = element.Enabled = !running && fem.Checked;
             coupling.Enabled = afm.Enabled && afm.Checked;

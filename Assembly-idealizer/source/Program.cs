@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.6.1.0")]
+[assembly: AssemblyVersion("1.6.2.0")]
 
 namespace AssyIdealizer
 {
@@ -45,7 +45,7 @@ namespace AssyIdealizer
         }
 
         // --run <assembly.prt> [--out dir] [--nx run_journal.exe] [--hole mm] [--blend mm]
-        //                      [--engraving mm] [--step mm] [--skip-fasteners]
+        //                      [--engraving mm] [--step mm] [--skip-fasteners] [--exclude names]
         //                      [--no-fem] [--no-afm] [--no-coupling] [--element mm]
         static int RunConsole(string[] args)
         {
@@ -79,6 +79,7 @@ namespace AssyIdealizer
                         throw new Exception(option + " 값이 없습니다.");
                     switch (option)
                     {
+                        case "--exclude": settings.SkipNames = args[i]; break;
                         case "--out": output = args[i]; break;
                         case "--nx": settings.Runner = Path.GetFullPath(args[i]); break;
                         case "--hole": settings.Hole = Number(args[i]); break;
