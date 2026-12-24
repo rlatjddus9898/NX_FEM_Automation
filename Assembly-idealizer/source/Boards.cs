@@ -22,15 +22,21 @@ namespace AssyIdealizer
         /// <param name="shape">Null when it is not known, then the name decides.</param>
         public static bool Is(string part, Shape shape)
         {
+            return Is(part, shape == null ? null : Enumerable.Range(0, 3).Select(i => (double)shape.High[i] - shape.Low[i]).ToArray());
+        }
+
+        /// <param name="size">The box around the part, or null.</param>
+        public static bool Is(string part, double[] size)
+        {
             int end = ExcludeRule.Split(Words).Select(w => new { At = part.LastIndexOf(w, StringComparison.OrdinalIgnoreCase), w.Length })
                                               .Select(w => w.At < 0 ? -1 : w.At + w.Length).DefaultIfEmpty(-1).Max();
-            return end >= 0 && !Other.IsMatch(part.Substring(end)) && (shape == null || Thin(shape));
+            return end >= 0 && !Other.IsMatch(part.Substring(end)) && (size == null || Thin(size));
         }
 
         /// <summary>A plate, unlike a chip or a module whose name only mentions the board.</summary>
-        static bool Thin(Shape shape)
+        static bool Thin(double[] box)
         {
-            double[] size = Enumerable.Range(0, 3).Select(i => (double)shape.High[i] - shape.Low[i]).OrderBy(s => s).ToArray();
+            double[] size = box.OrderBy(s => s).ToArray();
             return size[0] * 3 <= size[1];
         }
 

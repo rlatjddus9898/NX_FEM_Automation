@@ -117,12 +117,19 @@ namespace AssyIdealizer
                 percent += (next - percent) * (n - 1) / Math.Max(1, all);
                 text += n + " / " + all + "  ";
             }
+            // The check of the AFM goes on during the couplings. Only its rest comes after them.
+            if (overall == "AFM 확인" && steps[2].Percent == 100)
+                return;
             // The number of parts grows while the idealization finds them, but a bar never goes back.
             percent = Math.Max(steps[step].Percent, Math.Min(99, percent));
             for (int i = 0; i < step; i++)
                 if (steps[i].Active)
                     Set(i, 100, "완료", false);
             Set(step, percent, overall == "배치 읽기" ? text : text + percent + "%", true);
+            // The scan for the couplings may go on beside the first steps.
+            if (step < 3 && steps[3].Text != "사용 안 함" && (p.Scanned || p.Beside != ""))
+                Set(3, Math.Max(steps[3].Percent, p.Scanned ? CouplingStarts[3] : StageOf(CouplingStages, p.Beside)),
+                    p.Scanned ? "접촉면까지 찾음" : CouplingSteps[Math.Max(1, CouplingStep(p.Beside))] + " " + Regex.Match(p.Beside, @"\d+/\d+").Value.Replace("/", " / "), true);
         }
 
         /// <summary>Index into CouplingSteps.</summary>

@@ -37,16 +37,24 @@ namespace AssyIdealizer
             lock (gate)
             {
                 last = DateTime.UtcNow;
-                starts++;
                 waiting = true;
             }
         }
 
-        /// <summary>Further NX that started beside the first.</summary>
+        /// <summary>So many NX were started.</summary>
         public void More(int count)
         {
             lock (gate)
-                starts += Math.Max(0, count);
+                starts += count;
+        }
+
+        readonly Dictionary<string, double> beside = new Dictionary<string, double>();
+
+        /// <summary>Work of another NX that went on during these steps.</summary>
+        public void Beside(string name, double seconds)
+        {
+            lock (gate)
+                beside[name] = Math.Max(0, seconds);
         }
 
         /// <summary>NX has ended. What the program itself does between two starts is not listed.</summary>
@@ -156,6 +164,8 @@ namespace AssyIdealizer
                     if (slow.Count > 0)
                         text.Append("   오래 걸린 부품\n" + String.Concat(slow.Select(p => "      " + p.Key + "  " + Text(p.Value) + "\n")));
                 }
+                if (beside.Count > 0)
+                    text.Append("\n동시에 한 일 (위 단계와 시간이 겹침)\n" + String.Concat(beside.Select(b => "      " + b.Key + "  " + Text(b.Value) + "\n")));
                 return text.ToString().TrimEnd();
             }
         }

@@ -31,7 +31,7 @@ namespace AssyIdealizer
             string sim = Directory.GetFiles(folder, Path.GetFileNameWithoutExtension(afm) + "_sim*.sim").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
             if (sim == null)
                 throw new Exception("결과 폴더에 SIM이 없습니다.");
-            NewRun();
+            NewRun(runner);
             string scripts = At("savetest"), copies = At("copies"), report = Path.Combine(folder, SaveTestFolder);
             Directory.CreateDirectory(scripts);
             Directory.CreateDirectory(report);
@@ -177,7 +177,7 @@ namespace AssyIdealizer
                 File.Delete(At("savetest." + end));
             File.WriteAllText(At("savetest.json"), new JavaScriptSerializer().Serialize(new { file = Path.Combine(copies, file), how, without }), Utf);
             DateTime begun = DateTime.UtcNow;
-            string output = Launch(runner, At("SaveTest.py"), () => new Progress { overall = overall, file = file, stage = title + " · " + ReadShared(At("savetest.stage")), percentage = "" });
+            string output = Launch(null, At("SaveTest.py"), () => new Progress { overall = overall, file = file, stage = title + " · " + ReadShared(At("savetest.stage")), percentage = "" });
             CheckStop();
             foreach (string line in output.Split('\n').Where(l => l.StartsWith("변경된 파트: ")))
                 lastNote += "\n   " + line.Trim();

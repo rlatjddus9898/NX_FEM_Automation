@@ -177,7 +177,7 @@ namespace AssyIdealizer
                     throw new Exception("맞닿은 넓이를 몰라 Perfect contact의 값을 정할 수 없습니다. 직접 입력을 쓰세요. " + own.Name);
                 jobs[own] = pair.Value;
             }
-            NewRun();
+            NewRun(runner);
             string scripts = At("contact"), journal = At("Contact.py"), backup = At("before.sim");
             Directory.CreateDirectory(scripts);
             foreach (string name in ContactFiles)
@@ -191,7 +191,7 @@ namespace AssyIdealizer
             try
             {
                 CheckStop();
-                RunSimJournal("contact", "접촉 반영", journal, sim, runner);
+                RunSimJournal("contact", "접촉 반영", journal, sim);
                 foreach (var job in jobs)
                     job.Key.Assign(job.Value);
                 File.WriteAllLines(Path.Combine(folder, AfmModel.FolderName, model.Afm + ".couplings"), model.Couplings.Select(c => c.Line), Utf);

@@ -391,7 +391,32 @@ public class PartFem
     /// Every solid must own elements, and every element must be a 4-node solid.
     /// Pass a list to also collect the outer surface of each solid's mesh.
     /// Surface coat triangles are skipped once the FEM has them. Pass a set to get their labels.
-    static int CountTets(FemPart fem, int solids, List<Skin> skins, Dictionary<int, bool> shells = null)
+    /// The surface coat by label: the number of the mesh, then the coordinates of the three nodes.
+    sealed class Shells : Dictionary<int, double[]>
+    {
+        readonly Dictionary<object, int> meshes = new Dictionary<object, int>();
+        readonly Dictionary<int, Point3d> nodes = new Dictionary<int, Point3d>();
+        public void Add(FEElement e, FENode[] corners)
+        {
+            var row = new double[10];
+            object mesh = e.Mesh ?? (object)meshes;
+            int number;
+            if (!meshes.TryGetValue(mesh, out number)) meshes.Add(mesh, number = meshes.Count);
+            row[0] = number;
+            for (int i = 0; i < 3; i++)
+            {
+                Point3d p;
+                int label = corners[i].Label;
+                if (!nodes.TryGetValue(label, out p)) nodes.Add(label, p = corners[i].Coordinates);
+                row[3 * i + 1] = p.X;
+                row[3 * i + 2] = p.Y;
+                row[3 * i + 3] = p.Z;
+            }
+            this[e.Label] = row;
+        }
+    }
+
+    static int CountTets(FemPart fem, int solids, List<Skin> skins, Shells shells = null)
     {
         int total = 0;
         foreach (CAEBody body in Bodies(fem, solids))
@@ -408,7 +433,7 @@ public class PartFem
                     FENode[] n = e.GetNodes();
                     if (skins == null && n.Length == 3 && e.Shape.ToString().StartsWith("Tri", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (shells != null) shells[e.Label] = true;
+                        if (shells != null) shells.Add(e, n);
                         continue;
                     }
                     tets++;
@@ -904,8 +929,8 @@ public class PartFem
     }
 
     /// The labels of the surface coat as ranges, so that the coupling journal need not ask NX for every solid element.
-    /// Without this file it reads them all, as before.
-    static void WriteShells(FemPart fem, string path, int tets, Dictionary<int, bool> shells)
+    /// Without this file it reads them all, as before. A second file, .coat, has their coordinates in this FEM.
+    static void WriteShells(FemPart fem, string path, int tets, Shells shells)
     {
         try
         {
@@ -918,7 +943,8 @@ public class PartFem
                     for (int i = map.NumElements; i > 0; i--)
                     {
                         label = map.AskNextElementLabel(label);
-                        if (!map.GetElement(label).Shape.ToString().StartsWith("Tet", StringComparison.OrdinalIgnoreCase)) shells[label] = true;
+                        FEElement e = map.GetElement(label);
+                        if (!e.Shape.ToString().StartsWith("Tet", StringComparison.OrdinalIgnoreCase)) shells.Add(e, e.GetNodes());
                     }
                     Need(map.NumElements == tets + shells.Count, "요소 " + map.NumElements + "개, TET " + tets + "개, 2D " + shells.Count + "개");
                 }
@@ -935,6 +961,13 @@ public class PartFem
             }
             ranges.Add(first + "-" + last);
             File.WriteAllLines(path, ranges.ToArray());
+            using (var file = new BinaryWriter(File.Create(Path.ChangeExtension(path, ".coat"))))
+                foreach (int label in labels)
+                {
+                    file.Write(label);
+                    file.Write((int)shells[label][0]);
+                    for (int i = 1; i < 10; i++) file.Write(shells[label][i]);
+                }
         }
         catch (Exception ex)
         {
@@ -1012,7 +1045,7 @@ public class PartFem
         CheckThermal(fem);
         BasePart linked = fem.AssociatedCadPart;
         Need(SamePath(linked == null ? fem.FullPathForAssociatedCadPart : linked.FullPath, ideal), "FEM이 다른 PRT를 참조합니다.");
-        var shells = new Dictionary<int, bool>();
+        var shells = new Shells();
         Need(CountTets(fem, solids.Count, null, shells) == result.Elements, "저장 후 요소 수가 다릅니다.");
         if (coat) WriteShells(fem, output + ".shells", result.Elements, shells);
         string open = Settle(fem, ideal, solids.Count, result.Elements);
@@ -1381,9 +1414,23 @@ public class PartFem
         }
     }
 
+    // The program starts this NX before its work is ready, see EarlyStart.py. False: nobody needs it any more.
+    static bool Wait()
+    {
+        string alive = At("nx.alive");
+        while (!File.Exists(At(Me + ".go")))
+        {
+            if (!File.Exists(alive) || (DateTime.UtcNow - File.GetLastWriteTimeUtc(alive)).TotalSeconds > 60) return false;
+            System.Threading.Thread.Sleep(50);
+        }
+        File.WriteAllText(At(Me + ".took"), "");
+        return true;
+    }
+
     public static void Main(string[] args)
     {
         System.Threading.Thread.CurrentThread.CurrentCulture = Inv;
+        if (!Wait()) return;
         try { Run(); }
         catch (OperationCanceledException) { Log("중지"); }
         catch (Exception ex)

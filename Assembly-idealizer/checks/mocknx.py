@@ -35,6 +35,13 @@ if os.environ.get('MOCK_SEATS'):
         break
     else:
         sys.exit('no license left')
+if os.environ.get('MOCK_CHECK') and 'afmcheck' in sys.argv[1]:
+    work = Path(sys.argv[1]).parent
+    while not (work/'afmcheck.go').exists():
+        time.sleep(.05)
+    (work/'afmcheck.took').touch()
+    (work/'afmcheck.error').write_text('refused')
+    sys.exit()
 if not sys.argv[1].endswith('.py'):
     source, shim = Path(sys.argv[1]), os.environ['MOCK_SHIM']
     refs = ['-r:%s/%s.dll' % (os.environ['NET48_REF'], n) for n in ('mscorlib', 'System')]
@@ -53,9 +60,9 @@ if Path(sys.argv[1]).name == 'CadView.py':
     exec(compile(Path(os.environ['MOCK_COUPLING']).with_name('mockcad.py').read_text(encoding='utf-8'), 'mockcad.py', 'exec'))
     sys.exit()
 spec = importlib.util.spec_from_file_location('assy', sys.argv[1])
-journal = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(journal)
-journal = journal.journal  # NX_Assy_37.py inside Idealize.py
+idealize = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(idealize)
+journal = idealize.journal  # NX_Assy_37.py inside Idealize.py
 
 nx = sys.modules['NXOpen'] = types.ModuleType('NXOpen')
 for name in ('UF', 'Features', 'Assemblies', 'CAE', 'Utilities'):
@@ -83,7 +90,7 @@ def process(job, report, state, session, uf, model):
             time.sleep(.1)
     if not part.get('solid', True):
         return 'container', '자체 솔리드 없음', '', 0, 0
-    staged = Path(report.target).with_name('staged.tmp')
+    staged = Path(report.target).with_name('staged_%d.tmp' % os.getpid())  # Several NX save at the same time.
     staged.write_text(json.dumps(dict(part, idealized=True)), encoding='utf-8')
     journal.publish_pair(str(source), str(staged), report.target, report)
     staged.unlink()
@@ -118,5 +125,16 @@ def process(job, report, state, session, uf, model):
     return 'ok', 'cleaned', report.target, 1, 2
 
 
+class Report(journal.Report):
+    """MOCK_SKIP_AT: the user skips this part just when an NX has taken it."""
+
+    def __init__(self, job):
+        super().__init__(job)
+        if os.path.basename(job['input']) == os.environ.get('MOCK_SKIP_AT'):
+            with open(Path(sys.argv[1]).parent/'skip.txt', 'a') as file:
+                file.write(os.environ['MOCK_SKIP_AT'] + '\n')
+
+
+journal.Report = Report
 journal.process_promoted_node = process
-journal.main()
+idealize.main()

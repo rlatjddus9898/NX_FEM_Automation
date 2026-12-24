@@ -13,7 +13,10 @@ import NXOpen
 import NXOpen.CAE
 
 
-# Set by Coupling.py for ScanSteps.py: Job.stage and Job.brief.
+# mm. Two faces up to this far apart are offered for a thermal pad that is not modelled.
+GAP = 5
+JOINTS = 'nx_bolt_scan_joints.csv'
+# Set by prepare_scan for ScanSteps.py: Job.stage and Job.brief.
 scan_stage, scan_brief = [lambda text: None], [lambda text: None]
 # The PRT files that got a FEM, in lower case, and their FEM files.
 scan_fems = {}
@@ -185,6 +188,28 @@ def save(sim):
             raise RuntimeError('저장하지 못한 SIM 파트가 있습니다.')
     if not os.path.isfile(sim.FullPath):
         raise RuntimeError('SIM 파일이 없습니다.')
+
+
+def settings(path, **changed):
+    """Changes these values of a JSON file."""
+    with io.open(path, encoding='utf-8') as file:
+        values = json.load(file)
+    values.update(changed)
+    write(path, json.dumps(values, ensure_ascii=False, indent=1))
+
+
+def prepare_scan(folder, job, paths):
+    """Everything ScanSteps.py in this folder needs. paths has the FEM file of every PRT, and which PRT are circuit boards."""
+    scan_stage[0], scan_brief[0] = job.stage, job.brief
+    scan_fems.clear()
+    scan_fems.update((part.lower(), fem) for part, fem in paths['fems'].items())
+    scan_boards.clear()
+    scan_boards.update(part.lower() for part in paths['boards'])
+    # Without a thickness the scan gives contacts without bolts no conductance. The last two only fill reports about other
+    # settings, which nobody reads here.
+    settings(os.path.join(folder, 'bolt_scan.json'), bond_thickness=0, contact_near_gap=GAP, sweep=False, snapshot=False)
+    os.environ['NX_THERMAL_LOG_DIR'] = folder
+    os.environ.pop('NX_THERMAL_INFORMATION', None)  # The log file is only written in the summary mode.
 
 
 def load_journal(folder, name='nx_create_couplings'):

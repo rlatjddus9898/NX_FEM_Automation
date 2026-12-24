@@ -13,7 +13,8 @@ The program adds a line to skip.txt for every part that the user skips during th
 The part in work ends like after a stop, without a result, but the batch goes on.
 
 With more than one worker the journal runs its own pool: this NX and up to seven more, which run this file as well. A part
-that another NX could not do, for lack of a license or memory, is done again by this one, as if there were no pool.
+that another NX could not do, for lack of a license or memory, is done again by this one, as if there were no pool. The
+program may have started those NX before the pool needs them. The largest parts go first, so that none is left alone at the end.
 """
 import collections
 import glob
@@ -31,6 +32,7 @@ spec.loader.exec_module(journal)
 plain = journal.excluded_name
 with io.open(os.path.join(WORK, 'job.json'), encoding='utf-8-sig') as file:
     TOP = os.path.basename(json.load(file)['input']).casefold()
+NAME = os.environ.get('ASSY_NX', 'idealize')  # Of this NX, see EarlyStart.py.
 
 
 def pattern(word):
@@ -88,8 +90,11 @@ class PartSkipped(journal.StopRequested):
     """The journal lets this one pass everywhere and cleans up as after a stop."""
 
 
+working = [False]  # Whether process_node has a part in work. Outside it the journal would take a skipped part for a stop of the whole batch.
+
+
 def checks(done=None, total=0, unit='', force=False, check=True):
-    return check
+    return check and working[0]
 
 
 def update(self, stage, *rest, **options):
@@ -121,6 +126,56 @@ def pool_init(self, job, *rest):
     # again: parts for this NX. tried: which NX could not do them. listed: their components are known from the first try.
     # trouble: why an NX did not do its part.
     self.again, self.tried, self.listed, self.good, self.shown, self.trouble = collections.deque(), {}, set(), set(), None, {}
+    # begun: the parts that an NX has taken. launched: how many NX this one started itself.
+    self.begun, self.launched, self.ranks = set(), 0, {}
+
+
+class Early:
+    """An NX that the program has started. It tells when that NX has ended."""
+
+    def __init__(self, name, task):
+        self.name = name
+        with io.open(os.path.join(WORK, name + '.pid')) as file:
+            self.pid = int(file.read())
+        note(name + '.go', task)
+
+    def poll(self):
+        return 0 if os.path.exists(os.path.join(WORK, self.name + '.ended')) else None
+
+
+def start(self, slot):
+    name = 'slot_%d' % slot.slot
+    if os.path.exists(os.path.join(WORK, name + '.pid')) and not os.path.exists(os.path.join(WORK, name + '.ended')):
+        task = slot.prefix + '.json'
+        journal._pool_write(task, dict(pool_role='worker', pool_dir=self.root, pool_slot=slot.slot))
+        slot.proc, slot.log = Early(name, task), os.path.join(WORK, name + '.log')
+        self.log.row('병렬 실행', '%s · PID %d · 미리 켜 둔 NX' % (name, slot.proc.pid))
+        return
+    self.launched += 1
+    plain_start(self, slot)
+
+
+def wanted_parts():
+    """The parts that get a FEM, as CadView.py found them."""
+    try:
+        with io.open(os.path.join(WORK, 'cad.sizes'), encoding='utf-8') as file:
+            return frozenset(text.split('\t')[0].strip().casefold() for text in file if text.strip())
+    except OSError:
+        return frozenset()
+
+
+def largest_first(self):
+    """Assemblies without a solid of their own come before all parts, because more parts are below them."""
+    pending = self.batch.pending
+    for path in pending:
+        if path not in self.ranks:
+            try:
+                self.ranks[path] = leaf_of(path) in WANTED, -os.path.getsize(path)
+            except OSError:
+                self.ranks[path] = True, 0
+    ordered = sorted(pending, key=self.ranks.get)
+    pending.clear()
+    pending.extend(ordered)
 
 
 def reports_of(folder, source):
@@ -181,6 +236,7 @@ def record(self, slot, result):
 
 
 def assign(self, slot, source):
+    self.begun.add(leaf_of(source))
     plain_assign(self, slot, source)
     slot.children = source in self.listed
 
@@ -192,11 +248,15 @@ def step(self):
             self.batch.finish_part(self.again.popleft(), 'pending', '중지 시점에 대기 중이던 부품')
     if self.again and first.ready and not first.dead and not first.task:
         self._assign(first, self.again.popleft())
+    largest_first(self)
     more = plain_step(self)
-    names = '\n'.join(os.path.basename(s.task['source']) for s in self.slots if s.task)
-    if names != self.shown:
-        self.shown = names
-        note('pool.active', names)
+    names = [os.path.basename(s.task['source']) for s in self.slots if s.task]
+    # The program starts the NX for the FEMs once no part waits any more.
+    waiting = sum(name not in self.begun and not skipped(name) for name in WANTED) + len(self.again) if WANTED else -1
+    if (names, waiting) != self.shown:
+        self.shown = names, waiting
+        note('pool.active', '\n'.join(names))
+        note('pool.waiting', '%d' % waiting)
     return more or bool(self.again)
 
 
@@ -204,7 +264,7 @@ def pool_run(self):
     plain_run(self)
     lost = [s for s in self.slots if s.dead and (s.slot in self.trouble or not getattr(s, 'given_up', False))]
     reason = ([self.trouble.get(s.slot) or s.log and last_line(s.log) for s in lost] + [''])[0]
-    note('pool.txt', '%d\t%d\t%d\t%s' % (self.peak, len(self.slots), len(lost), reason.replace('\t', ' ')))
+    note('pool.txt', '%d\t%d\t%d\t%s' % (self.peak, self.launched, len(lost), reason.replace('\t', ' ')))
 
 
 def passed_holes():
@@ -250,7 +310,10 @@ def tell_holes(leaf):
 def process_node(job, report, *rest):
     here[:], spared[0] = passed_holes().get(leaf_of(job['input']), []), 0
     told.clear()
+    working[0] = True
     try:
+        if skipped(leaf_of(job['input'])):
+            raise PartSkipped(SKIPPED)
         status, message, *more = plain_process(job, report, *rest)
         if spared[0]:
             message += ' · 부품이 지나가서 남긴 홀 %d개' % spared[0]
@@ -263,6 +326,7 @@ def process_node(job, report, *rest):
         report.row('제외', SKIPPED)
         return 'excluded', SKIPPED, '', 0, 0
     finally:
+        working[0] = False
         tell_holes(leaf_of(job['input']))
 
 
@@ -274,9 +338,27 @@ plain_init, pool.__init__ = pool.__init__, pool_init
 plain_record, pool._record = pool._record, record
 plain_assign, pool._assign = pool._assign, assign
 plain_step, pool._step = pool._step, step
+plain_start, pool._start = pool._start, start
 plain_run, pool.run = pool.run, pool_run
 journal._POOL_START_SECONDS = 300.  # Eight NX at a time take longer to start than one.
 plain_plan, journal.plan = journal.plan, plan
 plain_process, journal.process_node = journal.process_node, process_node
-if __name__ == '__main__':
+WANTED = frozenset()
+
+
+def main():
+    global WANTED
+    sys.path.insert(0, WORK)
+    from EarlyStart import wait
+    task = wait(WORK, NAME)
+    if task is None:
+        return
+    if task:
+        # One of the pool. The first NX has written its job file.
+        os.environ['NX_IDEALIZE_JOB'] = task
+    WANTED = wanted_parts()
     journal.main()
+
+
+if __name__ == '__main__':
+    main()

@@ -11,25 +11,26 @@ import collections
 import csv
 import io
 import json
+import math
 import os
 import re
+import shutil
 import struct
 import sys
+import time
 
 import NXOpen
 
 WORK = __WORK__
 HERE = os.path.join(WORK, 'coupling')
-sys.path.insert(0, HERE)
-import SimCommon  # noqa: E402
-from SimCommon import Job, line, load_journal, new_sim, open_afm, save, write, coupling_name, rename  # noqa: E402
+sys.path[:0] = [HERE, WORK]
+from EarlyStart import abandoned, wait  # noqa: E402
+from SimCommon import JOINTS, Job, line, load_journal, new_sim, open_afm, prepare_scan, save, settings, write, coupling_name, rename  # noqa: E402
 
 job = Job(WORK, 'coupling')
 at, stage = job.at, job.stage
 # Same colours as in the 3D view of the program.
 PRIMARY, SECONDARY = 0xe0402e, 0x1f6fd6
-# mm. Two faces up to this far apart are offered for a thermal pad that is not modelled.
-GAP = 5
 
 
 HEAD = re.compile(r'\[(TC\d+)\] .+ <-> ')
@@ -59,7 +60,7 @@ def kind_of(row):
 
 def joint_list():
     try:
-        with io.open(os.path.join(HERE, 'nx_bolt_scan_joints.csv'), encoding='utf-8-sig', newline='') as file:
+        with io.open(os.path.join(HERE, JOINTS), encoding='utf-8-sig', newline='') as file:
             return list(csv.DictReader(file))
     except (OSError, ValueError):
         return []
@@ -115,13 +116,165 @@ def coated(module, occurrence, labels, told):
     return Coated(occurrence, elements), ''
 
 
-def watch(module, fems, boards):
-    """Records what the journal creates. Its own functions do the work."""
+def early_scan(number):
+    """Whether CadView.py has done the scan. Its files then are those of this run."""
+    if not number:
+        return False
+    other = Job(WORK, 'scan.%d' % number)
+    text = ''
+    while not os.path.exists(other.at('ok')):
+        if os.path.exists(other.at('error')) or abandoned(WORK):
+            return False
+        try:
+            with io.open(other.at('stage'), encoding='utf-8') as file:
+                text = file.read() or text
+        except OSError:
+            pass
+        stage(text or '볼트와 접촉면 찾기')
+        time.sleep(.1)
+    stage('스캔 결과 읽기')
+    folder = os.path.join(WORK, 'scan.%d' % number)
+    for name in os.listdir(folder):
+        if name.startswith('nx_bolt_scan'):
+            # Without its old time. The journal takes no list that was there before.
+            shutil.copyfile(os.path.join(folder, name), os.path.join(HERE, name))
+    return True
+
+
+class Mesh:
+    """What the journal asks of the mesh of an element."""
+
+    def __init__(self, module, real):
+        self.Tag, self.Name = module.get_attr(real, 'Tag'), module.named(real)
+
+
+class Quick:
+    """A triangle whose corners are known without asking NX. NX only gives those that go into a group."""
+    __slots__ = 'Tag', 'Mesh', 'points', 'label', 'find'
+    Shape = 'Tri'
+
+    def __init__(self, tag, mesh, points, label, find):
+        self.Tag, self.Mesh, self.points, self.label, self.find = tag, mesh, points, label, find
+
+
+def frame(points):
+    """An origin and three axes at right angles, from three points of a body that are far from each other."""
+    def less(a, b): return [x - y for x, y in zip(a, b)]
+    def dot(a, b): return sum(x*y for x, y in zip(a, b))
+    def unit(a): return [x/dot(a, a)**.5 for x in a]
+    def cross(a, b): return [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]]
+    first, second, third = points
+    u = unit(less(second, first))
+    w = unit(cross(u, less(third, first)))
+    return first, (u, cross(w, u), w)
+
+
+def far_apart(points):
+    """The numbers of three points that span the body."""
+    def off(a, b): return sum((x - y)**2 for x, y in zip(a, b))
+    first = 0
+    second = max(range(len(points)), key=lambda i: off(points[i], points[first]))
+    a, b = points[first], points[second]
+    way = [y - x for x, y in zip(a, b)]
+
+    def aside(i):
+        d = [x - y for x, y in zip(points[i], a)]
+        along = sum(x*y for x, y in zip(d, way))/(sum(x*x for x in way) or 1)
+        return sum((x - along*y)**2 for x, y in zip(d, way))
+    return first, second, max(range(len(points)), key=aside)
+
+
+CLOSE = 1e-5  # mm. The corners of an element in NX and those computed here.
+COAT = struct.Struct('<ii9d')
+
+
+def quick(module, occurrence, path, coats):
+    """
+    (Coated, '') with the coat of a placed FEM, or (None, the reason). PartFem.cs has written the corners of every element
+    as they are in the FEM. NX tells where some of them are in the assembly, and all of those must fit one and the same movement.
+    """
+    if path not in coats:
+        try:
+            with open(os.path.join(WORK, os.path.basename(path) + '.coat'), 'rb') as file:
+                coats[path] = [(row[0], row[1], (row[2:5], row[5:8], row[8:11])) for row in COAT.iter_unpack(file.read())]
+        except (OSError, struct.error):
+            coats[path] = []
+    rows = coats[path]
+    if not rows:
+        return None, '요소 좌표 없음'
+
+    def ask(label):
+        ok, element = module.call(occurrence.Find, 'Element[%d]' % label)
+        points = module.element_points(element, set()) if ok and element is not None else []
+        if len(points) != 3 or module.element_dimension(element, points, set()) != 2:
+            raise ValueError('요소 %d이 다름' % label)
+        return element, points
+    # The first of every mesh, and others from everywhere.
+    firsts = {}
+    for number, row in enumerate(rows):
+        firsts.setdefault(row[1], number)
+    numbers = sorted(set(firsts.values()) | set(range(0, len(rows), max(1, len(rows)//20))) | {len(rows) - 1})
+    try:
+        real = dict((number, ask(rows[number][0])) for number in numbers)
+        here = [p for number in numbers for p in rows[number][2]]
+        there = [p for number in numbers for p in real[number][1]]
+        three = far_apart(here)
+        (o, axes), (origin, moved) = frame([here[i] for i in three]), frame([there[i] for i in three])
+    except (ValueError, ZeroDivisionError) as ex:
+        return None, line(ex)
+    turn = [[sum(moved[k][r]*axes[k][c] for k in range(3)) for c in range(3)] for r in range(3)]
+    (a, b, c), (d, e, f), (g, h, i) = turn
+    x0, y0, z0 = [origin[r] - sum(turn[r][c]*o[c] for c in range(3)) for r in range(3)]
+
+    def move(p):
+        x, y, z = p
+        return (a*x + b*y + c*z + x0, d*x + e*y + f*z + y0, g*x + h*y + i*z + z0)
+    if any(abs(p - q) > CLOSE for mine, theirs in zip(here, there) for p, q in zip(move(mine), theirs)):
+        return None, '요소 위치가 다름'
+    meshes = dict((mesh, Mesh(module, module.get_attr(real[number][0], 'Mesh') or module.get_attr(real[number][0], 'OwningMesh'))) for mesh, number in firsts.items())
+    corners = {}
+    for _, _, points in rows:
+        for p in points:
+            if p not in corners:
+                corners[p] = move(p)
+    place = id(occurrence)
+    return Coated(occurrence, [Quick((place, label), meshes[mesh], [corners[p] for p in points], label, occurrence.Find) for label, mesh, points in rows]), ''
+
+
+def faster(module):
+    """The journal calls these for every element at every contact and bolt. The same sums without its loops."""
+    plain_place, plain_normal = module.patch_place, module.plane_normal
+
+    def patch_place(patch, point):
+        if patch.get('shape') == 'cylinder':
+            return plain_place(patch, point)
+        (x, y, z), (px, py, pz), normal = point, patch['point'], patch['normal']
+        (a, b, c), (d, e, f), (g, h, i) = normal, patch['u'], patch['v']
+        x, y, z = x - px, y - py, z - pz
+        return x*a + y*b + z*c, x*d + y*e + z*f, x*g + y*h + z*i, normal
+
+    def place(item, point, axis):
+        (x, y, z), (px, py, pz), (a, b, c) = item['centroid'], point, axis
+        x, y, z = x - px, y - py, z - pz
+        along = x*a + y*b + z*c
+        return along, math.sqrt(max(0., x*x + y*y + z*z - along*along))
+
+    def plane_normal(points):
+        if len(points) != 3:
+            return plain_normal(points)
+        (x, y, z), (a, b, c), (d, e, f) = points
+        a, b, c, d, e, f = a - x, b - y, c - z, d - x, e - y, f - z
+        p, q, r = b*f - c*e, c*d - a*f, a*e - b*d
+        length = math.sqrt(p*p + q*q + r*r)
+        # A sliver, or two corners in one place.
+        return plain_normal(points) if length < 1e-6 else (p/length, q/length, r/length)
+    module.patch_place, module.place, module.plane_normal = patch_place, place, plane_normal
+
+
+def watch(module, scanned):
+    """Records what the journal creates. Its own functions do the work. scanned: the number of the early scan, or 0."""
     members, made, broken, bonds, renamed = {}, {}, {}, set(), {}
     names, seen, left = {}, [], set()
-    SimCommon.scan_stage[0], SimCommon.scan_brief[0] = stage, job.brief
-    SimCommon.scan_fems.update(fems)
-    SimCommon.scan_boards.update(boards)
 
     def follow(log):
         """The journal logs every pair before it picks the elements."""
@@ -146,7 +299,7 @@ def watch(module, fems, boards):
 
     def run_bolt_scan(config, log):
         stage('볼트와 접촉면 찾기')
-        done = scan(config, log)
+        done = early_scan(scanned) or scan(config, log)
         for row in joint_list():
             if row['kind'] == 'bond':
                 bonds.add(row['pair'])
@@ -166,7 +319,7 @@ def watch(module, fems, boards):
         wanted = set(int(v) for v in config.get('element_dimensions') or [])
         fems, text, count = [0], ['2D 요소 읽기'], [0]
         stage(text[0])
-        labels, sources, real, slow = {}, [], {}, []
+        labels, sources, real, slow, coats, quickly = {}, [], {}, [], {}, 0
         for number, occurrence in enumerate(occurrences):
             source = occurrence
             if wanted == {2} and not plain_fem(occurrence)[1]:
@@ -175,7 +328,12 @@ def watch(module, fems, boards):
                     labels[path] = coat_labels(path)
                 where = '2D 요소 찾기 %d/%d · %s' % (number + 1, len(occurrences), module.occurrence_file(occurrence))
                 stage(where)
-                source, why = coated(module, occurrence, labels[path], lambda n, all_: n % 50 or job.brief('%s · %s/%s' % (where, format(n, ','), format(all_, ','))))
+                source, why = quick(module, occurrence, path, coats)
+                if source is None:
+                    source, slower = coated(module, occurrence, labels[path], lambda n, all_: n % 50 or job.brief('%s · %s/%s' % (where, format(n, ','), format(all_, ','))))
+                    why = slower and why + ', ' + slower
+                else:
+                    quickly += 1
                 if source is None:
                     source = occurrence
                     slow.append('%s (%s)' % (module.occurrence_file(occurrence), why))
@@ -195,6 +353,8 @@ def watch(module, fems, boards):
             count[0] += 1
             if count[0] % 50 == 0:
                 job.brief('%s · 요소 %s개째' % (text[0], format(count[0], ',')))
+            if type(element) is Quick:
+                return element.points
             # The journal drops solid elements after it has read all their nodes. Their type alone is enough.
             dimension = module.element_dimension(element, [], notes) if wanted else None
             if dimension == 3 and 3 not in wanted:
@@ -207,7 +367,7 @@ def watch(module, fems, boards):
             found = collect(sources, config, log, notes)
             for item in found:
                 item['label'] = real.get(id(item['element']), item['label'])
-            log.w('  2D 요소만 읽은 FEM %d 개, 모든 요소를 읽은 FEM %d 개%s' % (len(sources) - sum(s is o for s, o in zip(sources, occurrences)), len(slow),
+            log.w('  2D 요소만 읽은 FEM %d 개 (좌표를 계산한 FEM %d 개), 모든 요소를 읽은 FEM %d 개%s' % (len(sources) - sum(s is o for s, o in zip(sources, occurrences)), quickly, len(slow),
                                                                     ''.join('\n    ' + text for text in slow)))
             return found
         finally:
@@ -225,6 +385,12 @@ def watch(module, fems, boards):
     def make_group(part, name, plan, elements, *rest):
         def tag(item):
             return module.get_attr(item, 'Tag') or id(item)
+        for item in elements:
+            if type(item['element']) is Quick:
+                ok, found = module.call(item['element'].find, 'Element[%d]' % item['element'].label)
+                if not ok or found is None:
+                    raise RuntimeError('요소 %d을 찾지 못했습니다.' % item['element'].label)
+                item['element'] = found
         before = set(tag(g) for g in part.CaeGroups)
         group(part, name, plan.label, elements, *rest)
         fresh = [g for g in part.CaeGroups if tag(g) not in before]
@@ -310,7 +476,7 @@ def patch(path, sides):
 
 
 def results(module, made, broken, renamed, skipped):
-    joints = os.path.join(HERE, 'nx_bolt_scan_joints.csv')
+    joints = os.path.join(HERE, JOINTS)
     log = os.path.join(HERE, module.LOG_FILENAME)
     if not os.path.isfile(joints):
         lines = []
@@ -364,24 +530,12 @@ def main():
     sim, note = new_sim(session, afm, paths['sim'])
 
     # All joints of one run. The labels of the coat follow those of the solid elements, so the journal's limit is lifted.
-    config = os.path.join(HERE, 'create_couplings.json')
-    with io.open(config, encoding='utf-8') as file:
-        values = json.load(file)
-    values.update(dry_run=False, run_scan=True, scan_path=os.path.join(HERE, 'ScanSteps.py'), joints_path='', element_label_limit=1000000000)
-    write(config, json.dumps(values, ensure_ascii=False, indent=1))
-    # Without a thickness the scan gives contacts without bolts no conductance.
-    config = os.path.join(HERE, 'bolt_scan.json')
-    with io.open(config, encoding='utf-8') as file:
-        values = json.load(file)
-    values['bond_thickness'] = 0
-    values['contact_near_gap'] = GAP
-    # These only fill reports about other settings, which nobody reads here.
-    values.update(sweep=False, snapshot=False)
-    write(config, json.dumps(values, ensure_ascii=False, indent=1))
-    os.environ['NX_THERMAL_LOG_DIR'] = HERE
-    os.environ.pop('NX_THERMAL_INFORMATION', None)  # The log file is only written in the summary mode.
+    settings(os.path.join(HERE, 'create_couplings.json'), dry_run=False, run_scan=True, scan_path=os.path.join(HERE, 'ScanSteps.py'), joints_path='',
+             element_label_limit=1000000000)
+    prepare_scan(HERE, job, paths)
     module = load_journal(HERE)
-    made, broken, renamed = watch(module, dict((part.lower(), fem) for part, fem in paths['fems'].items()), [part.lower() for part in paths['boards']])
+    faster(module)
+    made, broken, renamed = watch(module, paths['scan'])
     module.main()
     stage('결과 정리')
     results(module, made, broken, renamed, set(name.casefold() for name in paths['skipped']))
@@ -390,4 +544,5 @@ def main():
     return ', '.join(filter(None, (note, '커플링 %d개의 이름을 NX가 바꿈 (결과 목록 참고)' % len(renamed) if renamed else '')))
 
 
-job.run(main)
+if wait(WORK, 'coupling') is not None:
+    job.run(main)

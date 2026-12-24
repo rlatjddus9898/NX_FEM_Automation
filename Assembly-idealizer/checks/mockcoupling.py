@@ -1,7 +1,6 @@
 """NXOpen stand-in for Coupling.py, Contact.py and Heat.py. Run by mocknx.py.
 
-The real nx_create_couplings.py picks the elements and creates groups and couplings. Only the bolt scan is replaced:
-finding bolts and contacts needs real CAD geometry. MOCK_SCAN names a folder with the CSV files it would have written.
+The real nx_create_couplings.py picks the elements and creates groups and couplings. Only the bolt scan is replaced, see fakescan.py.
 """
 import json
 import os
@@ -15,46 +14,12 @@ import types
 from types import SimpleNamespace as NS
 
 journal = Path(sys.argv[1])
-scan = journal.parent/'coupling'/'nx_boltscan.py'
-source = os.environ.get('MOCK_SCAN', '')
-if journal.name != 'Coupling.py':
-    pass
-elif source == 'fail':
-    scan.write_text('def main():\n    raise RuntimeError("scan failed")\n')
-else:
-    if source:
-        for file in Path(source).glob('*.csv'):
-            shutil.copyfile(file, scan.parent/file.name)
-    else:
-        (scan.parent/'nx_bolt_scan_joints.csv').write_text('status,confidence,pair,primary,secondary,value,why,kind,size,bolt_count\n')
-    # The functions that ScanSteps.py follows, called in the order of the real scan.
-    scan.write_text('''import glob, os, time
-METHODS, LAST_RUN = [("A", "", {}), ("B", "", {})], {}
-def wait(): time.sleep(float(os.environ.get("MOCK_DELAY", 0))/2)
-def walk_components(part): wait()
-def planar_faces_of(item, config, stats): wait()
-def cached_hole_walls(part, bolt, *rest): wait()
-def detect_joints(bolts, parts):
-    for bolt in bolts:
-        for part in parts: cached_hole_walls(part, bolt)
-def run_methods(bolts, parts):
-    for method in METHODS: detect_joints(bolts, parts)
-def contact_patch(first, second, *rest): wait()
-def near_contacts(parts): contact_patch(parts[1], parts[0])
-def design_contacts(parts):
-    contact_patch(parts[0], parts[1])
-    near_contacts(parts)
-def main():
-    parts = [dict(name=n, category="part") for n in ("plate", "board")]
-    bolts = [dict(name="M3_%d" % n, category="bolt") for n in (1, 2)]
-    LAST_RUN["items"] = parts + bolts
-    walk_components(None)
-    for part in parts: planar_faces_of(part, {}, {})
-    run_methods(bolts, parts)
-    detect_joints(bolts, parts)
-    design_contacts(parts)
-    for f in glob.glob(os.path.join(os.path.dirname(__file__), "*.csv")): os.utime(f)
-''', encoding='utf-8')
+if journal.name == 'Coupling.py':
+    sys.path.insert(0, str(Path(os.environ['MOCK_COUPLING']).parent))
+    import fakescan
+    fakescan.replace(journal.parent/'coupling')
+    for file in journal.parent.glob('*.coat') if os.environ.get('MOCK_NO_COAT') else ():
+        file.unlink()
 
 tags = iter(range(1, 10**9))
 

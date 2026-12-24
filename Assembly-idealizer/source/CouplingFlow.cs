@@ -85,32 +85,45 @@ namespace AssyIdealizer
             }
         }
 
-        void MakeCouplings(string input, Settings settings)
+        /// <summary>Coupling.py and the files beside it.</summary>
+        string CouplingJournal()
         {
-            CheckStop();
-            string folder = Path.GetDirectoryName(Afm), scripts = At("coupling");
-            // The name NX itself proposes. NX does not open two parts with the same base name.
-            string sim = NewFile(folder, Path.GetFileNameWithoutExtension(Afm) + "_sim", ".sim");
+            string scripts = At("coupling"), journal = At("Coupling.py");
+            if (File.Exists(journal))
+                return journal;
             Directory.CreateDirectory(scripts);
             foreach (string name in CouplingFiles)
                 File.WriteAllBytes(Path.Combine(scripts, name), Resource(name));
-            var json = new JavaScriptSerializer();
+            File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("Coupling.py")).Replace("__WORK__", new JavaScriptSerializer().Serialize(WorkDir)), Utf);
+            return journal;
+        }
+
+        void MakeCouplings(string input, Settings settings)
+        {
+            CheckStop();
+            string folder = Path.GetDirectoryName(Afm), scripts = At("coupling"), journal = CouplingJournal();
+            // The name NX itself proposes. NX does not open two parts with the same base name.
+            string sim = NewFile(folder, Path.GetFileNameWithoutExtension(Afm) + "_sim", ".sim");
             // The 3D view knows the shapes of the parts, and a board is flat.
             bool viewed = AfmModel.Exists(folder);
-            var boards = new HashSet<string>(viewed ? AfmModel.Read(folder).BoardNames : Parts.Where(p => p.Fem != "").Select(p => PartStem(p.Fem)).Where(p => Boards.Is(p, null)), Names);
-            File.WriteAllText(At("coupling.json"), json.Serialize(new Dictionary<string, object> {
-                { "master", Path.Combine(folder, Path.GetFileName(input)) }, { "afm", Afm }, { "sim", sim }, { "skipped", skipped.ToList() },
-                { "boards", Parts.Where(p => p.Fem != "" && boards.Contains(PartStem(p.Fem))).Select(p => Path.GetFileName(p.Source)).Distinct(Names).ToList() },
-                // Contacts are only looked for among these.
-                { "fems", Parts.Where(p => p.Fem != "").GroupBy(p => Path.GetFileName(p.Source), Names).ToDictionary(g => g.Key, g => Path.GetFileName(g.First().Fem)) } }), Utf);
-            string journal = At("Coupling.py");
-            File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("Coupling.py")).Replace("__WORK__", json.Serialize(WorkDir)), Utf);
+            var boards = new HashSet<string>(viewed ? AfmModel.Read(folder).BoardNames : Parts.Where(p => p.Fem != "").Select(p => PartStem(p.Fem)).Where(p => Boards.Is(p, (double[])null)), Names);
+            // Contacts are only looked for among the parts with a FEM.
+            Dictionary<string, object> values = ScanInput(Parts.Where(p => p.Fem != "").GroupBy(p => Path.GetFileName(p.Source), Names).ToDictionary(g => g.Key, g => Path.GetFileName(g.First().Fem)),
+                                                          Parts.Where(p => p.Fem != "" && boards.Contains(PartStem(p.Fem))).Select(p => Path.GetFileName(p.Source)));
+            int scan = AskScan(values);
+            values["scan"] = scan;
+            values["master"] = Path.Combine(folder, Path.GetFileName(input));
+            values["afm"] = Afm;
+            values["sim"] = sim;
+            values["skipped"] = skipped.ToList();
+            File.WriteAllText(At("coupling.json"), new JavaScriptSerializer().Serialize(values), Utf);
 
             List<Coupling> found;
             string note;
+            Action follow = FollowCouplings() ?? (() => { });
             try
             {
-                RunSimJournal("coupling", "열 커플링", journal, sim, settings.Runner, FollowCouplings());
+                RunSimJournal("coupling", "열 커플링", journal, sim, () => { WatchScan(); follow(); });
                 note = File.ReadAllText(At("coupling.ok"), Encoding.UTF8);
                 found = Coupling.Read(At("coupling.tsv"));
                 // The states of the list are final only now.

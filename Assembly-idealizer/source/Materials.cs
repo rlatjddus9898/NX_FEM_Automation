@@ -72,14 +72,14 @@ namespace AssyIdealizer
             foreach (MaterialJob job in jobs)
                 if (!File.Exists(job.Fem))
                     throw new Exception("FEM 파일이 없습니다. " + job.Fem);
-            NewRun();
+            NewRun(runner);
             string[] backups = jobs.Select((j, i) => At("before_" + (i + 1).ToString("0000") + ".fem")).ToArray();
             for (int i = 0; i < jobs.Count; i++)
                 File.Copy(jobs[i].Fem, backups[i]);
             try
             {
                 var setup = new[] { "0" }.Concat(jobs.Select(j => Path.GetDirectoryName(Path.GetFullPath(j.Fem)))).ToArray();
-                RunBatch("material", "재료 입력", runner, setup, jobs.Select(j => j.Fem + "\t" + j.Material.Values).ToArray(), (index, c) => {
+                RunBatch("material", "재료 입력", setup, jobs.Select(j => j.Fem + "\t" + j.Material.Values).ToArray(), (index, c) => {
                     jobs[index].Applied = c[1] == "OK";
                     jobs[index].Error = jobs[index].Applied ? "" : c[5];
                 });

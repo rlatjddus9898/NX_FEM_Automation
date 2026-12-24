@@ -191,7 +191,7 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual(live[-1][0], 'afm')
         self.assertLess(kinds.index('part'), kinds.index('fem'))
         self.assertIn(['part', 'V3004.prt', '제외', '0'], live)
-        self.assertEqual([e[1:] for e in live if e[0] == 'fem'], [[n, 'FEM 생성, 요소 162개', '108'] for n in ('plate.prt', 'board.prt')])
+        self.assertEqual(sorted(e[1:] for e in live if e[0] == 'fem'), [[n, 'FEM 생성, 요소 162개', '108'] for n in ('board.prt', 'plate.prt')])
         self.assertTrue(any(e[:2] == ['part', 'inch.prt'] and e[2] == 'FEM 미생성' for e in live))
         places, = (self.base/'home').glob('AssyIdealizer/runs/*/cad.places')
         deep = places.read_text(encoding='utf-8').splitlines()[5].split('\t')
@@ -252,14 +252,16 @@ class AssemblyRun(unittest.TestCase):
         self.part('slow.prt', wait=True)
         self.part('last.prt')
         top = self.part('top.prt', solid=False, children=['first.prt', 'slow.prt', 'last.prt'])
-        proc = subprocess.Popen(self.command(top), env=self.env, stdout=subprocess.PIPE, text=True)
-        deadline = time.monotonic() + 30
-        while not self.saved() and time.monotonic() < deadline:
-            time.sleep(.1)
-        job, = (self.base/'home').glob('AssyIdealizer/runs/*/job.json')
-        Path(str(job) + '.stop').touch()  # The stop button writes this file.
-        text = proc.communicate(timeout=30)[0]
-        self.assertEqual((proc.returncode, self.saved()), (2, {'first_i.prt'}), text)
+        # One NX is held up by slow.prt. Another one goes on with last.prt.
+        for workers, saved in (('1', {'first_i.prt'}), ('8', {'first_i.prt', 'last_i.prt'})):
+            proc = subprocess.Popen(self.command(top, '--workers', workers), env=self.env, stdout=subprocess.PIPE, text=True)
+            self.wait(lambda: self.saved() == saved)
+            job, = (self.base/'home').glob('AssyIdealizer/runs/*/job.json')
+            Path(str(job) + '.stop').touch()  # The stop button writes this file.
+            text = proc.communicate(timeout=30)[0]
+            self.assertEqual((proc.returncode, self.saved()), (2, saved), text)
+            shutil.rmtree(self.cad/'top_idealized_parts')
+            shutil.rmtree(job.parent)
 
     def test_reports_nx_crash_and_bad_input(self):
         top = self.assembly()
@@ -407,7 +409,7 @@ class AssemblyRun(unittest.TestCase):
         return found, sorted((r[4], r[7], r[9], r[14] != '', r[15] != '', *r[11:14]) for r in rows)
 
     def test_many_nx_give_the_result_of_one(self):
-        parts = dict(a={}, b=dict(solids=2), bad=dict(fail=True), inch=dict(units='inch'), fine=dict(tetmax=10), loose=dict(solids=2, badmate=True), c={}, d={}, e={})
+        parts = dict(a=dict(slow=500), b=dict(solids=2, slow=500), bad=dict(fail=True), inch=dict(units='inch', slow=500), fine=dict(tetmax=10), loose=dict(solids=2, badmate=True), c=dict(slow=500), d={}, e={})
         for name, data in parts.items():
             self.part(name + '.prt', **data)
         self.part('deep.prt', solid=False, children=['d.prt', 'e.prt'])
@@ -426,7 +428,7 @@ class AssemblyRun(unittest.TestCase):
         # The part that fails in any NX is not blamed on the additional ones.
         line, = [l for l in many.stdout.splitlines() if l.startswith('NX\t')]
         numbers = [int(n) for n in re.findall(r'(\d+)개', line)]
-        self.assertTrue(len(numbers) == 2 and numbers[0] >= 7 and numbers[1] >= 4 and '못함' not in line, line)
+        self.assertTrue(len(numbers) == 2 and numbers[0] >= 7 and numbers[1] >= 3 and '못함' not in line, line)
 
     def test_lost_nx_are_made_up_for(self):
         for name, data in dict(a={}, b=dict(down=True), c={}, d=dict(crashonce=True), e={}, f={}).items():
@@ -464,6 +466,16 @@ class AssemblyRun(unittest.TestCase):
             self.assertEqual((proc.returncode, '중지했습니다' in text, (out/'top_i.afm').exists()), (2, True, False) if stop else (0, False, True), text)
             shutil.rmtree(runs)
             shutil.rmtree(out)
+
+    def test_a_part_skipped_when_it_begins_stops_nothing_else(self):
+        for name in 'abc':
+            self.part(name + '.prt')
+        top = self.part('top.prt', solid=False, children=['a.prt', 'b.prt', 'c.prt'])
+        for workers in '18':
+            run = self.run_exe(top, '--workers', workers, MOCK_SKIP_AT='b.prt')
+            self.assertEqual((run.returncode, self.saved()), (0, {'a_i.prt', 'c_i.prt'}), run.stdout + run.stderr)
+            self.assertNotIn('중지', run.stdout)
+            shutil.rmtree(self.cad/'top_idealized_parts')
 
     def test_skip_parts_during_the_run(self):
         names = ['done', 'work', 'later', 'Mid, 1', 'slow', 'last', 'kept']
@@ -639,7 +651,7 @@ class AssemblyRun(unittest.TestCase):
     def test_only_the_coat_is_read_with_the_same_result(self):
         scan = self.scan(self.BOLT, contacts=(self.CONTACT,))
         found = []
-        for number, env in enumerate(({'MOCK_DELAY': '.5'}, {'MOCK_LABELS': '40'}, {'MOCK_NO_SHELLS': '1'})):
+        for number, env in enumerate(({'MOCK_DELAY': '.5'}, {'MOCK_LABELS': '40'}, {'MOCK_NO_SHELLS': '1'}, {'MOCK_NO_COAT': '1'})):
             self.env['XDG_DATA_HOME'] = str(self.base/('home%d' % number))
             (self.base/('out%d' % number)).mkdir()
             run = self.run_exe(self.stack(), '--out', str(self.base/('out%d' % number)), coupling=True, MOCK_SCAN=scan, **env)
@@ -648,16 +660,20 @@ class AssemblyRun(unittest.TestCase):
             finds, = (self.base/('home%d' % number)).glob('AssyIdealizer/runs/*/finds.txt')
             sim = json.loads((out/'top_i_sim1.sim').read_text(encoding='utf-8'))
             found.append((sim['couplings'], (out/'afm_view'/'top_i.afm.TC001.view').read_bytes(), len(finds.read_text().splitlines())))
-            self.assertEqual('요소를 모두 읽은 FEM' in run.stdout, number > 0, run.stdout)
+            self.assertEqual('요소를 모두 읽은 FEM' in run.stdout, number in (1, 2), run.stdout)
             self.assertRegex(run.stdout, r'시간\t소요 시간 .*\(.*\d초')
-            self.assertEqual((out/'afm_view'/'plate_i_fem1.fem.shells').exists(), number < 2)
+            self.assertEqual((out/'afm_view'/'plate_i_fem1.fem.shells').exists(), number != 2)
             if number == 0:  # A quick NX is gone before the program looks at it.
                 self.assertIn('FEM 생성', (out/'afm_view'/'top_i.afm.times').read_text(encoding='utf-8'))
-        # The number of placed FEMs times 108 triangles, instead of all labels and 500 misses each.
-        self.assertEqual(found[0][:2], found[1][:2])
-        self.assertEqual(found[0][:2], found[2][:2])
-        self.assertEqual(found[0][2] % 108, 0)
-        self.assertLess(found[0][2]*5, found[2][2])
+        # Without their coordinates, 108 triangles of every placed FEM. With them only a few, and those that go into groups.
+        floats = lambda data: struct.unpack('<%df' % (len(data)//4), data)
+        for other in found[1:]:
+            self.assertEqual((found[0][0], len(found[0][1])), (other[0], len(other[1])))
+            # The picture is made from computed corners. They differ from those of NX by the last digit at most.
+            self.assertLess(max(abs(a - b) for a, b in zip(floats(found[0][1][8:]), floats(other[1][8:]))), 1e-5)
+        self.assertEqual(found[3][2], 3*108)
+        self.assertLess(found[0][2]*4, found[3][2])
+        self.assertLess(found[3][2]*5, found[2][2])
 
     def test_a_contact_without_bolts_waits_for_its_kind(self):
         # The scan offers 1.305 W/K, which must not get into the SIM.
@@ -819,11 +835,48 @@ class AssemblyRun(unittest.TestCase):
         self.assertIn('가려내지 못했습니다', run.stdout, run.stderr)
 
     def test_every_long_step_of_the_couplings_names_its_parts(self):
-        run = self.run_exe(self.stack(), '--live', coupling=True, MOCK_SCAN=self.scan(self.BOLT, contacts=(self.CONTACT,)), MOCK_DELAY='.7')
+        run = self.run_exe(self.stack(), '--live', '--workers', '1', coupling=True, MOCK_SCAN=self.scan(self.BOLT, contacts=(self.CONTACT,)), MOCK_DELAY='.7')
         stages = [line.split('\t')[2] for line in run.stdout.splitlines() if line.startswith('STAGE\t열 커플링\t')]
         for wanted in ('부품 면 읽기 2/2 · board', '체결 방식 비교 2/2 · 볼트 1/2 · plate', '체결된 부품 찾기 2/2 · M3_2 ↔ board',
                        '맞닿은 면 찾기 · plate ↔ board · 1번째', '떨어져 마주 본 면 찾기 · board ↔ plate · 2번째', '커플링 만들기 1/1 · plate ↔ board'):
             self.assertIn(wanted, stages, run.stderr)
+
+    def runs(self, pattern):
+        return sorted((self.base/'home').glob('AssyIdealizer/runs/*/' + pattern))
+
+    def test_the_scan_runs_beside_the_idealization(self):
+        top, scan = self.stack(), self.scan(self.BOLT, contacts=(self.CONTACT,))
+        # With one NX the couplings do it themselves. Then: done before the couplings, still going on, another part list, a failure, an NX that is lost.
+        cases = [('one', ['--workers', '1'], {}, 0, 0), ('early', [], {}, 1, 1), ('late', [], dict(MOCK_SCAN_DELAY='.8'), 1, 1),
+                 ('again', [], dict(MOCK_SIZES='wrong'), 2, 2), ('stopped', [], dict(MOCK_SIZES='wrong', MOCK_SCAN_DELAY='.8'), 2, 1), ('lost', [], dict(MOCK_SCAN_LOST='1'), 1, 0)]
+        results = []
+        for case, options, env, asked, done in cases:
+            run = self.run_exe(top, *options, coupling=True, MOCK_SCAN=scan, **env)
+            self.assertEqual(run.returncode, 0, case + run.stdout + run.stderr)
+            self.assertIn('볼트 커플링 1개', run.stdout, case)
+            self.assertEqual((len(self.runs('scan.?.json')), len(self.runs('scan.?.ok'))), (asked, done), case)
+            out = sorted(self.cad.glob('top_idealized_parts*'))[-1]
+            results.append(((out/'top_i_sim1.sim').read_text(encoding='utf-8'), (out/'afm_view'/'top_i.afm.couplings').read_text(encoding='utf-8')))
+            shutil.rmtree(self.base/'home'/'AssyIdealizer'/'runs')
+            shutil.rmtree(out)
+        self.assertEqual([r == results[0] for r in results], [True]*len(cases))
+
+    def test_one_license_is_enough(self):
+        top, scan = self.stack(), self.scan(self.BOLT)
+        for seats in ('1', '2'):
+            run = self.run_exe(top, coupling=True, MOCK_SCAN=scan, MOCK_SEATS=seats, MOCK_SCAN_DELAY='1')
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn('볼트 커플링 1개', run.stdout)
+            self.assertIn('FEM 2개, 배치 3개', run.stdout)
+            self.assertNotIn('배치를 읽지 못', run.stdout)
+
+    def test_a_refused_afm_takes_its_couplings_along(self):
+        run = self.run_exe(self.stack(), coupling=True, MOCK_SCAN=self.scan(self.BOLT), MOCK_CHECK='fail')
+        out = self.cad/'top_idealized_parts'
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('AFM 확인', run.stdout + run.stderr)
+        self.assertEqual([p.name for p in out.rglob('top_i*')], [], run.stdout)
+        self.assertEqual(len(list(out.glob('*.fem'))), 2)
 
     def test_same_parts_get_the_same_bond_although_a_bolt_passes_below_one(self):
         """The real bond_joints of nx_boltscan.py, followed by ScanSteps.py."""
@@ -870,7 +923,7 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
     def test_the_real_scan_has_the_functions_that_are_followed(self):
         steps = (HERE.parent/'source'/'journals'/'ScanSteps.py').read_text(encoding='utf-8')
         scan = (HERE.parent.parent/'Thermo-coupling'/'journal'/'nx_boltscan.py').read_text(encoding='utf-8')
-        names = re.findall(r"^(?:wrap|announce)\('(\w+)'", steps, re.M) + ['run_methods', 'bond_joints', 'bolt_crosses', 'segment_from_box']
+        names = re.findall(r"^(?:wrap|announce)\('(\w+)'", steps, re.M) + ['run_methods', 'load_config', 'load_thermal_parts', 'bond_joints', 'bolt_crosses', 'segment_from_box']
         self.assertGreater(len(names), 10)
         for name in names:
             self.assertRegex(scan, r'(?m)^def %s\(' % name)

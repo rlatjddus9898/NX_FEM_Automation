@@ -53,7 +53,7 @@ namespace AssyIdealizer
                                fem = source.Fem, box = place.Box(), down = face.Down, side = face.Axis, power, points });
             }
 
-            NewRun();
+            NewRun(runner);
             string scripts = At("heat"), sim = Directory.GetFiles(folder, stem + "_sim*.sim").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
             bool fresh = sim == null;
             if (fresh)
@@ -76,7 +76,7 @@ namespace AssyIdealizer
             try
             {
                 CheckStop();
-                RunSimJournal("heat", "발열 반영", journal, sim, runner);
+                RunSimJournal("heat", "발열 반영", journal, sim);
             }
             catch
             {
@@ -99,9 +99,9 @@ namespace AssyIdealizer
         }
 
         /// <summary>Coupling.py and Heat.py report through files named after the action.</summary>
-        void RunSimJournal(string action, string title, string journal, string sim, string runner, Action poll = null)
+        void RunSimJournal(string action, string title, string journal, string sim, Action poll = null)
         {
-            string output = Launch(runner, journal, () => {
+            string output = Launch(action == "coupling" ? action : null, journal, () => {
                 if (poll != null)
                     poll();
                 string stage = ReadShared(At(action + ".stage"));

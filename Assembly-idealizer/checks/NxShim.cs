@@ -411,6 +411,25 @@ namespace NXOpen.CAE
         {
             return Stored ?? BaseFEModel.MeshManager.Coats.SelectMany(m => m.Shells).Select(e => e.Nodes.SelectMany(n => new[] { n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z }).ToArray()).ToArray();
         }
+        static readonly Dictionary<string, int> corners = new Dictionary<string, int>();
+        /// The triangles of the coat. A corner has the same label in all of them.
+        public IEnumerable<FEElement> CoatElements()
+        {
+            int label = 162 * Bodies.Count;
+            foreach (System.Collections.IEnumerable row in (System.Collections.IEnumerable)CoatData())
+            {
+                double[] v = row.Cast<object>().Select(x => Convert.ToDouble(x)).ToArray();
+                var nodes = new List<FENode>();
+                for (int i = 0; i < 9; i += 3)
+                {
+                    int number;
+                    string key = v[i].ToString("R") + "|" + v[i + 1].ToString("R") + "|" + v[i + 2].ToString("R");
+                    if (!corners.TryGetValue(key, out number)) corners.Add(key, number = 100001 + corners.Count);
+                    nodes.Add(new FENode { Label = number, Coordinates = new Point3d { X = v[i], Y = v[i + 1], Z = v[i + 2] } });
+                }
+                yield return new FEElement { Shape = FEElement.Shapes.Tri, Label = ++label, Nodes = nodes.ToArray(), Mesh = BaseFEModel.MeshManager.Coats[0] };
+            }
+        }
         public int CoatCount { get { return ((System.Collections.ICollection)CoatData()).Count; } }
         public void SetFemAsWork() { }
         public PartSaveStatus Save(SaveComponents c, CloseAfterSave a)
@@ -696,8 +715,7 @@ namespace NXOpen.CAE
                 }
             // A coat lies on the same body.
             if (!Own && fem.BaseFEModel.MeshManager.Coats.Count > 0)
-                for (int i = 0; i < Math.Max(1, fem.CoatCount); i++)
-                    list.Add(new FEElement { Shape = FEElement.Shapes.Tri, Label = 162 * fem.Bodies.Count + i + 1, Nodes = nodes.Take(3).ToArray(), Mesh = fem.BaseFEModel.MeshManager.Coats[0] });
+                list.AddRange(fem.CoatElements());
             return list.ToArray();
         }
         public void Dispose() { }
@@ -706,7 +724,12 @@ namespace NXOpen.CAE
     {
         public int NumElements { get { if (Environment.GetEnvironmentVariable("MOCK_NO_SHELLS") != null) throw new NXException(5, "no map"); var fem = Session.GetSession().Parts.Fem; return 162 * fem.Bodies.Count + fem.CoatCount; } }
         public int AskNextElementLabel(int label) { return label + 1; }
-        public FEElement GetElement(int label) { return new FEElement { Label = label, Shape = label > 162 * Session.GetSession().Parts.Fem.Bodies.Count ? FEElement.Shapes.Tri : FEElement.Shapes.Tet }; }
+        public FEElement GetElement(int label)
+        {
+            var fem = Session.GetSession().Parts.Fem;
+            int coat = label - 162 * fem.Bodies.Count;
+            return coat > 0 ? fem.CoatElements().ElementAt(coat - 1) : new FEElement { Label = label };
+        }
         public void Dispose() { }
     }
     public class FENode { public int Label; public Point3d Coordinates; }

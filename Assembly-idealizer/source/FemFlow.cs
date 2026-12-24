@@ -79,13 +79,31 @@ namespace AssyIdealizer
             if (!settings.MakeCoupling)
                 return;
             try { MakeCouplings(input, settings); }
+            catch (Exception ex) { SimError = ex.Message; }
+            try { FinishCheck(); }
             catch (Exception ex)
             {
-                SimError = ex.Message;
+                AfmError = ex.Message;
+                DropAfm();
+                return;
+            }
+            if (SimError != "")
+            {
                 // The tree tells it.
                 if (Directory.Exists(Path.Combine(Path.GetDirectoryName(Afm), AfmModel.FolderName)))
-                    File.WriteAllText(Path.Combine(Path.GetDirectoryName(Afm), AfmModel.FolderName, Path.GetFileName(Afm) + ".nocouplings"), ex.Message, Utf);
+                    File.WriteAllText(Path.Combine(Path.GetDirectoryName(Afm), AfmModel.FolderName, Path.GetFileName(Afm) + ".nocouplings"), SimError, Utf);
             }
+        }
+
+        /// <summary>The check has refused the AFM. The couplings on it are worth nothing.</summary>
+        void DropAfm()
+        {
+            string views = Path.Combine(Path.GetDirectoryName(Afm), AfmModel.FolderName);
+            foreach (string file in Directory.Exists(views) ? Directory.GetFiles(views, Path.GetFileName(Afm) + ".*") : new string[0])
+                File.Delete(file);
+            if (Sim != "")
+                File.Delete(Sim);
+            Afm = AfmInfo = Sim = SimInfo = SimError = "";
         }
 
         /// <summary>
@@ -112,12 +130,15 @@ namespace AssyIdealizer
         void MakeFems(string input, Settings settings)
         {
             var parts = Parts.Where(p => p.Saved).ToList();
+            if (settings.Workers > 1)
+                // The largest parts first, so that no NX is left alone with one at the end.
+                parts = parts.OrderByDescending(p => new FileInfo(p.Output).Length).ToList();
             // NX saves under the final name. The finished file is only moved, never renamed.
             var targets = parts.Select(p => FemName(p.Output)).ToList();
             var staged = targets.Select(t => At(Path.GetFileName(t))).ToList();
             var setup = new[] { settings.ElementSize.ToString("R", CultureInfo.InvariantCulture), Path.GetDirectoryName(parts[0].Output),
                                 Path.GetDirectoryName(input) };
-            RunBatch("fem", "FEM", settings.Runner, setup, parts.Select((p, i) => p.Output + "\t" + staged[i] + "\t" + (settings.MakeAfm && settings.MakeCoupling ? "COAT" : "") + "\t" + Path.GetFileName(p.Source)).ToArray(), (index, c) => {
+            RunBatch("fem", "FEM", setup, parts.Select((p, i) => p.Output + "\t" + staged[i] + "\t" + (settings.MakeAfm && settings.MakeCoupling ? "COAT" : "") + "\t" + Path.GetFileName(p.Source)).ToArray(), (index, c) => {
                 PartRow part = parts[index];
                 if (c[1] == "SKIP")
                 {
@@ -138,7 +159,7 @@ namespace AssyIdealizer
                 double size = Double.Parse(c[2], CultureInfo.InvariantCulture);
                 part.FemInfo = "TET " + size.ToString("0.##") + " mm, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개" + (c[5] == "" ? "" : ", " + c[5]);
             }, (index, c) => TellFem(parts[index], staged[index] + ".view", c), settings.Workers, index => {
-                foreach (string kind in new[] { "", ".view", ".shells" })
+                foreach (string kind in new[] { "", ".view", ".shells", ".coat" })
                     File.Delete(staged[index] + kind);
             });
         }
@@ -159,13 +180,11 @@ namespace AssyIdealizer
         /// With several workers, that many NX go through the jobs first. What they could not do is left for the one NX, so the
         /// result is the same as without them. clean removes what a failed try has left.
         /// </summary>
-        void RunBatch(string action, string title, string runner, string[] setup, string[] jobs, Action<int, string[]> finished, Action<int, string[]> live = null, int workers = 1, Action<int> clean = null)
+        void RunBatch(string action, string title, string[] setup, string[] jobs, Action<int, string[]> finished, Action<int, string[]> live = null, int workers = 1, Action<int> clean = null)
         {
             File.WriteAllLines(At(action + ".ini"), setup.Take(1).Concat(setup.Skip(1).Distinct(Names)), Utf);
             File.WriteAllLines(At(action + ".list"), jobs, Utf);
-            string journal = At("PartFem_" + action + ".cs"), results = At(action + ".tsv"), current = At(action + ".current");
-            string code = Encoding.UTF8.GetString(Resource("PartFem.cs")).Replace("__RUN_DIRECTORY__", WorkDir).Replace("__ACTION__", action);
-            File.WriteAllText(journal, code.Replace("__WORKER__", ""), new UTF8Encoding(true));
+            string journal = CrewJournal(action), results = At(action + ".tsv"), current = At(action + ".current");
             var done = new HashSet<int>();
             var told = new HashSet<int>();
             Action<string> tell = line => {
@@ -179,7 +198,7 @@ namespace AssyIdealizer
             var failed = new HashSet<int>();
             if (workers > 1)
             {
-                crew = RunCrew(action, title, runner, code, jobs, workers, tell, (index, c) => { done.Add(index); finished(index, c); }, clean);
+                crew = RunCrew(action, title, jobs, workers, tell, (index, c) => { done.Add(index); finished(index, c); }, clean);
                 // The one NX skips what is in its results.
                 File.WriteAllLines(results, done.OrderBy(i => i).Select(i => i + "\tDONE"), Utf);
             }
@@ -188,7 +207,7 @@ namespace AssyIdealizer
                 CheckStop();
                 File.Delete(current);
                 Report(new Progress { file = "", stage = "NX 시작", overall = title + " " + done.Count + "/" + jobs.Length });
-                string output = Launch(runner, journal, () => {
+                string output = Launch(action, journal, () => {
                     // NX writes a line for each finished job, long before it ends itself.
                     foreach (string line in live == null ? new string[0] : ReadShared(results).Split('\n'))
                         tell(line.TrimEnd('\r'));
@@ -224,35 +243,33 @@ namespace AssyIdealizer
                 return;
             // A part that fails in the one NX as well was no fault of the others.
             var trouble = crew.Trouble.Where(t => !failed.Contains(t.Key)).ToList();
-            TellWorkers(title, crew.Most, crew.Starts, trouble.Count, trouble.Select(t => t.Value).FirstOrDefault(r => r != "") ?? "");
+            // Quick jobs can be over before an NX was ever seen at work.
+            TellWorkers(title, Math.Max(1, crew.Most), trouble.Count, trouble.Select(t => t.Value).FirstOrDefault(r => r != "") ?? "");
         }
 
         /// <summary>What several NX did with one list.</summary>
         class Crew
         {
-            /// <summary>NX that worked at the same time, and all that were started.</summary>
-            public int Most, Starts;
+            /// <summary>NX that worked at the same time.</summary>
+            public int Most;
             /// <summary>One entry for each NX that has done nothing: the job it failed with or -1, and the reason.</summary>
             public readonly List<KeyValuePair<int, string>> Trouble = new List<KeyValuePair<int, string>>();
         }
 
         class Worker
         {
-            public string Name;
-            public Process Nx;
-            public StringBuilder Output;
+            public string Name, Journal;
+            public NxProcess Nx;
             /// <summary>Rows of the processes before this one.</summary>
             public int Before;
             public bool Spent;
         }
 
         /// <summary>Several NX share the list. A job counts only if it succeeded or was skipped.</summary>
-        Crew RunCrew(string action, string title, string runner, string code, string[] jobs, int count, Action<string> tell, Action<int, string[]> finished, Action<int> clean)
+        Crew RunCrew(string action, string title, string[] jobs, int count, Action<string> tell, Action<int, string[]> finished, Action<int> clean)
         {
             var result = new Crew();
-            var crew = Enumerable.Range(1, count).Select(n => new Worker { Name = action + "_" + n }).ToList();
-            foreach (Worker w in crew)
-                File.WriteAllText(At("PartFem_" + w.Name + ".cs"), code.Replace("__WORKER__", w.Name.Substring(action.Length)), new UTF8Encoding(true));
+            var crew = Enumerable.Range(1, count).Select(n => new Worker { Name = action + "_" + n, Journal = CrewJournal(action, n) }).ToList();
             var good = new HashSet<int>();
             Func<Worker, string[]> live = w => ReadShared(At(w.Name + ".tsv")).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray(),
                                    last = w => File.Exists(At(w.Name + ".tsv")) ? File.ReadAllLines(At(w.Name + ".tsv"), Encoding.UTF8) : new string[0];
@@ -270,16 +287,16 @@ namespace AssyIdealizer
                     foreach (Worker w in crew.Where(w => w.Nx == null && !w.Spent))
                         // One that is still starting will take a job, too.
                         if (open > crew.Count(x => x.Nx != null && !File.Exists(At(x.Name + ".current"))))
-                            Begin(w, runner, result);
+                            Begin(w, result);
                     var running = crew.Where(w => w.Nx != null).ToList();
                     if (running.Count == 0)
                         break;
-                    running[0].Nx.WaitForExit(300);
+                    running[0].Nx.Nx.WaitForExit(300);
+                    if (open == 0 && action == "fem")
+                        StartNext(running.Count);
                     foreach (Worker w in running)
                     {
-                        bool ended = w.Nx.HasExited;
-                        if (ended)
-                            w.Nx.WaitForExit(); // The rest of its output.
+                        bool ended = !w.Nx.Running;
                         string[] all = ended ? last(w) : live(w);
                         // NX writes a line for each finished job, long before it ends itself. Only then the file is closed.
                         foreach (string row in all.Where(success))
@@ -302,7 +319,7 @@ namespace AssyIdealizer
                     result.Most = Math.Max(result.Most, active.Count);
                     int made = crew.Sum(w => live(w).Count(success));
                     Report(new Progress { overall = title + " " + Math.Min(jobs.Length, made + 1) + "/" + jobs.Length, percentage = (100 * made / jobs.Length).ToString(), Active = active, file = String.Join(", ", active.Keys),
-                                          stage = active.Count == 0 ? "NX 시작" : "NX " + active.Count + "개 동시에 · " + String.Join(", ", active.Values.Select(s => s.Split('·')[0].Trim()).Distinct().Take(3)) });
+                                          stage = active.Count == 0 ? made < jobs.Length ? "NX 시작" : "마무리" : "NX " + active.Count + "개 동시에 · " + String.Join(", ", active.Values.Select(s => s.Split('·')[0].Trim()).Distinct().Take(3)) });
                 }
             }
             finally { Times.Pause(); }
@@ -313,16 +330,20 @@ namespace AssyIdealizer
             return result;
         }
 
-        void Begin(Worker w, string runner, Crew crew)
+        /// <summary>PartFem.cs for this action, and for one NX of several. A waiting NX may have read it already.</summary>
+        string CrewJournal(string action, int number = 0)
+        {
+            string worker = number == 0 ? "" : "_" + number, journal = At("PartFem_" + action + worker + ".cs");
+            if (!File.Exists(journal))
+                File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("PartFem.cs")).Replace("__RUN_DIRECTORY__", WorkDir).Replace("__ACTION__", action).Replace("__WORKER__", worker), new UTF8Encoding(true));
+            return journal;
+        }
+
+        void Begin(Worker w, Crew crew)
         {
             File.Delete(At(w.Name + ".current"));
             File.Delete(At(w.Name + ".stage"));
-            w.Output = new StringBuilder();
-            try
-            {
-                w.Nx = StartNx(runner, At("PartFem_" + w.Name + ".cs"), w.Output);
-                crew.Starts++;
-            }
+            try { w.Nx = Begin(w.Name, w.Journal); }
             catch (System.ComponentModel.Win32Exception ex)
             {
                 w.Spent = true;
@@ -333,11 +354,13 @@ namespace AssyIdealizer
         /// <summary>One NX of the crew has ended. useful: it has done something now. ever: some time, or nobody waits for it.</summary>
         void End(Worker w, string[] all, bool useful, bool ever, Crew crew)
         {
-            string error = ReadShared(At(w.Name + ".error")), current = ReadShared(At(w.Name + ".current")), said = w.Output.ToString().Trim().Split('\n').Last().Trim();
-            w.Output.AppendLine("exit " + w.Nx.ExitCode + " " + w.Name);
-            File.AppendAllText(At("nx_runner.log"), w.Output.ToString(), Utf);
-            w.Nx.Dispose();
+            KeepOutput(w.Nx);
+            string error = ReadShared(At(w.Name + ".error")), current = ReadShared(At(w.Name + ".current")), said = w.Nx.Output.ToString().Trim().Split('\n').Last().Trim();
+            w.Nx.Nx.Dispose();
+            bool again = Again(w.Nx);
             w.Nx = null;
+            if (again)
+                return;
             w.Spent = error != "" || !useful;
             // An NX that ran but came too late for a job is no trouble.
             bool late = error == "" && current == "" && File.Exists(At(w.Name + ".log"));
@@ -422,7 +445,7 @@ namespace AssyIdealizer
                 leafName = Path.GetFileNameWithoutExtension(input) + "_i_assyfem1.afm";
             string staged = At(leafName), target = Path.Combine(folder, leafName);
             string without = "";
-            try { AfmStep("afm", master, staged, master, map, settings); }
+            try { AfmStep("afm", master, staged, master, map); }
             catch (OperationCanceledException) { throw; }
             catch (Exception)
             {
@@ -433,19 +456,39 @@ namespace AssyIdealizer
                     File.Delete(Path.Combine(folder, Path.GetFileName(file)));
                 foreach (string name in new[] { "afm.error", "afm.ok", "afm.mapped", "afm.stage", leafName })
                     File.Delete(At(name));
-                AfmStep("afm", master, staged, master, map, settings);
+                AfmStep("afm", master, staged, master, map);
                 without = ", 제외한 부품의 원본 없이 조립해 볼트 커플링이 빠질 수 있음";
             }
             File.Move(staged, target);
             string note;
             try
             {
-                note = ReadPlaces(target, master, settings);
-                AfmStep("afmcheck", target, "", master, map, settings);
+                note = ReadPlaces(target, master);
+                CheckStop();
+                // It only reads the AFM, as the couplings do.
+                DateTime begun = DateTime.UtcNow;
+                NxProcess check = AfmBegin("afmcheck", target, "", master);
+                bool beside = several && settings.MakeCoupling;
+                finishCheck = () => {
+                    try
+                    {
+                        AfmEnd("afmcheck", check, master, map);
+                        if (beside)
+                            Times.Beside("AFM 확인", (File.GetLastWriteTimeUtc(At("afmcheck.ok")) - begun).TotalSeconds);
+                    }
+                    catch
+                    {
+                        File.Move(target, staged); // Never leave an unverified AFM among the results.
+                        throw;
+                    }
+                };
+                if (!beside)
+                    FinishCheck();
             }
             catch
             {
-                File.Move(target, staged); // Never leave an unverified AFM among the results.
+                if (File.Exists(target))
+                    File.Move(target, staged);
                 throw;
             }
             Afm = target;
@@ -506,13 +549,13 @@ namespace AssyIdealizer
         }
 
         /// <summary>Saves the placements for the 3D view and sets the AFM's colour basis. The AFM stays valid without both.</summary>
-        string ReadPlaces(string afm, string master, Settings settings)
+        string ReadPlaces(string afm, string master)
         {
             string backup = At("before_view.afm"), places = At("view.places"), note = "";
             File.Copy(afm, backup);
             try
             {
-                RunBatch("view", "AFM 배치 읽기", settings.Runner, new[] { "0", Path.GetDirectoryName(afm) }, new[] { afm + "\t" + master + "\t" + places },
+                RunBatch("view", "AFM 배치 읽기", new[] { "0", Path.GetDirectoryName(afm) }, new[] { afm + "\t" + master + "\t" + places },
                          (index, c) => note = c[1] == "OK" ? c[5] : "3D 보기를 만들지 못함 (" + c[5] + ")");
                 if (File.Exists(places))
                 {
@@ -546,30 +589,72 @@ namespace AssyIdealizer
 
         static bool SameContent(string a, string b)
         {
-            using (var x = new BufferedStream(File.OpenRead(a), 1 << 20))
-            using (var y = new BufferedStream(File.OpenRead(b), 1 << 20))
+            using (var x = File.OpenRead(a))
+            using (var y = new BinaryReader(File.OpenRead(b)))
             {
-                if (x.Length != y.Length)
+                if (x.Length != y.BaseStream.Length)
                     return false;
-                int value;
-                while ((value = x.ReadByte()) >= 0)
-                    if (value != y.ReadByte())
+                var block = new byte[1 << 20];
+                int count;
+                while ((count = x.Read(block, 0, block.Length)) > 0)
+                {
+                    byte[] other = y.ReadBytes(count);
+                    if (other.Length != count)
                         return false;
+                    for (int i = 0; i < count; i++)
+                        if (block[i] != other[i])
+                            return false;
+                }
                 return true;
             }
         }
 
-        void AfmStep(string action, string source, string output, string master, string[] map, Settings settings)
+        void AfmStep(string action, string source, string output, string master, string[] map)
         {
             CheckStop();
-            File.WriteAllLines(At(action + ".ini"), new[] { "Source=" + source, "Output=" + output, "AssemblyMaster=" + master,
-                                                           "ReferenceDir=" + Path.GetDirectoryName(master) }, Utf);
+            AfmEnd(action, AfmBegin(action, source, output, master), master, map);
+        }
+
+        /// <summary>The check of the AFM goes on during the couplings. This waits for its end.</summary>
+        Action finishCheck;
+
+        void FinishCheck()
+        {
+            Action finish = finishCheck;
+            finishCheck = null;
+            if (finish != null)
+                finish();
+        }
+
+        string AfmJournal(string action)
+        {
             string journal = At("PanelAssembly_" + action + ".vb");
+            if (File.Exists(journal))
+                return journal;
+            const string Main = "Public Sub Main()";
             string code = Encoding.UTF8.GetString(Resource("PanelAssembly.vb")).TrimStart('\uFEFF')
                 .Replace("__PANEL_RUN_DIRECTORY__", WorkDir).Replace("__ACTION__", action);
-            File.WriteAllText(journal, code, new UTF8Encoding(true));
+            // As in EarlyStart.py.
+            File.WriteAllText(journal, code.Replace(Main, Main + @"
+        Do Until File.Exists(At(ActionName & "".go""))
+            If Not File.Exists(At(""nx.alive"")) OrElse DateTime.UtcNow.Subtract(File.GetLastWriteTimeUtc(At(""nx.alive""))).TotalSeconds>60 Then Return
+            System.Threading.Thread.Sleep(50)
+        Loop
+        File.WriteAllText(At(ActionName & "".took""),"""")"), new UTF8Encoding(true));
+            return journal;
+        }
+
+        NxProcess AfmBegin(string action, string source, string output, string master)
+        {
+            File.WriteAllLines(At(action + ".ini"), new[] { "Source=" + source, "Output=" + output, "AssemblyMaster=" + master,
+                                                           "ReferenceDir=" + Path.GetDirectoryName(master) }, Utf);
+            return Begin(action, AfmJournal(action));
+        }
+
+        void AfmEnd(string action, NxProcess nx, string master, string[] map)
+        {
             string title = action == "afm" ? "AFM 조립" : "AFM 확인";
-            string text = Launch(settings.Runner, journal, () => {
+            string text = Finish(nx, () => {
                 string stage = ReadShared(At(action + ".stage"));
                 return new Progress { overall = title, file = Path.GetFileName(master), stage = stage == "" ? "NX 시작" : stage, percentage = "" };
             });

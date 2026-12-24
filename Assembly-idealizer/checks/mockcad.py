@@ -10,6 +10,10 @@ from types import SimpleNamespace as NS
 
 if os.environ.get('MOCK_CAD_CRASH'):
     sys.exit('no license')
+if (Path(sys.argv[1]).parent/'scan.1').exists():
+    sys.path.insert(0, str(Path(os.environ['MOCK_COUPLING']).parent))
+    import fakescan
+    fakescan.replace(Path(sys.argv[1]).parent/'scan.1')
 tags = itertools.count(1)
 opened = {}
 
@@ -62,12 +66,15 @@ class Body:
         for x, y, z, dx, dy, dz in data.get('blobs', []):
             self.faces[next(tags)] = (43, (0, 0, 0), (0, 0, 0), [x, y, z, x + dx, y + dy, z + dz], 0., 0., 1)
         geometry.update(self.faces)
+        self.Tag = next(tags)
+        limits = [face[3] for face in self.faces.values()] or [[0.]*6]
+        boxes[self.Tag] = [min(b[k] for b in limits) for k in range(3)] + [max(b[k] for b in limits) for k in range(3, 6)]
 
     def GetFaces(self): return [NS(Tag=t) for t in self.faces]
     def GetEdges(self): return self.edges
 
 
-geometry = {}
+geometry, boxes = {}, {}
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
 
 
@@ -118,5 +125,15 @@ nx.Edge = NS(EdgeType=NS(Linear='Linear'))
 nx.LoadOptions = NS(LoadMethod=NS(SearchDirectories=1), LoadComponents=NS(All=1), LoadOption=NS(FullyLoad=1))
 nx.CAE = sys.modules['NXOpen.CAE'] = types.ModuleType('NXOpen.CAE')
 nx.UF = sys.modules['NXOpen.UF'] = types.ModuleType('NXOpen.UF')
-nx.UF.UFSession = NS(GetUFSession=lambda: NS(Assem=NS(AskTransformOfOcc=transform), Modl=NS(), Modeling=NS(AskFaceData=lambda tag: geometry[tag])))
+nx.UF.UFSession = NS(GetUFSession=lambda: NS(Assem=NS(AskTransformOfOcc=transform), Modl=NS(), Modeling=NS(AskFaceData=lambda tag: geometry[tag], AskBoundingBox=lambda tag: boxes[tag])))
+if os.environ.get('MOCK_SIZES'):
+    # Lists a part that gets no FEM after all.
+    rename = os.replace
+
+    def replace(old, new):
+        if new.endswith('cad.sizes'):
+            with open(old, 'a', encoding='utf-8') as file:
+                file.write('other.prt\n')
+        rename(old, new)
+    os.replace = replace
 runpy.run_path(sys.argv[1], run_name='__main__')

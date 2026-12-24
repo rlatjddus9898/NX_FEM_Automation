@@ -128,6 +128,10 @@ namespace AssyIdealizer
         public string percentage { get; set; }
         /// <summary>With several NX: every part in work and its stage.</summary>
         public Dictionary<string, string> Active;
+        /// <summary>The stage of the scan for bolts and contacts that goes on beside this step, or empty.</summary>
+        public string Beside = "";
+        /// <summary>That scan is done, before the couplings needed it.</summary>
+        public bool Scanned;
     }
 
     public class Reply
@@ -230,7 +234,8 @@ namespace AssyIdealizer
 
         void WriteStop()
         {
-            foreach (string name in new[] { "job.json.stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop", "coupling.stop", "heat.stop", "contact.stop", "cad.stop" })
+            File.Delete(Path.Combine(WorkDir, Alive));
+            foreach (string name in new[] { "job.json.stop", "scan." + scans + ".stop", "fem.stop", "material.stop", "afm.stop", "afmcheck.stop", "view.stop", "coupling.stop", "heat.stop", "contact.stop", "cad.stop" })
                 File.WriteAllText(Path.Combine(WorkDir, name), "stop");
         }
 
@@ -244,7 +249,7 @@ namespace AssyIdealizer
             string source = Path.GetDirectoryName(input);
             outputDir = String.IsNullOrEmpty(outputDir) ? source : Path.GetFullPath(outputDir);
 
-            NewRun();
+            NewRun(settings.Runner);
             string journal = At(Journal);
             File.WriteAllBytes(journal, Resource(Journal));
             using (var sha = SHA256.Create())
@@ -264,9 +269,21 @@ namespace AssyIdealizer
             top = Path.GetFileName(input);
             string starter = At("Idealize.py");
             File.WriteAllText(starter, Encoding.UTF8.GetString(Resource("Idealize.py")).Replace("__WORK__", new JavaScriptSerializer().Serialize(WorkDir)), Utf);
+            File.WriteAllBytes(At("EarlyStart.py"), Resource("EarlyStart.py"));
+            OpenEarly(settings);
+            try { RunSteps(input, settings, starter); }
+            finally { CloseEarly(); }
+        }
+
+        void RunSteps(string input, Settings settings, string starter)
+        {
             if (Live != null || settings.Hole > 0)
-                ReadCad(input, settings);
-            string output = Launch(settings.Runner, starter, ReadProgress);
+                ReadCad(input, settings, starter);
+            string output = Launch("idealize", starter, () => {
+                WatchSlots();
+                StartCrew(settings);
+                return ReadProgress();
+            });
             ReadPool();
 
             string reply = JobFile + ".result.json";
@@ -332,8 +349,9 @@ namespace AssyIdealizer
                                                              "\r\n  이상화: " + p.Status + ". " + p.Detail + "\r\n"), Utf);
         }
 
-        void NewRun()
+        void NewRun(string runner)
         {
+            nxRunner = Path.GetFullPath(runner);
             string dir = Path.Combine(Home, "runs", DateTime.Now.ToString("yyyyMMdd_HHmmss_fff"));
             Directory.CreateDirectory(dir);
             lock (gate)
@@ -362,53 +380,70 @@ namespace AssyIdealizer
             File.WriteAllText(At("holes.txt"), String.Concat(Directory.GetFiles(WorkDir, "holes.*.part").OrderBy(f => f).Select(f => File.ReadAllText(f, Encoding.UTF8))), Utf);
             string[] c = ReadShared(At("pool.txt")).Split('\t');
             if (c.Length >= 3)
-                TellWorkers("이상화", Int32.Parse(c[0]), Int32.Parse(c[1]), Int32.Parse(c[2]), c.Length > 3 ? c[3] : "");
+            {
+                Times.More(Int32.Parse(c[1]));
+                TellWorkers("이상화", Int32.Parse(c[0]), Int32.Parse(c[2]), c.Length > 3 ? c[3] : "");
+            }
         }
 
-        void TellWorkers(string title, int most, int started, int lost, string reason)
+        void TellWorkers(string title, int most, int lost, string reason)
         {
-            Times.More(started - 1);
             WorkerInfo += (WorkerInfo == "" ? "동시에 쓴 NX: " : ", ") + title + " " + most + "개" + (lost == 0 ? "" : " (" + lost + "개는 쓰지 못함" + (reason == "" ? "" : ": " + reason) + ")");
         }
 
+        /// <summary>run_journal.exe from the settings.</summary>
+        string nxRunner;
+
         /// <summary>Starts NX without waiting for it. The output is complete once the process has ended.</summary>
-        Process StartNx(string runner, string journal, StringBuilder text)
+        /// <param name="name">Of the step, for the files that EarlyStart.py describes. Null for the journals without them.</param>
+        NxProcess StartNx(string name, string journal)
         {
-            runner = Path.GetFullPath(runner);
-            string bin = Path.GetDirectoryName(runner);
-            var info = new ProcessStartInfo(runner, "\"" + journal + "\"") {
+            var nx = new NxProcess { Name = name, Journal = journal };
+            string bin = Path.GetDirectoryName(nxRunner);
+            var info = new ProcessStartInfo(nxRunner, "\"" + journal + "\"") {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = WorkDir,
                 RedirectStandardOutput = true, RedirectStandardError = true
             };
             info.EnvironmentVariables["NX_IDEALIZE_JOB"] = JobFile;
+            info.EnvironmentVariables["ASSY_NX"] = name ?? "";
             info.EnvironmentVariables["PATH"] = bin + Path.PathSeparator + info.EnvironmentVariables["PATH"];
             if (String.IsNullOrEmpty(info.EnvironmentVariables["UGII_BASE_DIR"]))
                 info.EnvironmentVariables["UGII_BASE_DIR"] = Path.GetDirectoryName(bin);
-            DataReceivedEventHandler collect = (o, e) => { if (e.Data != null) lock (text) text.AppendLine(e.Data); };
-            var process = new Process { StartInfo = info };
+            DataReceivedEventHandler collect = (o, e) => { if (e.Data != null) lock (nx.Output) nx.Output.AppendLine(e.Data); };
+            Process process = nx.Nx = new Process { StartInfo = info };
             process.OutputDataReceived += collect;
             process.ErrorDataReceived += collect;
             process.Start();
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
-            return process;
+            Times.More(1);
+            return nx;
         }
 
-        string Launch(string runner, string journal, Func<Progress> read)
+        /// <summary>Runs one step in an NX of its own to the end, and returns what NX has printed.</summary>
+        string Launch(string name, string journal, Func<Progress> read)
         {
-            var text = new StringBuilder();
+            return Finish(Begin(name, journal), read);
+        }
+
+        string Finish(NxProcess nx, Func<Progress> read)
+        {
             Times.Start();
-            using (Process process = StartNx(runner, journal, text))
+            while (true)
             {
-                while (!process.WaitForExit(300))
+                while (!nx.Nx.WaitForExit(300))
                     Report(read());
-                process.WaitForExit();
                 Report(read());
-                Times.Pause();
-                text.AppendLine("exit " + process.ExitCode);
+                KeepOutput(nx);
+                string output = nx.Output.ToString();
+                nx.Nx.Dispose();
+                if (!Again(nx))
+                {
+                    Times.Pause();
+                    return output;
+                }
+                nx = Begin(nx.Name, nx.Journal);
             }
-            File.AppendAllText(Path.Combine(WorkDir, "nx_runner.log"), text.ToString(), Utf);
-            return text.ToString();
         }
 
         /// <summary>How long every step of this run took.</summary>
@@ -417,7 +452,10 @@ namespace AssyIdealizer
         void Report(Progress state)
         {
             if (state != null)
+            {
                 Times.Now(state);
+                TellScan(state);
+            }
             if (state != null && Update != null)
                 Update(state);
         }

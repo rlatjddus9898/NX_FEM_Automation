@@ -33,6 +33,8 @@ namespace AssyIdealizer
         readonly HashSet<string> made = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         readonly StageClock clock = new StageClock();
         readonly DateTime?[] begun = new DateTime?[StepBars.CouplingSteps.Length];
+        /// <summary>Bolts and contacts were found beside the steps before.</summary>
+        bool scanned;
         int couplingStep = -1;
         /// <summary>Without placements the FEMs are shown one at a time.</summary>
         bool placed;
@@ -315,8 +317,9 @@ namespace AssyIdealizer
                 // A short step may pass unseen between two reports.
                 bool done = i < couplingStep || (finished && begun[i] != null);
                 DateTime end = done ? begun.Skip(i + 1).FirstOrDefault(b => b != null) ?? time : time;
-                text += (done ? "✓  " : i == couplingStep ? "▶  " : "○  ") + (i + 1) + ". " + StepBars.CouplingSteps[i] +
-                        (begun[i] == null ? "" : "   " + StageClock.Text(end - begun[i].Value)) + "\n";
+                bool early = scanned && begun[i] == null && (i == 1 || i == 2);
+                text += (done || early ? "✓  " : i == couplingStep ? "▶  " : "○  ") + (i + 1) + ". " + StepBars.CouplingSteps[i] +
+                        (early ? "   미리 끝냄" : begun[i] == null ? "" : "   " + StageClock.Text(end - begun[i].Value)) + "\n";
             }
             text += "\n" + Coupling.NameRule;
             if (steps.Text != text)
@@ -340,6 +343,11 @@ namespace AssyIdealizer
             if (skip.Enabled != Skippable)
                 skip.Enabled = !skip.Enabled;
             bool coupling = StepBars.StepOf(p.overall) == 3;
+            if (scanned != p.Scanned)
+            {
+                scanned = p.Scanned;
+                ShowSteps();
+            }
             if (coupling)
             {
                 if (couplingStep < 0)

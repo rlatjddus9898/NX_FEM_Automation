@@ -34,7 +34,8 @@ namespace AssyIdealizer
         }
 
         /// <summary>Lists the files of all components (cad.files), their placements for the 3D window, and the holes that a part goes through (cad.holes).</summary>
-        void ReadCad(string input, Settings settings)
+        /// <param name="starter">The journal of the idealization, whose NX can start while this one is still reading.</param>
+        void ReadCad(string input, Settings settings, string starter = null)
         {
             const string Failed = "부품 배치를 읽지 못해 AFM을 만들 때까지 FEM을 하나씩 표시합니다. ";
             try
@@ -44,13 +45,42 @@ namespace AssyIdealizer
                 foreach (string name in new[] { "SimCommon.py", "PassingHoles.py" })
                     File.WriteAllBytes(Path.Combine(scripts, name), Resource(name));
                 var json = new JavaScriptSerializer();
-                File.WriteAllText(At("cad.json"), json.Serialize(new { input }), Utf);
+                bool scan = starter != null && several && settings.MakeFem && settings.MakeAfm && settings.MakeCoupling;
+                File.WriteAllText(At("cad.json"), json.Serialize(new { input, scan }), Utf);
+                if (scan)
+                {
+                    Directory.CreateDirectory(At("scan.1"));
+                    foreach (string name in new[] { "nx_boltscan.py", "ScanSteps.py", "bolt_scan.json" })
+                        File.WriteAllBytes(Path.Combine(At("scan.1"), name), Resource(name));
+                }
                 string journal = At("CadView.py");
                 File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("CadView.py")).Replace("__WORK__", json.Serialize(WorkDir)), Utf);
-                string output = Launch(settings.Runner, journal, () => {
+                NxProcess nx = Begin(null, journal);
+                Times.Start();
+                while (!nx.Nx.WaitForExit(200) && !File.Exists(At("cad.ok")) && !File.Exists(At("cad.error")))
+                {
                     string stage = ReadShared(At("cad.stage"));
-                    return new Progress { overall = "배치 읽기", file = Path.GetFileName(input), stage = stage == "" ? "NX 시작" : stage, percentage = "" };
-                });
+                    // Not before this one has its licence.
+                    if (starter != null && stage != "")
+                        StartIdealize(starter);
+                    Report(new Progress { overall = "배치 읽기", file = Path.GetFileName(input), stage = stage == "" ? "NX 시작" : stage, percentage = "" });
+                }
+                string output = "";
+                if (scan && File.Exists(At("cad.ok")) && nx.Running)
+                {
+                    scout = nx;
+                    ReadWanted();
+                    if (wantedParts != null)
+                        AskScan(ScanInput(wantedParts.Keys.ToDictionary(name => name, name => Path.GetFileNameWithoutExtension(name) + "_i_fem1.fem"),
+                                          wantedParts.Where(p => Boards.Is(Path.GetFileNameWithoutExtension(p.Key), p.Value.Length == 3 ? p.Value : null)).Select(p => p.Key)));
+                }
+                else
+                {
+                    KeepOutput(nx);
+                    output = nx.Output.ToString();
+                    nx.Nx.Dispose();
+                }
+                Times.Pause();
                 if (Live != null && File.Exists(At("cad.places")))
                     Live(new LiveEvent { Kind = "places", Places = File.ReadAllLines(At("cad.places"), Encoding.UTF8).Select(Place.Parse).ToList() });
                 string note = ReadShared(At("cad.ok"));

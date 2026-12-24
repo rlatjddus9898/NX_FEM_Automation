@@ -17,7 +17,7 @@ done
 mcs -langversion:5 -noconfig -nostdlib "$@" -optimize+ -platform:anycpu -target:winexe \
     -resource:../longeron/source/NX_Assy_37.py,NX_Assy_37.py -resource:source/journals/PartFem.cs,PartFem.cs \
     -resource:../panel/source/PanelAssembly.vb,PanelAssembly.vb -resource:source/journals/Coupling.py,Coupling.py \
-    -resource:source/journals/SimCommon.py,SimCommon.py -resource:source/journals/Heat.py,Heat.py -resource:source/journals/Contact.py,Contact.py -resource:source/journals/SaveTest.py,SaveTest.py -resource:source/journals/ScanSteps.py,ScanSteps.py -resource:source/journals/CadView.py,CadView.py -resource:source/journals/PassingHoles.py,PassingHoles.py -resource:source/journals/Idealize.py,Idealize.py \
+    -resource:source/journals/SimCommon.py,SimCommon.py -resource:source/journals/Heat.py,Heat.py -resource:source/journals/Contact.py,Contact.py -resource:source/journals/SaveTest.py,SaveTest.py -resource:source/journals/ScanSteps.py,ScanSteps.py -resource:source/journals/CadView.py,CadView.py -resource:source/journals/EarlyStart.py,EarlyStart.py -resource:source/journals/PassingHoles.py,PassingHoles.py -resource:source/journals/Idealize.py,Idealize.py \
     -resource:../Thermo-coupling/journal/nx_create_couplings.py,nx_create_couplings.py -resource:../Thermo-coupling/journal/nx_boltscan.py,nx_boltscan.py \
     -resource:../Thermo-coupling/config/create_couplings.json,create_couplings.json -resource:../Thermo-coupling/config/bolt_scan.json,bolt_scan.json \
     -out:dist/AssyIdealizer.exe source/*.cs

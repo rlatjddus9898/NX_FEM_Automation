@@ -283,7 +283,7 @@ def contacts_between_fems():
 
     def contact_patch(first, second, mine, theirs, *rest):
         pair = frozenset((first['name'], second['name']))
-        if near[0] and pair in touching or pair <= boards:
+        if near[0] and (pair in touching or pair <= boards):
             return None
         compare(first, second)
         found = patch(first, second, mine, theirs, *rest)
@@ -291,7 +291,7 @@ def contacts_between_fems():
             return None
         if not near[0]:
             touching.setdefault(pair, []).append(found['normal'])
-            return found
+            return None if pair <= boards else found
         # first is now the part below the gap. Parts that run into each other have no gap.
         heights = [sum(sum(o * d for o, d in zip(entry[2]['origin'], entry[3])) for entry in side) / len(side) for side in (mine, theirs)]
         gap = (heights[1] - heights[0]) * (1 if found['first'] == first['name'] else -1)
