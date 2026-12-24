@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace AssyIdealizer
@@ -62,6 +63,30 @@ namespace AssyIdealizer
             var parts = Intervals(Double.MaxValue).Select(i => HeatPlan.Text(i[0]) + "-" + HeatPlan.Text(i[1])).ToList();
             return parts.Count > 3 ? parts[0] + "_x" + parts.Count : String.Join("_", parts);
         }
+
+        /// <summary>
+        /// The name of the field: TL_FPGA1_2p5W_2000_2400. NX refuses "[TL][FPGA1][2W][2000-2400]" with "field name contains
+        /// invalid characters" and does not say which ones it takes, so only letters, digits and underscores are used.
+        /// </summary>
+        public static string FieldName(string component, double watts, string times, ISet<string> taken)
+        {
+            const int longest = 80;
+            string load = Plain(Regex.Replace(HeatPlan.Text(watts) + "W_" + times, @"(?<=\d)\.(?=\d)", "p"));
+            string part = Plain(component), name;
+            // Different components may look the same now, such as A-B and A_B.
+            int number = 1;
+            do
+            {
+                string end = "_" + load + (number == 1 ? "" : "_no" + number);
+                string start = "TL_" + (part == "" ? "part" : part);
+                name = start.Substring(0, Math.Min(start.Length, Math.Max(3, longest - end.Length))).TrimEnd('_') + end;
+                number++;
+            }
+            while (!taken.Add(name));
+            return name;
+        }
+
+        static string Plain(string text) { return Regex.Replace(text, "[^A-Za-z0-9]+", "_").Trim('_'); }
 
         public double Duty(double period) { return Intervals(period).Sum(i => i[1] - i[0]) / period; }
         public double Average(double period) { return On * Duty(period); }

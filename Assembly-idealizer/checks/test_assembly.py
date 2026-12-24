@@ -857,7 +857,7 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         """The field of a load holds the total power. The load divides it over the elements."""
         load = sim['loads'][index]
         name, wrapper = load['value']
-        assert wrapper['field'] == load['name'] and abs(wrapper['scale']*load['count'] - 1) < 1e-9
+        assert abs(wrapper['scale']*load['count'] - 1) < 1e-9
         table = sim['fields'][wrapper['field']]
         return name, table['x'], table['y'], list(zip(table['values'][::2], table['values'][1::2]))
 
@@ -873,12 +873,14 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
                                             [(0, 0), (1999.9, 0), (2000, 10), (2400, 10), (2400.1, 0), (5000, 0)]))
         self.assertEqual(self.rows(sim, 1)[3], [(0, 6), (1000, 6), (1000.1, 0), (3999.9, 0), (4000, 6), (5000, 6)])
         self.assertEqual(self.rows(sim, 2)[3], [(0, 3), (5000, 3)])
-        self.assertEqual(list(sim['fields']), ['[TL][plate1][10W][2000-2400]', '[TL][plate2][6W][0-1000_4000-5000]', '[TL][board1][3W][ON]'])
+        self.assertEqual([load['name'] for load in sim['loads']], ['[TL][plate1][10W][2000-2400]', '[TL][plate2][6W][0-1000_4000-5000]', '[TL][board1][3W][ON]'])
+        # NX refuses brackets and minus signs in the name of a field.
+        self.assertEqual([load['value'][1]['field'] for load in sim['loads']], ['TL_plate1_10W_2000_2400', 'TL_plate2_6W_0_1000_4000_5000', 'TL_board1_3W_ON'])
         self.assertEqual((sim['groups'], [load['group'] for load in sim['loads']]), (['[TL][plate1]', '[TL][plate2]', '[TL][board1]'],)*2)
         self.assertIn('바닥면을 가정함: plate2 -Z', run.stdout)
         # The next run updates the field and removes the others, over several periods and as steady values.
         run, sim = self.heat(('plate #2', 'plate_i_fem1.fem', 6, 0, '0-1000, 4000-5000'), Cycles=2)
-        self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'[TL][plate2][6W][0-1000_4000-5000]': 1})
+        self.assertEqual({n: f['edits'] for n, f in sim['fields'].items()}, {'TL_plate2_6W_0_1000_4000_5000': 1})
         self.assertEqual([t for t, _ in self.rows(sim)[3]], [0, 1000, 1000.1, 3999.9, 4000, 6000, 6000.1, 8999.9, 9000, 10000])
         # The points of one window, a gap of one second, and a window that ends with the period.
         for times, points in (('200-300', [(0, 0), (199.9, 0), (200, 100), (300, 100), (300.1, 0), (5000, 0)]),
@@ -933,11 +935,11 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         # A side chosen by hand. A new power gives the load and its field a new name.
         path = next((self.cad/'top_idealized_parts').glob('*.sim'))
         sim['loads'].append(dict(sim['loads'][0], name='[TL][FPGA9][1W][ON]'))
-        sim['fields']['[TL][FPGA9][1W][ON]'] = dict(sim['fields']['[TL][FPGA1][10W][200-300]'])
+        sim['fields']['TL_FPGA9_1W_ON'] = dict(sim['fields']['TL_FPGA1_10W_200_300'])
         path.write_text(json.dumps(sim), encoding='utf-8')
         run, sim = self.heat(('FPGA #1', 'FPGA_i_fem1.fem', 12, 0, '200-300', '+Z'))
         self.assertEqual([load['name'] for load in sim['loads']], ['[TL][FPGA9][1W][ON]', '[TL][FPGA1][12W][200-300]'], run.stderr)
-        self.assertEqual(sorted(sim['fields']), ['[TL][FPGA1][12W][200-300]', '[TL][FPGA9][1W][ON]'])
+        self.assertEqual(sorted(sim['fields']), ['TL_FPGA1_12W_200_300', 'TL_FPGA9_1W_ON'])
         self.assertEqual((sim['loads'][1]['box'][2::3], sim['groups']), ([16, 16], ['[TL][FPGA1]']))
 
     def test_heat_when_nx_treats_groups_its_own_way(self):
@@ -967,7 +969,39 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
             _, x, y, rows = self.rows(sim)
             self.assertEqual((x[0][0], y, rows), ('time', [['heat flow rate', measure, 'Watt']],
                                                   [(0, 0), (199.9, 0), (200, 3), (300, 3), (300.1, 0), (5000, 0)]))
-            self.assertEqual(list(sim['fields']), ['[TL][plate1][3W][200-300]'])
+            self.assertEqual(list(sim['fields']), ['TL_plate1_3W_200_300'])
+
+    def test_heat_field_names_that_nx_takes(self):
+        long = 'A'*90
+        parts = ['3_3V_DC-DC-Converter', '3_3V_DC_DC_Converter', '전원', '전원.B', 'Main [1.0]', long]
+        for name in parts:
+            self.part(name + '.prt', boxes=[[0, 0, 0, 20, 20, 4]])
+        at = [[1, 0, 0, 40*i, 0, 1, 0, 0, 0, 0, 1, 0] for i in range(len(parts))]
+        self.run_exe(self.part('top.prt', solid=False, children=[n + '.prt' for n in parts], at=at), coupling=True)
+        sources = [(n, n + '_i_fem1.fem', 2.5, 0, '0.5-1.5') for n in parts]
+        fields = ['TL_3_3V_DC_DC_Converter1_2p5W_0p5_1p5', 'TL_3_3V_DC_DC_Converter1_2p5W_0p5_1p5_no2', 'TL_1_2p5W_0p5_1p5', 'TL_B1_2p5W_0p5_1p5',
+                  'TL_Main_1_0_1_2p5W_0p5_1p5', 'TL_' + 'A'*64 + '_2p5W_0p5_1p5']
+        run, sim = self.heat(*sources)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual([load['value'][1]['field'] for load in sim['loads']], fields)
+        self.assertEqual(max(map(len, sim['fields'])), 80)
+        # The loads and groups keep the names 성연 chose.
+        self.assertEqual([load['name'] for load in sim['loads']][:4], ['[TL][%s1][2.5W][0.5-1.5]' % n for n in parts[:4]])
+        self.assertEqual(sim['groups'][:4], ['[TL][%s1]' % n for n in parts[:4]])
+        # The same again replaces them all.
+        run, sim = self.heat(*sources)
+        self.assertEqual((run.returncode, {n: f['edits'] for n, f in sim['fields'].items()}), (0, {n: 1 for n in fields}), run.stderr)
+        # NX takes short names only: another try, and the screen says so.
+        others = [s[:2] + (3,) + s[3:] for s in sources]
+        run, sim = self.heat(*others[:2], MOCK_FIELD='10')
+        self.assertEqual((run.returncode, list(sim['fields'])), (0, ['TL1', 'TL2']), run.stderr)
+        self.assertIn('Field TL1, TL2', run.stdout)
+        run, sim = self.heat(*sources[:1])
+        self.assertEqual((run.returncode, list(sim['fields'])), (0, fields[:1]), run.stderr)
+        # No name works: the SIM stays, and the error names the field.
+        run, after = self.heat(*others[1:], MOCK_FIELD='1')
+        self.assertEqual((run.returncode, after), (1, sim))
+        self.assertIn('Field TL_3_3V_DC_DC_Converter1_3W_0p5_1p5: Field name', run.stderr)
 
     def test_heat_names_of_older_versions_are_replaced(self):
         self.run_exe(self.stack(), coupling=True)
@@ -975,11 +1009,12 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         run, sim = self.heat(good)
         old, new = '[Heatload][plate1][10[W]]', '[TL][plate1][10W][2000-2400]'
         path = next(out.glob('*.sim'))
-        text = json.dumps(sim).replace(new, old).replace('"[TL][plate1]"', '"' + old + ' Bottom"')
+        text = json.dumps(sim).replace(new, old).replace('TL_plate1_10W_2000_2400', old).replace('"[TL][plate1]"', '"' + old + ' Bottom"')
         path.write_text(text, encoding='utf-8')
         (out/'heat_made.json').write_text(json.dumps({path.name: [old]}), encoding='utf-8')
         run, sim = self.heat(good)
-        self.assertEqual(([o['name'] for o in sim['loads']], list(sim['fields']), sim['groups']), ([new], [new], ['[TL][plate1]']), run.stderr)
+        self.assertEqual(([o['name'] for o in sim['loads']], list(sim['fields']), sim['groups']),
+                         ([new], ['TL_plate1_10W_2000_2400'], ['[TL][plate1]']), run.stderr)
 
     def test_heat_needs_null_shells(self):
         self.run_exe(self.stack(), fem=True)

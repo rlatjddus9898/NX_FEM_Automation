@@ -5,6 +5,7 @@ finding bolts and contacts needs real CAD geometry. MOCK_SCAN names a folder wit
 """
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import shutil
@@ -224,7 +225,10 @@ class Fields:
     CreateDependentVariable = staticmethod(lambda field, name, unit: name + (unit.TypeName,))
     def __init__(self): self.Fields = []
     def CreateFieldTable(self, name, x, y, values):
-        assert name not in [f.Name for f in self.Fields]
+        # As NX told 성연 for [TL][A_2_b][2W][500-700]. MOCK_FIELD: the longest name it takes.
+        if not re.match('[A-Za-z][A-Za-z0-9_]*$', name) or len(name) > int(os.environ.get('MOCK_FIELD', 200)):
+            raise RuntimeError('Field name contains invalid characters')
+        assert name.upper() not in [f.Name.upper() for f in self.Fields]
         self.Fields.append(Field(name, dict(x=x, y=y, values=values, edits=0)))
         return self.Fields[-1]
     def DeleteField(self, field): self.Fields.remove(field)

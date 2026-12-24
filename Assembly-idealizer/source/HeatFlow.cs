@@ -31,6 +31,7 @@ namespace AssyIdealizer
             var placed = model.Places.Where(p => p.Mapped).ToLookup(model.Key);
             var jobs = new List<object>();
             var names = new List<string>();
+            var fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var assumed = new List<string>();
             foreach (HeatSource source in active)
             {
@@ -42,11 +43,13 @@ namespace AssyIdealizer
                 if (face.On == null)
                     assumed.Add(model.Label(place) + " " + face.Axis);
                 double power = plan.Mode == "average" ? source.Average(plan.Period) : source.On;
-                // The names 성연 chose. The group holds the elements of the bottom, the field has the name of the load.
-                string group = "[TL][" + model.Label(place) + "]", name = group + "[" + HeatPlan.Text(Math.Round(power, 4)) + "W][" + source.TimesName(plan.Mode) + "]";
+                // The names 성연 chose. The group holds the elements of the bottom.
+                string times = source.TimesName(plan.Mode), group = "[TL][" + model.Label(place) + "]", name = group + "[" + HeatPlan.Text(Math.Round(power, 4)) + "W][" + times + "]";
+                string field = HeatSource.FieldName(model.Label(place), Math.Round(power, 4), times, fields);
                 names.Add(name);
                 names.Add(group);
-                jobs.Add(new { name, group, location = source.Location,
+                names.Add(field);
+                jobs.Add(new { name, group, field, location = source.Location,
                                fem = source.Fem, box = place.Box(), down = face.Down, side = face.Axis, power, points });
             }
 
