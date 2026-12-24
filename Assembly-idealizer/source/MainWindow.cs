@@ -18,8 +18,9 @@ namespace AssyIdealizer
 
         readonly Settings settings = Settings.Load();
         readonly Label excluded, drop, runner, stage, summary;
-        readonly NumericUpDown hole, blend, engraving, step, element;
+        readonly NumericUpDown hole, blend, engraving, step, element, workers;
         readonly CheckBox showLive;
+        readonly TextBox boards;
         /// <summary>The settings with the list of the parts, and the 3D page: LivePage during a run, then AfmPage.</summary>
         readonly Panel setup, pages;
         readonly Button showSetup, show3D;
@@ -77,7 +78,11 @@ namespace AssyIdealizer
             showLive = Add(new CheckBox { Text = "실행 중 3D 표시", Bounds = new Rectangle(712, 116, 134, 24), Checked = settings.ShowLive });
             exclude = Add(new CheckBox { Text = "체결류 제외 (M3~M12, Washer + 다음 규칙)", Bounds = new Rectangle(16, 150, 286, 24), Checked = settings.Exclude });
             excludeList = AddButton("제외 목록", 304, 148, 92, 28, ChooseExcluded);
-            excluded = Add(new Label { Bounds = new Rectangle(404, 150, 440, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
+            Add(new Label { Text = "PCB 이름 문구", Bounds = new Rectangle(552, 153, 88, 20), Anchor = TopRight });
+            boards = Add(new TextBox { Text = settings.BoardWords, Bounds = new Rectangle(644, 149, 200, 26), Anchor = TopRight });
+            boards.TextChanged += (o, e) => settings.BoardWords = boards.Text;
+            new ToolTip { AutoPopDelay = 15000 }.SetToolTip(boards, "이름에 이 문구가 들어 있는 판 모양 부품을 PCB로 봅니다. 쉼표로 나눕니다.\n소자의 바닥면은 가장 가까운 PCB 쪽 면이고, PCB와 PCB 사이에는 커플링을 만들지 않습니다.");
+            excluded = Add(new Label { Bounds = new Rectangle(404, 150, 140, 24), Anchor = Wide, AutoEllipsis = true, UseMnemonic = false,
                                        TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted });
             exclude.CheckedChanged += (o, e) => RefreshState();
             fem = Add(new CheckBox { Text = "모든 _i.prt에 FEM 생성 (Space Systems Thermal, TET)", Bounds = new Rectangle(16, 180, 340, 24),
@@ -94,8 +99,13 @@ namespace AssyIdealizer
 
             if (!Engine.IsRunner(settings.Runner))
                 settings.Runner = Engine.FindRunner();
-            runner = Add(new Label { Bounds = new Rectangle(16, 220, 712, 24), Anchor = Wide, ForeColor = Muted,
+            runner = Add(new Label { Bounds = new Rectangle(16, 220, 500, 24), Anchor = Wide, ForeColor = Muted,
                                      TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false });
+            Add(new Label { Text = "동시에 켤 NX", Bounds = new Rectangle(530, 223, 88, 20), Anchor = TopRight });
+            workers = Add(new NumericUpDown { Bounds = new Rectangle(620, 219, 48, 26), Minimum = 1, Maximum = Settings.MostWorkers, Anchor = TopRight,
+                                              Value = Math.Max(1, Math.Min(Settings.MostWorkers, settings.Workers)) });
+            Add(new Label { Text = "개", Bounds = new Rectangle(672, 223, 30, 20), Anchor = TopRight });
+            new ToolTip { AutoPopDelay = 15000 }.SetToolTip(workers, "이상화와 FEM 생성을 나눠서 합니다. 부품이 이보다 적으면 부품 수만큼만 켭니다.\n메모리나 라이선스가 모자라 멈춘 NX의 부품은 남은 NX가 다시 처리합니다.");
             chooseRunner = AddButton("NX 경로", 740, 218, 104, 28, () => ChooseRunner());
             chooseRunner.Anchor = TopRight;
 
@@ -272,6 +282,7 @@ namespace AssyIdealizer
             settings.MakeAfm = afm.Checked;
             settings.MakeCoupling = coupling.Checked;
             settings.ElementSize = (double)element.Value;
+            settings.Workers = (int)workers.Value;
             if (settings.Hole + settings.Blend + settings.Engraving + settings.Step == 0)
             {
                 Say("제거할 항목을 하나 이상 0보다 크게 입력하세요.", true);
@@ -453,6 +464,8 @@ namespace AssyIdealizer
             foreach (string error in new[] { engine.AfmError, engine.SimError })
                 if (error != "")
                     text += "\n" + error;
+            if (engine.WorkerInfo != "")
+                text += "\n" + engine.WorkerInfo;
             if (engine.Times.Short() != "")
                 text += "\n" + engine.Times.Short();
             return text;
@@ -545,7 +558,7 @@ namespace AssyIdealizer
         void RefreshState()
         {
             runner.Text = Engine.IsRunner(settings.Runner) ? "NX   " + settings.Runner : "NX를 찾지 못했습니다. [NX 경로]에서 run_journal.exe를 선택하세요.";
-            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, exclude, showLive, fem })
+            foreach (Control c in new Control[] { browse, chooseRunner, hole, blend, engraving, step, exclude, showLive, fem, workers })
                 c.Enabled = !running;
             excludeList.Enabled = !running && exclude.Checked;
             var off = settings.ExcludeRules.Where(r => !r.On).Select(r => r.Label).ToList();

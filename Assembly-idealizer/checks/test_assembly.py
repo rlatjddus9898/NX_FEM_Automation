@@ -368,7 +368,7 @@ class AssemblyRun(unittest.TestCase):
         self.part('slow.prt', slow=3000)
         self.part('last.prt')
         top = self.part('top.prt', solid=False, children=['first.prt', 'slow.prt', 'last.prt'])
-        proc = subprocess.Popen(self.command(top), env=self.env, stdout=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(self.command(top, '--workers', '1'), env=self.env, stdout=subprocess.PIPE, text=True)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             current = list((self.base/'home').glob('AssyIdealizer/runs/*/fem.current'))
@@ -381,26 +381,98 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual((proc.returncode, [p.name for p in out.glob('*.fem')]), (2, ['first_i_fem1.fem']), text)
         self.assertIn('중지했습니다', text)
 
+    def wait(self, ready):
+        deadline = time.monotonic() + 40
+        while not ready():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.05)
+
+    def skip(self, *parts):
+        """The window adds these lines."""
+        run, = (self.base/'home').glob('AssyIdealizer/runs/*')
+        with open(run/'skip.txt', 'a', encoding='utf-8') as file:
+            file.write(''.join(p + '.prt\n' for p in parts))
+
+    # ---- Several NX at a time ----
+    def everything(self, folder):
+        """All results of a run. Several NX finish in another order, so the lines of a text are sorted."""
+        found = {}
+        for path in (self.cad/folder).rglob('*'):
+            # The reports of the coupling journal name the folder of the run.
+            if path.is_file() and path.suffix not in ('.times', '.crashed') and path.name != 'summary.csv' and path.parent.name != 'coupling_report':
+                data = path.read_bytes().replace(folder.encode(), b'OUT')
+                found[str(path.relative_to(self.cad/folder))] = sorted(data.splitlines()) if path.suffix != '.view' else data
+        rows = csv.reader((self.cad/folder/'summary.csv').read_text(encoding='utf-8-sig').splitlines())
+        # Placement, file, state and the numbers of holes and blends of every row.
+        return found, sorted((r[4], r[7], r[9], r[14] != '', r[15] != '', *r[11:14]) for r in rows)
+
+    def test_many_nx_give_the_result_of_one(self):
+        parts = dict(a={}, b=dict(solids=2), bad=dict(fail=True), inch=dict(units='inch'), fine=dict(tetmax=10), loose=dict(solids=2, badmate=True), c={}, d={}, e={})
+        for name, data in parts.items():
+            self.part(name + '.prt', **data)
+        self.part('deep.prt', solid=False, children=['d.prt', 'e.prt'])
+        self.part('box.prt', children=['c.prt', 'deep.prt', 'a.prt'])
+        top = self.part('top.prt', solid=False, children=[n + '.prt' for n in ('a', 'b', 'bad', 'inch', 'fine', 'loose', 'box', 'a')])
+        before = {p: p.read_bytes() for p in self.cad.glob('*.prt')}
+        one = self.run_exe(top, '--workers', '1', coupling=True)
+        many = self.run_exe(top, coupling=True, MOCK_DELAY='.6')
+        self.assertEqual((one.returncode, many.returncode), (2, 2), many.stdout + many.stderr)
+        first, second = self.everything('top_idealized_parts'), self.everything('top_idealized_parts_02')
+        self.assertEqual(set(first[0]), set(second[0]))
+        self.assertEqual(first, second)
+        self.assertEqual(len([n for n in second[0] if n.endswith('.fem')]), 8)
+        self.assertEqual({p: p.read_bytes() for p in self.cad.glob('*.prt')}, before)
+        self.assertNotIn('동시에 쓴 NX', one.stdout)
+        # The part that fails in any NX is not blamed on the additional ones.
+        line, = [l for l in many.stdout.splitlines() if l.startswith('NX\t')]
+        numbers = [int(n) for n in re.findall(r'(\d+)개', line)]
+        self.assertTrue(len(numbers) == 2 and numbers[0] >= 7 and numbers[1] >= 4 and '못함' not in line, line)
+
+    def test_lost_nx_are_made_up_for(self):
+        for name, data in dict(a={}, b=dict(down=True), c={}, d=dict(crashonce=True), e={}, f={}).items():
+            self.part(name + '.prt', **data)
+        top = self.part('top.prt', solid=False, children=[n + '.prt' for n in 'abcdef'])
+        # Three licenses for eight NX. One of these dies while idealizing b, another one while meshing d.
+        run = self.run_exe(top, fem=True, MOCK_DELAY='.6', MOCK_SEATS='3')
+        out = self.cad/'top_idealized_parts'
+        self.assertEqual((run.returncode, {p.name for p in out.glob('*.fem')}), (0, {n + '_i_fem1.fem' for n in 'abcdef'}), run.stdout + run.stderr)
+        self.assertEqual({p.name for p in out.glob('*_i.prt')}, {n + '_i.prt' for n in 'abcdef'})
+        self.assertEqual(len((out/'top_i.afm').read_text().splitlines()), 6)
+        self.assertRegex(run.stdout, r'이상화 [23]개 \(\d개는 쓰지 못함: .*no license left')
+        self.assertRegex(run.stdout, r'FEM [123]개 \(\d개는 쓰지 못함: .*no license left')
+
+    def test_skip_and_stop_with_many_nx(self):
+        names = ['quick', 'work', 'slow', 'mesh', 'kept', 'last']
+        for name in names:
+            self.part(name + '.prt', wait=name == 'work', slow=2000 if name in ('slow', 'mesh') else 0)
+        top = self.part('top.prt', solid=False, children=[n + '.prt' for n in names])
+        for stop in (False, True):
+            proc = subprocess.Popen(self.command(top, '--no-coupling'), env=self.env, stdout=subprocess.PIPE, text=True)
+            runs = self.base/'home'/'AssyIdealizer'/'runs'
+            out = self.cad/'top_idealized_parts'
+            # Only work.prt is left. It waits until it is skipped.
+            self.wait(lambda: self.saved() == {n + '_i.prt' for n in names if n != 'work'})
+            self.skip('work')
+            self.wait(lambda: len(list(runs.glob('*/fem.*.claim'))) == 5 and sum(p.read_text(encoding='utf-8-sig').count('\tOK\t') for p in runs.glob('*/fem_*.tsv')) == 3)
+            if stop:
+                run, = runs.iterdir()
+                (run/'fem.stop').touch()
+            else:
+                self.skip('slow')
+            text = proc.communicate(timeout=40)[0]
+            self.assertEqual({p.name for p in out.glob('*.fem')}, {n + '_i_fem1.fem' for n in names if n not in (('work', 'slow', 'mesh') if stop else ('work', 'slow'))}, text)
+            self.assertEqual((proc.returncode, '중지했습니다' in text, (out/'top_i.afm').exists()), (2, True, False) if stop else (0, False, True), text)
+            shutil.rmtree(runs)
+            shutil.rmtree(out)
+
     def test_skip_parts_during_the_run(self):
         names = ['done', 'work', 'later', 'Mid, 1', 'slow', 'last', 'kept']
         for name in names:
             self.part(name + '.prt', wait=name == 'work', slow=3000 if name == 'slow' else 0)
         top = self.part('top.prt', solid=False, children=[n + '.prt' for n in names + ['done', 'slow', 'kept']])
         before = {p: p.read_bytes() for p in self.cad.glob('*.prt')}
-        proc = subprocess.Popen(self.command(top, '--no-coupling', '--live'), env=self.env, stdout=subprocess.PIPE, text=True)
-        out = self.cad/'top_idealized_parts'
-
-        def wait(ready):
-            deadline = time.monotonic() + 40
-            while not ready():
-                self.assertLess(time.monotonic(), deadline)
-                time.sleep(.05)
-
-        def skip(*parts):
-            # The window adds these lines.
-            run, = (self.base/'home').glob('AssyIdealizer/runs/*')
-            with open(run/'skip.txt', 'a', encoding='utf-8') as file:
-                file.write(''.join(p + '.prt\n' for p in parts))
+        proc = subprocess.Popen(self.command(top, '--no-coupling', '--live', '--workers', '1'), env=self.env, stdout=subprocess.PIPE, text=True)
+        out, wait, skip = self.cad/'top_idealized_parts', self.wait, self.skip
         wait(lambda: self.saved() == {'done_i.prt'})
         time.sleep(.4)  # Now work.prt is in work. The top assembly itself cannot be skipped.
         skip('done', 'later', 'WORK', 'top')
@@ -567,7 +639,7 @@ class AssemblyRun(unittest.TestCase):
     def test_only_the_coat_is_read_with_the_same_result(self):
         scan = self.scan(self.BOLT, contacts=(self.CONTACT,))
         found = []
-        for number, env in enumerate(({}, {'MOCK_LABELS': '40'}, {'MOCK_NO_SHELLS': '1'})):
+        for number, env in enumerate(({'MOCK_DELAY': '.5'}, {'MOCK_LABELS': '40'}, {'MOCK_NO_SHELLS': '1'})):
             self.env['XDG_DATA_HOME'] = str(self.base/('home%d' % number))
             (self.base/('out%d' % number)).mkdir()
             run = self.run_exe(self.stack(), '--out', str(self.base/('out%d' % number)), coupling=True, MOCK_SCAN=scan, **env)
@@ -579,7 +651,8 @@ class AssemblyRun(unittest.TestCase):
             self.assertEqual('요소를 모두 읽은 FEM' in run.stdout, number > 0, run.stdout)
             self.assertRegex(run.stdout, r'시간\t소요 시간 .*\(.*\d초')
             self.assertEqual((out/'afm_view'/'plate_i_fem1.fem.shells').exists(), number < 2)
-            self.assertIn('FEM 생성', (out/'afm_view'/'top_i.afm.times').read_text(encoding='utf-8'))
+            if number == 0:  # A quick NX is gone before the program looks at it.
+                self.assertIn('FEM 생성', (out/'afm_view'/'top_i.afm.times').read_text(encoding='utf-8'))
         # The number of placed FEMs times 108 triangles, instead of all labels and 500 misses each.
         self.assertEqual(found[0][:2], found[1][:2])
         self.assertEqual(found[0][:2], found[2][:2])
@@ -761,7 +834,7 @@ class AssemblyRun(unittest.TestCase):
         (journals/'SimCommon.py').write_text('''import importlib, sys, types
 for name in ('NXOpen', 'NXOpen.UF', 'NXOpen.CAE', 'NXOpen.Assemblies'): sys.modules[name] = types.ModuleType(name)
 def load_journal(folder, name): return importlib.import_module(name)
-scan_brief = scan_stage = [print]
+scan_brief, scan_stage, scan_fems, scan_boards = [print], [print], {}, set()
 ''', encoding='utf-8')
         (journals/'run.py').write_text('''import json, sys
 import ScanSteps
@@ -943,6 +1016,26 @@ print(json.dumps([bonds({}), bonds({}, bolt(100, 6.0), deep), bonds({}, short), 
         self.assertEqual([load['name'] for load in sim['loads']], ['[TL][FPGA9][1W][ON]', '[TL][FPGA1][12W][200-300]'], run.stderr)
         self.assertEqual(sorted(sim['fields']), ['TL_FPGA1_12W_200_300', 'TL_FPGA9_1W_ON'])
         self.assertEqual((sim['loads'][1]['box'][2::3], sim['groups']), ([16, 16], ['[TL][FPGA1]']))
+
+    def test_the_bottom_faces_the_nearest_pcb_and_two_pcbs_get_no_coupling(self):
+        for name, size in (('MAIN_PCB', (100, 100, 2)), ('SUB_PCB', (100, 100, 2)), ('PCB_COVER', (100, 100, 2)), ('FPGA', (20, 20, 4)), ('PCB_CHIP', (10, 10, 8))):
+            self.part(name + '.prt', boxes=[[0, 0, 0, *size]])
+        # The FPGA hangs on the cover, 14 mm above the main board. The first chip is 3 mm below the other board, the second one is in the main board.
+        places = [('MAIN_PCB', 0, 10), ('SUB_PCB', 0, 50), ('PCB_COVER', 0, 30), ('FPGA', 20, 26), ('PCB_CHIP', 50, 39), ('PCB_CHIP', 70, 5)]
+        top = self.part('top.prt', solid=False, children=[n + '.prt' for n, _, _ in places], at=[[1, 0, 0, x, 0, 1, 0, x, 0, 0, 1, z] for _, x, z in places])
+        pair = 'MAIN_PCB,SUB_PCB'
+        scan = self.scan(self.BOND.replace('plate,board', pair), contacts=(self.CONTACT.replace('plate,board', pair).replace('2,2,"0,0,2"', '2,2,"0,0,12"'),))
+        run = self.run_exe(top, coupling=True, MOCK_SCAN=scan)
+        self.assertIn('PCB로 본 부품: MAIN_PCB, SUB_PCB (서로 커플링 안 함)', run.stdout)
+        work, = (self.base/'home').glob('AssyIdealizer/runs/*/coupling.json')
+        self.assertEqual(json.loads(work.read_text(encoding='utf-8'))['boards'], ['MAIN_PCB.prt', 'SUB_PCB.prt'])
+        run, sim = self.heat(('FPGA', 'FPGA_i_fem1.fem', 1, 0, ''), ('PCB_CHIP #1', 'PCB_CHIP_i_fem1.fem', 1, 0, ''), ('PCB_CHIP #2', 'PCB_CHIP_i_fem1.fem', 1, 0, ''))
+        self.assertEqual([load['box'][2::3] for load in sim['loads']], [[26, 26], [47, 47], [13, 13]], run.stdout + run.stderr)
+        # The scan is replaced here, so this is a result of an older version with such a pair.
+        listed = self.cad/'top_idealized_parts'/'afm_view'/'top_i.afm.couplings'
+        listed.write_text('\t'.join(['미지정', 'TC001', '[TC][001][MAIN_PCB_2_SUB_PCB]', 'MAIN_PCB', 'SUB_PCB', '', 'bond', 'BOND', '0', '', '900', 'a', 'b']) + '\n', encoding='utf-8')
+        run, sim, rows = self.contacts('MAIN_PCB|SUB_PCB::Perfect contact')
+        self.assertEqual((run.returncode, sim['couplings'], rows[0][0]), (1, [], '미지정'), run.stdout)
 
     def test_heat_when_nx_treats_groups_its_own_way(self):
         self.run_exe(self.stack(), coupling=True)

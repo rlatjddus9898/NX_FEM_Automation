@@ -8,7 +8,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Assembly Idealizer")]
 [assembly: AssemblyProduct("Assembly Idealizer")]
-[assembly: AssemblyVersion("1.18.3.0")]
+[assembly: AssemblyVersion("1.19.0.0")]
 
 namespace AssyIdealizer
 {
@@ -52,7 +52,7 @@ namespace AssyIdealizer
 
         // --run <assembly.prt> [--out dir] [--nx run_journal.exe] [--hole mm] [--blend mm]
         //                      [--engraving mm] [--step mm] [--with-fasteners] [--exclude names]
-        //                      [--no-fem] [--no-afm] [--no-coupling] [--element mm]
+        //                      [--no-fem] [--no-afm] [--no-coupling] [--element mm] [--workers 1-8]
         static int RunConsole(string[] args)
         {
             try
@@ -102,6 +102,7 @@ namespace AssyIdealizer
                         case "--blend": settings.Blend = Number(args[i]); break;
                         case "--engraving": settings.Engraving = Number(args[i]); break;
                         case "--step": settings.Step = Number(args[i]); break;
+                        case "--workers": settings.Workers = (int)Number(args[i]); break;
                         case "--element": settings.ElementSize = Number(args[i]); break;
                         default: throw new Exception("지원하지 않는 옵션 " + option);
                     }
@@ -122,6 +123,8 @@ namespace AssyIdealizer
                 Console.WriteLine(engine.Result.message);
                 if (engine.HoleInfo != "")
                     Console.WriteLine("홀\t" + engine.HoleInfo);
+                if (engine.WorkerInfo != "")
+                    Console.WriteLine("NX\t" + engine.WorkerInfo);
                 Console.WriteLine("시간\t" + engine.Times.Short());
                 if (engine.Doubtful != "")
                     Console.WriteLine("확인\t" + engine.Doubtful);

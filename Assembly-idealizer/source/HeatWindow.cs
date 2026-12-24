@@ -87,7 +87,7 @@ namespace AssyIdealizer
                 cell.Items.Add(Auto + " (" + face.Axis + ")");
                 cell.Items.AddRange(HeatFace.Axes);
                 cell.Value = cell.Items[0];
-                cell.ToolTipText = face.On == null ? "맞닿은 부품이 없어 아래쪽으로 가정했습니다. 다르면 직접 고르세요." : face.On.Name + "에 닿은 면입니다. 다르면 직접 고르세요.";
+                cell.ToolTipText = face.Why + " 다르면 직접 고르세요.";
             }
 
             Add(new Label { Text = "전체 발열 (1주기)", Bounds = new Rectangle(16, 458, 200, 20), Anchor = Left | Bottom });

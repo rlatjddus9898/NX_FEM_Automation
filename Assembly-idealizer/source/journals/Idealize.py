@@ -11,7 +11,12 @@ Holes that another part goes through (cad.holes, see PassingHoles.py) are not fi
 
 The program adds a line to skip.txt for every part that the user skips during the run. A part that waits is excluded.
 The part in work ends like after a stop, without a result, but the batch goes on.
+
+With more than one worker the journal runs its own pool: this NX and up to seven more, which run this file as well. A part
+that another NX could not do, for lack of a license or memory, is done again by this one, as if there were no pool.
 """
+import collections
+import glob
 import importlib.util
 import io
 import json
@@ -83,10 +88,123 @@ class PartSkipped(journal.StopRequested):
     """The journal lets this one pass everywhere and cleans up as after a stop."""
 
 
+def checks(done=None, total=0, unit='', force=False, check=True):
+    return check
+
+
 def update(self, stage, *rest, **options):
-    if options.get('check', True) and getattr(self, 'batch', None) is not None and skipped(leaf_of(self.source)):
+    if checks(*rest, **options) and getattr(self, 'batch', None) is not None and skipped(leaf_of(self.source)):
         raise PartSkipped(SKIPPED)
     return plain_update(self, stage, *rest, **options)
+
+
+def pool_update(self, stage, *rest, **options):
+    if checks(*rest, **options) and skipped(leaf_of(self.source)):
+        raise PartSkipped(SKIPPED)
+    return plain_pool_update(self, stage, *rest, **options)
+
+
+# ---- The pool of the journal ----
+def note(name, text):
+    """For the program, which reads it at any time."""
+    path = os.path.join(WORK, name)
+    try:
+        with io.open(path + '.new', 'w', encoding='utf-8') as file:
+            file.write(text)
+        os.replace(path + '.new', path)
+    except OSError:
+        pass  # Only for the screen.
+
+
+def pool_init(self, job, *rest):
+    plain_init(self, dict(job, journal=os.path.join(WORK, 'Idealize.py')), *rest)
+    # again: parts for this NX. tried: which NX could not do them. listed: their components are known from the first try.
+    # trouble: why an NX did not do its part.
+    self.again, self.tried, self.listed, self.good, self.shown, self.trouble = collections.deque(), {}, set(), set(), None, {}
+
+
+def reports_of(folder, source):
+    """The CSV that a lost NX has begun for this part."""
+    found = []
+    for path in glob.glob(os.path.join(glob.escape(folder), glob.escape(os.path.splitext(os.path.basename(source))[0]) + '_idealized*.csv')):
+        with io.open(path, encoding='utf-8-sig') as file:
+            if source in file.read(4096):
+                found.append(path)
+    return found
+
+
+def clear(folder, source, report):
+    """Whether the part can be done again under the same names."""
+    try:
+        for path in [report] if report else reports_of(folder, source):
+            stem = re.sub(r'_idealized((?:_\d+)?)\.csv$', r'\1_i.prt', path)
+            if os.path.lexists(stem):
+                return False
+            os.remove(path)
+        return True
+    except OSError:
+        return False
+
+
+def last_line(path):
+    try:
+        with io.open(path, encoding='utf-8', errors='replace') as file:
+            return ([t.strip() for t in file if t.strip()] or [''])[-1][:200]
+    except OSError:
+        return ''
+
+
+def record(self, slot, result):
+    source, listed = slot.task['source'], slot.children
+    if result['status'] != 'error':
+        self.good.add(slot.slot)
+        return plain_record(self, slot, result)
+    if slot.slot == 1 and source in self.tried:
+        # The part fails in every NX.
+        self.trouble.pop(self.tried[source], None)
+    if slot.slot == 1 or source in self.tried or self.mon.requested(True) or not clear(self.batch.directory, source, result.get('report')):
+        return plain_record(self, slot, result)
+    self.trouble[slot.slot] = 'NX #%d · %s' % (slot.slot, ' '.join(result['message'].split())[:200])
+    self.log.row('병렬 경고', 'NX #%d에서 처리하지 못해 NX #1에서 다시 함 · %s · %s' % (slot.slot, source, result['message']))
+    self.batch.finish_part = lambda *args: None
+    try:
+        plain_record(self, slot, result)
+    finally:
+        del self.batch.finish_part
+    self.tried[source] = slot.slot
+    if listed:
+        self.listed.add(source)
+    self.again.append(source)
+    if slot.slot not in self.good:
+        # Without a license it would fail with every other part, too.
+        slot.dead = slot.given_up = True
+
+
+def assign(self, slot, source):
+    plain_assign(self, slot, source)
+    slot.children = source in self.listed
+
+
+def step(self):
+    first = self.slots[0]
+    if self.again and self.mon.requested(True):
+        while self.again:
+            self.batch.finish_part(self.again.popleft(), 'pending', '중지 시점에 대기 중이던 부품')
+    if self.again and first.ready and not first.dead and not first.task:
+        self._assign(first, self.again.popleft())
+    more = plain_step(self)
+    names = '\n'.join(os.path.basename(s.task['source']) for s in self.slots if s.task)
+    if names != self.shown:
+        self.shown = names
+        note('pool.active', names)
+    return more or bool(self.again)
+
+
+def pool_run(self):
+    plain_run(self)
+    lost = [s for s in self.slots if s.dead and (s.slot in self.trouble or not getattr(s, 'given_up', False))]
+    reason = ([self.trouble.get(s.slot) or s.log and last_line(s.log) for s in lost] + [''])[0]
+    note('pool.txt', '%d\t%d\t%d\t%s' % (self.peak, len(self.slots), len(lost), reason.replace('\t', ' ')))
 
 
 def passed_holes():
@@ -123,7 +241,8 @@ def plan(rows, *rest, **options):
 
 def tell_holes(leaf):
     if told:
-        with io.open(os.path.join(WORK, 'holes.txt'), 'a', encoding='utf-8') as file:
+        # One file per NX. The program puts them together.
+        with io.open(os.path.join(WORK, 'holes.%d.part' % os.getpid()), 'a', encoding='utf-8') as file:
             file.write('%s, 들어와 있는 부품 %s\n%s\n' % (leaf, ', '.join(sorted(set(row[2] for row in here))) or '없음', '\n'.join(told.values())))
     told.clear()
 
@@ -149,6 +268,14 @@ def process_node(job, report, *rest):
 
 journal.excluded_name = excluded_name
 plain_update, journal.RunMonitor.update = journal.RunMonitor.update, update
+plain_pool_update, journal._PoolMonitor.update = journal._PoolMonitor.update, pool_update
+pool = journal._PoolDispatch
+plain_init, pool.__init__ = pool.__init__, pool_init
+plain_record, pool._record = pool._record, record
+plain_assign, pool._assign = pool._assign, assign
+plain_step, pool._step = pool._step, step
+plain_run, pool.run = pool.run, pool_run
+journal._POOL_START_SECONDS = 300.  # Eight NX at a time take longer to start than one.
 plain_plan, journal.plan = journal.plan, plan
 plain_process, journal.process_node = journal.process_node, process_node
 if __name__ == '__main__':

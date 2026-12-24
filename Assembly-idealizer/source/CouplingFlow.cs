@@ -26,11 +26,13 @@ namespace AssyIdealizer
         /// <summary>mm2, and the element groups in the SIM. Only for contacts without bolts.</summary>
         public double Area;
         public string[] Groups = { "", "" };
+        /// <summary>Two circuit boards never get a coupling with each other. One that an older version made can still be removed.</summary>
+        public bool TwoBoards;
         /// <summary>The user can choose what kind of contact it is.</summary>
-        public bool Contact { get { return Bond && Groups[0] != ""; } }
+        public bool Contact { get { return Bond && Groups[0] != "" && (Made || !TwoBoards); } }
         /// <summary>Touching, but no kind chosen, so there is no coupling in the SIM.</summary>
-        public bool Open { get { return State == "미지정" && !Near; } }
-        public bool Drawn { get { return Made || State == "미지정"; } }
+        public bool Open { get { return State == "미지정" && !Near && !TwoBoards; } }
+        public bool Drawn { get { return Made || (State == "미지정" && !TwoBoards); } }
         /// <summary>The same for every contact between these two parts, whichever is the primary one.</summary>
         public string PartPair { get { return String.Join("|", new[] { Primary, Secondary }.OrderBy(n => n, StringComparer.OrdinalIgnoreCase)); } }
         public string KindText { get { return !Bond ? Size + " x " + Count : Made ? Size : Near ? "떨어짐" : "접촉"; } }
@@ -93,8 +95,14 @@ namespace AssyIdealizer
             foreach (string name in CouplingFiles)
                 File.WriteAllBytes(Path.Combine(scripts, name), Resource(name));
             var json = new JavaScriptSerializer();
+            // The 3D view knows the shapes of the parts, and a board is flat.
+            bool viewed = AfmModel.Exists(folder);
+            var boards = new HashSet<string>(viewed ? AfmModel.Read(folder).BoardNames : Parts.Where(p => p.Fem != "").Select(p => PartStem(p.Fem)).Where(p => Boards.Is(p, null)), Names);
             File.WriteAllText(At("coupling.json"), json.Serialize(new Dictionary<string, object> {
-                { "master", Path.Combine(folder, Path.GetFileName(input)) }, { "afm", Afm }, { "sim", sim }, { "skipped", skipped.ToList() } }), Utf);
+                { "master", Path.Combine(folder, Path.GetFileName(input)) }, { "afm", Afm }, { "sim", sim }, { "skipped", skipped.ToList() },
+                { "boards", Parts.Where(p => p.Fem != "" && boards.Contains(PartStem(p.Fem))).Select(p => Path.GetFileName(p.Source)).Distinct(Names).ToList() },
+                // Contacts are only looked for among these.
+                { "fems", Parts.Where(p => p.Fem != "").GroupBy(p => Path.GetFileName(p.Source), Names).ToDictionary(g => g.Key, g => Path.GetFileName(g.First().Fem)) } }), Utf);
             string journal = At("Coupling.py");
             File.WriteAllText(journal, Encoding.UTF8.GetString(Resource("Coupling.py")).Replace("__WORK__", json.Serialize(WorkDir)), Utf);
 
@@ -131,6 +139,7 @@ namespace AssyIdealizer
                 SimInfo += ", 볼트로 체결되거나 맞닿은 부품을 찾지 못함";
             if (note != "")
                 SimInfo += ", " + note;
+            SimInfo += ". " + Boards.About(boards);
             // For the 3D view of the program.
             for (int i = 0; i < found.Count; i++)
                 if (found[i].Drawn)

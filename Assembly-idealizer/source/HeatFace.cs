@@ -1,25 +1,36 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 
 namespace AssyIdealizer
 {
     /// <summary>
     /// The side of a component that sits on its board. Components may be mounted on both sides of a board and at an
-    /// angle, so the sides are those of the component itself, and the one that touches a PCB is the bottom.
+    /// angle, so the sides are those of the component itself. The bottom is the one nearest to a PCB, touching or not (성연's rule).
+    /// Without a PCB it is the side that touches another part.
     /// </summary>
     class HeatFace
     {
         public static readonly string[] Axes = { "-Z", "+Z", "-X", "+X", "-Y", "+Y" };
         const double Near = 1.0, Inside = 0.3; // mm between the component and the part it sits on
-        static readonly Regex Board = new Regex("PCB|PWB|BOARD|기판|보드", RegexOptions.IgnoreCase);
         /// <summary>Unit vector out of the bottom, in AFM coordinates.</summary>
         public double[] Down;
         /// <summary>The nearest axis of the AFM, such as "-Z".</summary>
         public string Axis;
         /// <summary>The part below it. null if nothing touches the component, then the side is only an assumption.</summary>
         public Place On;
+        /// <summary>mm between them.</summary>
+        public double Gap;
+
+        /// <summary>For the user: why it is this side.</summary>
+        public string Why
+        {
+            get
+            {
+                return On == null ? "맞닿은 부품이나 PCB가 없어 아래쪽으로 가정했습니다." :
+                       On.Name + (Gap < .05 ? "에 닿은 면입니다." : (AfmModel.IsBoard(On) ? "에 가장 가까운 면입니다 (" : " 쪽 면입니다 (") + ContactType.Text(Math.Round(Gap, 2)) + " mm 떨어짐).");
+            }
+        }
 
         /// <param name="wanted">One of Axes, or empty to find the side.</param>
         public static HeatFace Of(AfmModel model, Place place, string wanted)
@@ -40,7 +51,9 @@ namespace AssyIdealizer
                 given.On = place; // The user decided.
                 return given;
             }
-            HeatFace best = null;
+            HeatFace best = AfmModel.IsBoard(place) ? null : Nearest(model.Places.Where(p => p != place && p.Shape != null && AfmModel.IsBoard(p)), place, sides);
+            if (best != null)
+                return best;
             double[] rank = null;
             foreach (Place other in model.Places.Where(p => p != place && p.Shape != null && p.Coupling == null))
             {
@@ -54,15 +67,43 @@ namespace AssyIdealizer
                     double cover = Share(from[u], to[u], low[u], high[u]) * Share(from[v], to[v], low[v], high[v]);
                     if (gap < -Inside || gap > Near || cover < 0.2)
                         continue;
-                    var score = new[] { Board.IsMatch(other.Name + " " + other.Part) ? 1 : 0, -Math.Round(Math.Abs(gap), 1), cover };
+                    var score = new[] { -Math.Round(Math.Abs(gap), 1), cover };
                     if (rank != null && !Better(score, rank))
                         continue;
                     rank = score;
                     best = sides[i];
                     best.On = other;
+                    best.Gap = Math.Max(0, gap);
                 }
             }
             return best ?? sides.OrderByDescending(s => Dot(s.Down, Vector("-Z"))).First();
+        }
+
+        /// <summary>The side that looks at the nearest of these boards. A component whose pins go through its board is in it, so the middles count.</summary>
+        static HeatFace Nearest(IEnumerable<Place> boards, Place place, List<HeatFace> sides)
+        {
+            HeatFace best = null;
+            double[] rank = null;
+            foreach (Place board in boards)
+            {
+                double[] low, high;
+                LocalBox(place, board, out low, out high);
+                float[] from = place.Shape.Low, to = place.Shape.High;
+                int axis = Enumerable.Range(0, 3).OrderBy(k => high[k] - low[k]).First(), u = (axis + 1) % 3, v = (axis + 2) % 3;
+                double cover = Share(from[u], to[u], low[u], high[u]) * Share(from[v], to[v], low[v], high[v]);
+                if (cover < 0.2)
+                    continue;
+                bool below = low[axis] + high[axis] < from[axis] + to[axis];
+                double gap = Math.Max(0, below ? from[axis] - high[axis] : low[axis] - to[axis]);
+                var score = new[] { -Math.Round(gap, 1), cover };
+                if (rank != null && !Better(score, rank))
+                    continue;
+                rank = score;
+                best = sides[2 * axis + (below ? 0 : 1)];
+                best.On = board;
+                best.Gap = gap;
+            }
+            return best;
         }
 
         static bool Better(double[] a, double[] b)

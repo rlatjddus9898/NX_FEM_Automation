@@ -1,9 +1,10 @@
 """Stand-in for run_journal.exe. The real 3.7 journal controls the batch. Only NX itself is simulated.
 
 A test PRT is JSON: {"solid": bool, "children": [file names], "suppressed": "a.prt|b.prt", "fail": bool,
-"wait": bool}. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys. The coupling, contact and heat journals run
+"wait": bool, "down": bool (an additional NX dies at this part)}. MOCK_SEATS is the number of licenses. The FEM and AFM journals are compiled against NxShim.cs, which lists its own keys. The coupling, contact and heat journals run
 with mockcoupling.py, the list of the components with mockcad.py.
 """
+import atexit
 import importlib.util
 import json
 import os
@@ -17,6 +18,23 @@ from types import SimpleNamespace as NS
 sys.dont_write_bytecode = True
 if os.environ.get('MOCK_CRASH'):
     sys.exit('license error')
+if os.environ.get('MOCK_SEATS'):
+    seats = Path(os.environ['XDG_DATA_HOME'])/'seats'
+    seats.mkdir(parents=True, exist_ok=True)
+    for number in range(int(os.environ['MOCK_SEATS'])):
+        seat = seats/str(number)
+        try:
+            # A lost NX gives its seat back.
+            if seat.exists() and not Path('/proc', seat.read_text() or '0').exists():
+                seat.unlink()
+            os.close(os.open(seat, os.O_CREAT | os.O_EXCL))
+        except OSError:
+            continue
+        seat.write_text(str(os.getpid()))
+        atexit.register(seat.unlink)
+        break
+    else:
+        sys.exit('no license left')
 if not sys.argv[1].endswith('.py'):
     source, shim = Path(sys.argv[1]), os.environ['MOCK_SHIM']
     refs = ['-r:%s/%s.dll' % (os.environ['NET48_REF'], n) for n in ('mscorlib', 'System')]
@@ -57,6 +75,8 @@ def process(job, report, state, session, uf, model):
     if part.get('fail'):
         raise RuntimeError('simulated NX error')
     time.sleep(float(os.environ.get('MOCK_DELAY', 0)))
+    if part.get('down') and 'NXID_' in os.environ['NX_IDEALIZE_JOB']:
+        os._exit(3)
     if part.get('wait'):
         while True:
             journal.pulse(report, 'waiting', force=True)

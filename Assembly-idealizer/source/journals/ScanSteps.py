@@ -6,7 +6,7 @@ nx_create_couplings.py loads this file through its setting scan_path. The scan t
 import collections
 import os
 
-from SimCommon import load_journal, scan_brief, scan_stage
+from SimCommon import load_journal, scan_boards, scan_brief, scan_fems, scan_stage
 
 module = load_journal(os.path.dirname(os.path.abspath(__file__)), 'nx_boltscan')
 
@@ -70,9 +70,10 @@ def compare(first, second, *rest):
 
 
 def start_contacts(text):
-    def begin(*args):
-        contacts[0] = text
-        scan_stage[0](text)
+    def begin(parts, *rest):
+        meshed = sum(part.get('category') == 'structure' for part in parts)
+        contacts[0] = text + (' (FEM 있는 부품 %d개)' % meshed if meshed else '')
+        scan_stage[0](contacts[0])
     return begin
 
 
@@ -215,21 +216,46 @@ def flat_segments(lines, point, u, v):
     return segments
 
 
-def only_parts_with_fem():
-    """A contact only becomes a coupling between two parts with a FEM, so the other ones are not worked out. Connectors have
-    hundreds of pins. Faces that lie a little apart are kept for the list, if their parts do not touch."""
-    everything, near, touching = [False], [False], {}
-    contacts, close, patch, cylinders, side = (module.design_contacts, module.near_contacts, module.contact_patch, module.cylinder_faces,
-                                               module.part_side)
+def board_names(parts):
+    """The scan's names of the circuit boards. 성연's rule: two boards never get a coupling with each other."""
+    return set(part['name'] for part in parts if part.get('component') is not None
+               and module.part_key(module.get_attr(part['component'], 'Prototype')) in scan_boards)
 
-    def left_out(part):
-        return part.get('category') != 'structure' and not everything[0]
+
+def parts_with_fem():
+    """The program knows for which parts it made a FEM. The scan can only guess it from the SIM. There a connector inside the PRT
+    of its board counts as a piece of the FEM of the board, and when most FEMs do not match a part, every part counts."""
+    mapped, assign = module.map_fem_to_design, module.assign_units
+
+    def map_fem_to_design(session, part, assembly_part, config, log):
+        found = mapped(session, part, assembly_part, config, log)
+        keys, ancestry = module.design_keys_of(assembly_part)
+        meshed = dict((key, [scan_fems[key]]) for key in keys if key in scan_fems)
+        if meshed:
+            found.update(status='적용', keys=set(meshed), fem_of=meshed, ancestry=ancestry)
+        return found
+
+    def assign_units(entries, fem_map):
+        count = assign(entries, fem_map)
+        for item in entries if scan_fems.keys() & fem_map['keys'] else ():
+            if module.part_key(module.get_attr(item['component'], 'Prototype')) not in fem_map['keys']:
+                item.update(unit_key=None, unit_tag=None, unit_via='')
+        return count
+    module.map_fem_to_design, module.assign_units = map_fem_to_design, assign_units
+
+
+def contacts_between_fems():
+    """A contact only becomes a coupling between two parts with a FEM, so the scan gets no other parts here. Those only matter for
+    the bolts. Faces that lie a little apart are kept for the list, if their parts do not touch."""
+    near, touching, boards = [False], {}, set()
+    contacts, close, patch, side = module.design_contacts, module.near_contacts, module.contact_patch, module.part_side
 
     def design_contacts(parts, config):
-        # The faces of a TEC are bonded to whatever is nearest, so there every part counts.
-        everything[0] = any(module.is_tec(part, config) for part in parts)
+        parts = [part for part in parts if part['category'] == 'structure']
         near[0] = False
         touching.clear()
+        boards.clear()
+        boards.update(board_names(parts))
         found = contacts(parts, config)
         config['_near_contacts'] = [p for p in config.get('_near_contacts') or [] if not filled(p, parts) and not side_by_side(p)]
         return found
@@ -248,9 +274,6 @@ def only_parts_with_fem():
         finally:
             near[0] = False
 
-    def cylinder_faces(part, config):
-        return [] if left_out(part) else cylinders(part, config)
-
     def part_side(part, point, normal):
         found = side(part, point, normal)
         if found or not near[0]:
@@ -260,7 +283,7 @@ def only_parts_with_fem():
 
     def contact_patch(first, second, mine, theirs, *rest):
         pair = frozenset((first['name'], second['name']))
-        if left_out(first) or left_out(second) or near[0] and (pair in touching or 'structure' != first['category'] or 'structure' != second['category']):
+        if near[0] and pair in touching or pair <= boards:
             return None
         compare(first, second)
         found = patch(first, second, mine, theirs, *rest)
@@ -278,8 +301,7 @@ def only_parts_with_fem():
         found['thickness'] = [depth and depth + gap / 2 for depth in found['thickness']]
         return found
     module.design_contacts, module.near_contacts, module.contact_patch = design_contacts, near_contacts, contact_patch
-    module.cylinder_faces, module.part_side = cylinder_faces, part_side
-    module.patch_rows, module.flat_segments = patch_rows, flat_segments
+    module.part_side, module.patch_rows, module.flat_segments = part_side, patch_rows, flat_segments
 
 
 def filled(patch, parts):
@@ -287,7 +309,7 @@ def filled(patch, parts):
     point, n = module.patch_center(patch), patch['normal']
     for part in parts:
         box = part.get('box')
-        if part['category'] != 'structure' or part['name'] in (patch['first'], patch['second']) or not box:
+        if part['name'] in (patch['first'], patch['second']) or not box:
             continue
         if all(box[k] <= point[k] <= box[k + 3] for k in range(3)):
             inside = module.inside_part(part, point)
@@ -329,6 +351,11 @@ def same_for_same_parts():
         parts = dict((item['name'], (item.get('base_name') or item['name']).split('#')[0]) for item in entries)
         count = collections.Counter(parts.values())
         repeated = set(name for name, part in parts.items() if count[part] > 1)
+        # A bolt through two boards holds both, but the heat goes through the spacer between them.
+        boards = board_names(entries)
+        for key, joint in list(joints.items()):
+            if ends(joint, 'primary', 'secondary') <= boards:
+                del joints[key]
         others = [item for item in entries if item.get('category') != 'bolt']
 
         def kind(pair):
@@ -365,8 +392,9 @@ announce('probe_axes', '볼트 축 맞추기')
 count_methods()
 wrap('detect_joints', judge)
 wrap('cached_hole_walls', hole)
-if all(hasattr(module, name) for name in ('call', 'sample_edge', 'ray_inside', 'near_contacts', 'cylinder_faces')):
-    only_parts_with_fem()
+if all(hasattr(module, name) for name in ('call', 'sample_edge', 'ray_inside', 'near_contacts', 'assign_units')):
+    parts_with_fem()
+    contacts_between_fems()
     read_once()
 else:
     wrap('contact_patch', compare)

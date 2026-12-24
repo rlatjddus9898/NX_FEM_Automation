@@ -353,25 +353,33 @@ namespace AssyIdealizer
                 ShowSteps();
             }
             string time = clock.Tell(p);
-            now.Text = coupling ? "열 커플링  " + p.stage : p.overall + "  " + p.file;
+            now.Text = coupling ? "열 커플링  " + p.stage : p.overall + "  " + (p.Active != null && p.Active.Count > 1 ? "부품 " + p.Active.Count + "개 동시에" : p.file);
             detail.Text = (coupling ? couplingStep + 1 + "단계 / " + begun.Length + "단계  " + StepBars.CouplingSteps[couplingStep] : p.stage) + "   |   " + time;
             bool meshing = StepBars.StepOf(p.overall) == 1;
-            string stem = Path.GetFileNameWithoutExtension(p.file ?? "");
-            if (meshing)
-                stem = Engine.PartStem(p.file ?? "");
-            ListViewItem row;
-            if (p.overall == "배치 읽기" || (idealized && !meshing) || !rows.TryGetValue(stem + ".prt", out row) || made.Contains(stem + ".prt") || skipped.Contains(stem + ".prt") || row.ForeColor == Trouble)
+            if (p.overall == "배치 읽기" || (idealized && !meshing))
                 return;
-            foreach (ListViewItem other in rows.Values.Where(r => r != row && r.ForeColor == Color.Black))
+            var work = new Dictionary<ListViewItem, string>();
+            foreach (var part in p.Active ?? new Dictionary<string, string> { { p.file ?? "", meshing ? p.stage : "이상화 중" } })
+            {
+                string name = (meshing ? Engine.PartStem(part.Key) : Path.GetFileNameWithoutExtension(part.Key)) + ".prt";
+                ListViewItem found;
+                if (rows.TryGetValue(name, out found) && !made.Contains(name) && !skipped.Contains(name) && found.ForeColor != Trouble)
+                    work[found] = part.Value;
+            }
+            if (work.Count == 0)
+                return;
+            foreach (ListViewItem other in rows.Values.Where(r => !work.ContainsKey(r) && r.ForeColor == Color.Black))
             {
                 other.ForeColor = Muted;
                 if (other.SubItems[1].Text == "이상화 중")
                     other.SubItems[1].Text = "이상화함";
             }
-            string text = meshing ? p.stage : "이상화 중";
-            if (row.SubItems[1].Text != text)
-                row.SubItems[1].Text = text;
-            row.ForeColor = Color.Black;
+            foreach (var row in work)
+            {
+                if (row.Key.SubItems[1].Text != row.Value)
+                    row.Key.SubItems[1].Text = row.Value;
+                row.Key.ForeColor = Color.Black;
+            }
         }
 
         public void Finish(Engine engine, string error, string text, bool problem)

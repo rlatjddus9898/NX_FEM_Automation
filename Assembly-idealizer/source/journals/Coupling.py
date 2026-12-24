@@ -115,11 +115,13 @@ def coated(module, occurrence, labels, told):
     return Coated(occurrence, elements), ''
 
 
-def watch(module):
+def watch(module, fems, boards):
     """Records what the journal creates. Its own functions do the work."""
     members, made, broken, bonds, renamed = {}, {}, {}, set(), {}
     names, seen, left = {}, [], set()
     SimCommon.scan_stage[0], SimCommon.scan_brief[0] = stage, job.brief
+    SimCommon.scan_fems.update(fems)
+    SimCommon.scan_boards.update(boards)
 
     def follow(log):
         """The journal logs every pair before it picks the elements."""
@@ -379,7 +381,7 @@ def main():
     os.environ['NX_THERMAL_LOG_DIR'] = HERE
     os.environ.pop('NX_THERMAL_INFORMATION', None)  # The log file is only written in the summary mode.
     module = load_journal(HERE)
-    made, broken, renamed = watch(module)
+    made, broken, renamed = watch(module, dict((part.lower(), fem) for part, fem in paths['fems'].items()), [part.lower() for part in paths['boards']])
     module.main()
     stage('결과 정리')
     results(module, made, broken, renamed, set(name.casefold() for name in paths['skipped']))

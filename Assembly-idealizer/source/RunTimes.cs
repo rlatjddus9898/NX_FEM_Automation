@@ -28,7 +28,8 @@ namespace AssyIdealizer
         int starts;
         bool waiting;
         DateTime? last;
-        string step = "", stage = "", part = "";
+        string step = "";
+        string[] stages = new string[0], parts = new string[0];
 
         /// <summary>NX is about to start. The time until its first own message counts as starting.</summary>
         public void Start()
@@ -39,6 +40,13 @@ namespace AssyIdealizer
                 starts++;
                 waiting = true;
             }
+        }
+
+        /// <summary>Further NX that started beside the first.</summary>
+        public void More(int count)
+        {
+            lock (gate)
+                starts += Math.Max(0, count);
         }
 
         /// <summary>NX has ended. What the program itself does between two starts is not listed.</summary>
@@ -69,8 +77,10 @@ namespace AssyIdealizer
                     Add();
                 step = overall == "배치 읽기" ? Order[0] : overall == "AFM 조립" || overall == "AFM 확인" ? overall : overall.StartsWith("AFM 배치 읽기") ? Order[5]
                      : overall.StartsWith("열 커플링") ? Order[6] : overall.StartsWith("FEM ") ? Order[2] : Order[1];
-                stage = step == Order[6] ? StepBars.CouplingSteps[StepBars.CouplingStep(text)] : step == Order[2] ? Regex.Replace(text, " · .*$", "") : "";
-                part = step == Order[1] || step == Order[2] ? p.file ?? "" : "";
+                Func<string, string> brief = s => Regex.Replace(s, " · .*$", "");
+                bool both = step == Order[1] || step == Order[2];
+                stages = step == Order[6] ? new[] { StepBars.CouplingSteps[StepBars.CouplingStep(text)] } : step != Order[2] ? new string[0] : p.Active != null ? p.Active.Values.Select(brief).ToArray() : new[] { brief(text) };
+                parts = !both ? new string[0] : p.Active != null ? p.Active.Keys.ToArray() : new[] { p.file ?? "" };
             }
         }
 
@@ -90,8 +100,11 @@ namespace AssyIdealizer
             if (!rows.TryGetValue(step, out row))
                 rows[step] = row = new Row();
             row.Seconds += seconds;
-            Add(row.Stages, stage, seconds);
-            Add(row.Parts, part, seconds);
+            // Several NX share the time of a step, but every part takes its own.
+            foreach (string stage in stages)
+                Add(row.Stages, stage, seconds / stages.Length);
+            foreach (string part in parts)
+                Add(row.Parts, part, seconds);
         }
 
         static void Add(Dictionary<string, double> to, string name, double seconds)

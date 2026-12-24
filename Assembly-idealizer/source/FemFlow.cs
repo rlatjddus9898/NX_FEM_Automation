@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -136,7 +137,10 @@ namespace AssyIdealizer
                         File.Move(staged[index] + kind, FreshView(target + kind));
                 double size = Double.Parse(c[2], CultureInfo.InvariantCulture);
                 part.FemInfo = "TET " + size.ToString("0.##") + " mm, 요소 " + Int32.Parse(c[3]).ToString("N0") + "개" + (c[5] == "" ? "" : ", " + c[5]);
-            }, (index, c) => TellFem(parts[index], staged[index] + ".view", c));
+            }, (index, c) => TellFem(parts[index], staged[index] + ".view", c), settings.Workers, index => {
+                foreach (string kind in new[] { "", ".view", ".shells" })
+                    File.Delete(staged[index] + kind);
+            });
         }
 
         // The 3D view of the program reads this folder, also long after the run.
@@ -152,14 +156,16 @@ namespace AssyIdealizer
         /// <summary>
         /// Runs PartFem.cs over all jobs in one NX process. If NX goes down, the part it was working on is
         /// reported as failed and a new process continues with the rest.
+        /// With several workers, that many NX go through the jobs first. What they could not do is left for the one NX, so the
+        /// result is the same as without them. clean removes what a failed try has left.
         /// </summary>
-        void RunBatch(string action, string title, string runner, string[] setup, string[] jobs, Action<int, string[]> finished, Action<int, string[]> live = null)
+        void RunBatch(string action, string title, string runner, string[] setup, string[] jobs, Action<int, string[]> finished, Action<int, string[]> live = null, int workers = 1, Action<int> clean = null)
         {
             File.WriteAllLines(At(action + ".ini"), setup.Take(1).Concat(setup.Skip(1).Distinct(Names)), Utf);
             File.WriteAllLines(At(action + ".list"), jobs, Utf);
             string journal = At("PartFem_" + action + ".cs"), results = At(action + ".tsv"), current = At(action + ".current");
             string code = Encoding.UTF8.GetString(Resource("PartFem.cs")).Replace("__RUN_DIRECTORY__", WorkDir).Replace("__ACTION__", action);
-            File.WriteAllText(journal, code, new UTF8Encoding(true));
+            File.WriteAllText(journal, code.Replace("__WORKER__", ""), new UTF8Encoding(true));
             var done = new HashSet<int>();
             var told = new HashSet<int>();
             Action<string> tell = line => {
@@ -168,6 +174,15 @@ namespace AssyIdealizer
                 if (live != null && c.Length == 6 && Int32.TryParse(c[0], out index) && told.Add(index))
                     live(index, c);
             };
+            workers = Math.Min(Math.Min(workers, Settings.MostWorkers), jobs.Length);
+            Crew crew = null;
+            var failed = new HashSet<int>();
+            if (workers > 1)
+            {
+                crew = RunCrew(action, title, runner, code, jobs, workers, tell, (index, c) => { done.Add(index); finished(index, c); }, clean);
+                // The one NX skips what is in its results.
+                File.WriteAllLines(results, done.OrderBy(i => i).Select(i => i + "\tDONE"), Utf);
+            }
             while (done.Count < jobs.Length)
             {
                 CheckStop();
@@ -185,7 +200,11 @@ namespace AssyIdealizer
                     string[] c = line.Split('\t');
                     tell(line);
                     if (done.Add(Int32.Parse(c[0])))
+                    {
+                        if (c[1] == "FAIL")
+                            failed.Add(Int32.Parse(c[0]));
                         finished(Int32.Parse(c[0]), c);
+                    }
                 }
                 CheckStop();
                 if (File.Exists(At(action + ".error")))
@@ -195,11 +214,137 @@ namespace AssyIdealizer
                     string row = active + "\tFAIL\t0\t0\t0\t작업 중 NX가 종료되었습니다.";
                     File.AppendAllText(results, row + Environment.NewLine, Utf);
                     tell(row);
+                    failed.Add(active);
                     finished(active, row.Split('\t'));
                 }
                 if (done.Count == before)
                     throw new Exception("NX가 " + title + " 저널을 실행하지 못했습니다. CAE 라이선스와 C# 저널 환경을 확인하세요.\n" + output.Trim());
             }
+            if (crew == null)
+                return;
+            // A part that fails in the one NX as well was no fault of the others.
+            var trouble = crew.Trouble.Where(t => !failed.Contains(t.Key)).ToList();
+            TellWorkers(title, crew.Most, crew.Starts, trouble.Count, trouble.Select(t => t.Value).FirstOrDefault(r => r != "") ?? "");
+        }
+
+        /// <summary>What several NX did with one list.</summary>
+        class Crew
+        {
+            /// <summary>NX that worked at the same time, and all that were started.</summary>
+            public int Most, Starts;
+            /// <summary>One entry for each NX that has done nothing: the job it failed with or -1, and the reason.</summary>
+            public readonly List<KeyValuePair<int, string>> Trouble = new List<KeyValuePair<int, string>>();
+        }
+
+        class Worker
+        {
+            public string Name;
+            public Process Nx;
+            public StringBuilder Output;
+            /// <summary>Rows of the processes before this one.</summary>
+            public int Before;
+            public bool Spent;
+        }
+
+        /// <summary>Several NX share the list. A job counts only if it succeeded or was skipped.</summary>
+        Crew RunCrew(string action, string title, string runner, string code, string[] jobs, int count, Action<string> tell, Action<int, string[]> finished, Action<int> clean)
+        {
+            var result = new Crew();
+            var crew = Enumerable.Range(1, count).Select(n => new Worker { Name = action + "_" + n }).ToList();
+            foreach (Worker w in crew)
+                File.WriteAllText(At("PartFem_" + w.Name + ".cs"), code.Replace("__WORKER__", w.Name.Substring(action.Length)), new UTF8Encoding(true));
+            var good = new HashSet<int>();
+            Func<Worker, string[]> live = w => ReadShared(At(w.Name + ".tsv")).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).ToArray(),
+                                   last = w => File.Exists(At(w.Name + ".tsv")) ? File.ReadAllLines(At(w.Name + ".tsv"), Encoding.UTF8) : new string[0];
+            Func<string, bool> success = row => row.Contains("\tOK\t") || row.Contains("\tSKIP\t");
+            Report(new Progress { file = "", stage = "NX 시작", overall = title + " 0/" + jobs.Length });
+            Times.Start();
+            try
+            {
+                while (true)
+                {
+                    bool stopped;
+                    lock (gate)
+                        stopped = stopRequested;
+                    int open = stopped ? 0 : jobs.Length - Directory.GetFiles(WorkDir, action + ".*.claim").Length;
+                    foreach (Worker w in crew.Where(w => w.Nx == null && !w.Spent))
+                        // One that is still starting will take a job, too.
+                        if (open > crew.Count(x => x.Nx != null && !File.Exists(At(x.Name + ".current"))))
+                            Begin(w, runner, result);
+                    var running = crew.Where(w => w.Nx != null).ToList();
+                    if (running.Count == 0)
+                        break;
+                    running[0].Nx.WaitForExit(300);
+                    foreach (Worker w in running)
+                    {
+                        bool ended = w.Nx.HasExited;
+                        if (ended)
+                            w.Nx.WaitForExit(); // The rest of its output.
+                        string[] all = ended ? last(w) : live(w);
+                        // NX writes a line for each finished job, long before it ends itself. Only then the file is closed.
+                        foreach (string row in all.Where(success))
+                        {
+                            string[] c = row.Split('\t');
+                            tell(row);
+                            if (ended && good.Add(Int32.Parse(c[0])))
+                                finished(Int32.Parse(c[0]), c);
+                        }
+                        if (ended)
+                            End(w, all, all.Skip(w.Before).Any(success), all.Any(success) || stopped, result);
+                    }
+                    var active = new Dictionary<string, string>(Names);
+                    foreach (Worker w in crew.Where(w => w.Nx != null))
+                    {
+                        string[] c = ReadShared(At(w.Name + ".stage")).Split('\t');
+                        if (c.Length == 4)
+                            active[c[2]] = c[3];
+                    }
+                    result.Most = Math.Max(result.Most, active.Count);
+                    int made = crew.Sum(w => live(w).Count(success));
+                    Report(new Progress { overall = title + " " + Math.Min(jobs.Length, made + 1) + "/" + jobs.Length, percentage = (100 * made / jobs.Length).ToString(), Active = active, file = String.Join(", ", active.Keys),
+                                          stage = active.Count == 0 ? "NX 시작" : "NX " + active.Count + "개 동시에 · " + String.Join(", ", active.Values.Select(s => s.Split('·')[0].Trim()).Distinct().Take(3)) });
+                }
+            }
+            finally { Times.Pause(); }
+            CheckStop();
+            for (int i = 0; i < jobs.Length; i++)
+                if (!good.Contains(i) && clean != null)
+                    clean(i);
+            return result;
+        }
+
+        void Begin(Worker w, string runner, Crew crew)
+        {
+            File.Delete(At(w.Name + ".current"));
+            File.Delete(At(w.Name + ".stage"));
+            w.Output = new StringBuilder();
+            try
+            {
+                w.Nx = StartNx(runner, At("PartFem_" + w.Name + ".cs"), w.Output);
+                crew.Starts++;
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                w.Spent = true;
+                crew.Trouble.Add(new KeyValuePair<int, string>(-1, ex.Message));
+            }
+        }
+
+        /// <summary>One NX of the crew has ended. useful: it has done something now. ever: some time, or nobody waits for it.</summary>
+        void End(Worker w, string[] all, bool useful, bool ever, Crew crew)
+        {
+            string error = ReadShared(At(w.Name + ".error")), current = ReadShared(At(w.Name + ".current")), said = w.Output.ToString().Trim().Split('\n').Last().Trim();
+            w.Output.AppendLine("exit " + w.Nx.ExitCode + " " + w.Name);
+            File.AppendAllText(At("nx_runner.log"), w.Output.ToString(), Utf);
+            w.Nx.Dispose();
+            w.Nx = null;
+            w.Spent = error != "" || !useful;
+            // An NX that ran but came too late for a job is no trouble.
+            bool late = error == "" && current == "" && File.Exists(At(w.Name + ".log"));
+            if (w.Spent && !ever && !late)
+                crew.Trouble.Add(new KeyValuePair<int, string>(current == "" ? -1 : Int32.Parse(current),
+                                                               error != "" ? error : all.Length > w.Before ? all.Last().Split('\t').Last() : "NX가 작업 없이 종료됨 " + said));
+            w.Before = all.Length;
         }
 
         Progress BatchProgress(string action, string title)

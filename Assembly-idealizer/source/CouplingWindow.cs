@@ -62,7 +62,7 @@ namespace AssyIdealizer
             list.SelectedIndexChanged += (o, e) => { if (!filling) ShowSelected(); };
             Show(model, plan);
             ClientSize = new Size(1320, 640);
-            Say(model.WhyNoContacts != "" ? model.WhyNoContacts.Replace("\n\n", " ") : "커플링을 고르고 종류와 값을 넣은 뒤 [지정]을 누르세요. 미지정 접촉으로는 열이 전달되지 않습니다.");
+            Say(model.WhyNoContacts != "" ? model.WhyNoContacts.Replace("\n\n", " ") : "커플링을 고르고 종류와 값을 넣은 뒤 [지정]을 누르세요. 미지정 접촉으로는 열이 전달되지 않습니다.\n" + Boards.About(model.BoardNames));
         }
 
         /// <summary>The names of the parts share what the other columns leave.</summary>

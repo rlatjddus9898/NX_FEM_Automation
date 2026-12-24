@@ -15,6 +15,10 @@ import NXOpen.CAE
 
 # Set by Coupling.py for ScanSteps.py: Job.stage and Job.brief.
 scan_stage, scan_brief = [lambda text: None], [lambda text: None]
+# The PRT files that got a FEM, in lower case, and their FEM files.
+scan_fems = {}
+# Those of them that are circuit boards.
+scan_boards = set()
 
 
 class Stopped(BaseException):

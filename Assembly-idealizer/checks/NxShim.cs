@@ -1,5 +1,5 @@
 // NXOpen test double for PartFem.cs and panel's PanelAssembly.vb. No Siemens file is read or written.
-// Parts are the JSON files of mocknx.py. The keys "solids", "units", "crash", "slow" (ms), "storage", "tetmax" and
+// Parts are the JSON files of mocknx.py. The keys "solids", "units", "crash", "crashonce", "slow" (ms), "storage", "tetmax" and
 // "badmate", "lostmaterial", "nocoat" (no surface coat), "boxes" ([x,y,z,dx,dy,dz] per solid), "colors" (per solid), "faces" (colours of the faces of
 // every solid, the first one is the largest), "nocolor" and "at" (12 numbers per child, row by row) describe how the simulated NX behaves on that part.
 using System;
@@ -256,6 +256,11 @@ namespace NXOpen
         {
             var data = Sim.Read(file);
             if (Sim.Get(data, "crash", false)) Environment.Exit(3);
+            if (Sim.Get(data, "crashonce", false) && file.EndsWith("_i.prt") && !File.Exists(file + ".crashed"))
+            {
+                File.WriteAllText(file + ".crashed", "");
+                Environment.Exit(3);
+            }
             System.Threading.Thread.Sleep(Sim.Get(data, "slow", 0));
             var part = new Part { FullPath = file, PartUnits = Sim.Get(data, "units", "mm") == "mm" ? BasePart.Units.Millimeters : BasePart.Units.Inches,
                                   IsModified = file.EndsWith("_i.prt") && Sim.Get(data, "updates", false) };

@@ -20,6 +20,8 @@ using Path = System.IO.Path;
 public class PartFem
 {
     const string Dir = @"__RUN_DIRECTORY__", Act = "__ACTION__";
+    // Several NX may share one list. Each has files of its own and claims a job before it begins. Empty: this NX is alone.
+    const string Worker = "__WORKER__", Me = Act + Worker;
     const string Template = "femspacesysthermalmetric.fem", Solver = "NX SPACE SYSTEMS THERMAL", Analysis = "Thermal";
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
     static Session session;
@@ -42,7 +44,7 @@ public class PartFem
     static string Line(string text) { return (text ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' '); }
     static void Log(string text)
     {
-        File.AppendAllText(At(Act + ".log"), DateTime.Now.ToString("HH:mm:ss", Inv) + "  " + text + Environment.NewLine, Encoding.UTF8);
+        File.AppendAllText(At(Me + ".log"), DateTime.Now.ToString("HH:mm:ss", Inv) + "  " + text + Environment.NewLine, Encoding.UTF8);
     }
     static void CheckStop()
     {
@@ -61,7 +63,7 @@ public class PartFem
         stage = text;
         Log(text);
         // The program reads this file while it is written. The next stage updates it again.
-        try { File.WriteAllText(At(Act + ".stage"), position + "\t" + text, Encoding.UTF8); }
+        try { File.WriteAllText(At(Me + ".stage"), position + "\t" + text, Encoding.UTF8); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
     }
@@ -1297,10 +1299,21 @@ public class PartFem
         return new Outcome { Note = UseFemColours(afm) };
     }
 
+    static bool Claim(string id)
+    {
+        if (Worker.Length == 0) return true;
+        try
+        {
+            using (File.Open(At(Act + "." + id + ".claim"), FileMode.CreateNew)) return true;
+        }
+        catch (IOException) { return false; } // Another NX has it.
+    }
+
     static void Run()
     {
         session = Session.GetSession();
         uf = UFSession.GetUFSession();
+        Log("시작"); // The program sees that this NX runs, even if no job is left for it.
         string[] setup = File.ReadAllLines(At(Act + ".ini"), Encoding.UTF8); // element size, then search folders
         double requested = Double.Parse(setup[0], Inv);
         string template = Act == "fem" ? FindTemplate() : "";
@@ -1319,6 +1332,7 @@ public class PartFem
         if (File.Exists(At(Act + ".tsv")))
             foreach (string line in File.ReadAllLines(At(Act + ".tsv"), Encoding.UTF8)) done[line.Split('\t')[0]] = true;
         string[] jobs = File.ReadAllLines(At(Act + ".list"), Encoding.UTF8);
+        bool good = false;
         for (int i = 0; i < jobs.Length; i++)
         {
             string id = i.ToString(Inv);
@@ -1327,8 +1341,9 @@ public class PartFem
             position = id + "\t" + jobs.Length + "\t" + Path.GetFileName(job[0]);
             source = "";
             CheckStop();
+            if (!Claim(id)) continue;
             source = Act == "fem" ? job[3] : "";
-            File.WriteAllText(At(Act + ".current"), id, Encoding.UTF8);
+            File.WriteAllText(At(Me + ".current"), id, Encoding.UTF8);
             string row;
             bool broken = false;
             try
@@ -1351,9 +1366,12 @@ public class PartFem
                 row = "FAIL\t0\t0\t0\t" + Line(stage + " · " + Reason(ex));
                 broken = Broken(ex);
             }
-            File.AppendAllText(At(Act + ".tsv"), id + "\t" + row + Environment.NewLine, Encoding.UTF8);
+            File.AppendAllText(At(Me + ".tsv"), id + "\t" + row + Environment.NewLine, Encoding.UTF8);
             // The program continues the remaining parts in a new NX process.
             if (broken) return;
+            // Without a license an additional NX would fail with every part. The program does this one again.
+            good = good || !row.StartsWith("FAIL", StringComparison.Ordinal);
+            if (Worker.Length > 0 && !good) return;
             try { CloseAll(); }
             catch (NXException ex)
             {
@@ -1371,7 +1389,7 @@ public class PartFem
         catch (Exception ex)
         {
             Log(ex.ToString());
-            File.WriteAllText(At(Act + ".error"), Reason(ex), Encoding.UTF8);
+            File.WriteAllText(At(Me + ".error"), Reason(ex), Encoding.UTF8);
         }
     }
 }

@@ -20,6 +20,8 @@ namespace AssyIdealizer
         public double Step { get; set; }
         /// <summary>Off processes every part, whatever the rules say.</summary>
         public bool Exclude { get; set; }
+        /// <summary>The parts with one of these in the name are circuit boards.</summary>
+        public string BoardWords { get { return Boards.Words; } set { Boards.Words = value ?? ""; } }
         public List<ExcludeRule> ExcludeRules { get; set; }
         /// <summary>CON and VRRAM, new in 1.13.0, are in the rules.</summary>
         public bool ShortNames { get; set; }
@@ -41,6 +43,9 @@ namespace AssyIdealizer
         public string Runner { get; set; }
         /// <summary>Opens the 3D window that shows the FEMs and the couplings during the run.</summary>
         public bool ShowLive { get; set; }
+        /// <summary>How many NX idealize and mesh at the same time.</summary>
+        public int Workers { get; set; }
+        public const int MostWorkers = 8; // as in NX_Assy_37.py
 
         public Settings()
         {
@@ -51,6 +56,7 @@ namespace AssyIdealizer
             MakeAfm = true;
             MakeCoupling = true;
             ShowLive = true;
+            Workers = MostWorkers;
             Exclude = true;
             ExcludeRules = ExcludeRule.Defaults();
             Runner = "";
@@ -120,6 +126,8 @@ namespace AssyIdealizer
         public string stage { get; set; }
         public string overall { get; set; }
         public string percentage { get; set; }
+        /// <summary>With several NX: every part in work and its stage.</summary>
+        public Dictionary<string, string> Active;
     }
 
     public class Reply
@@ -249,7 +257,8 @@ namespace AssyIdealizer
                 { "hole_mm", settings.Hole }, { "blend_mm", settings.Blend },
                 { "engraving_mm", settings.Engraving }, { "engraving_mode", "recessed" }, { "step_mm", settings.Step },
                 { "exclude_text", settings.ExcludeText() },
-                { "promote", true }, { "preview", false }, { "workers", 1 }
+                { "promote", true }, { "preview", false }, { "workers", Math.Max(1, Math.Min(Settings.MostWorkers, settings.Workers)) },
+                { "runner", Path.GetFullPath(settings.Runner) }, { "journal", journal }
             };
             File.WriteAllText(JobFile, new JavaScriptSerializer().Serialize(request), Utf);
             top = Path.GetFileName(input);
@@ -258,6 +267,7 @@ namespace AssyIdealizer
             if (Live != null || settings.Hole > 0)
                 ReadCad(input, settings);
             string output = Launch(settings.Runner, starter, ReadProgress);
+            ReadPool();
 
             string reply = JobFile + ".result.json";
             if (!File.Exists(reply))
@@ -344,7 +354,25 @@ namespace AssyIdealizer
             }
         }
 
-        string Launch(string runner, string journal, Func<Progress> read)
+        /// <summary>How many NX worked at the same time, in one line that the user can type off.</summary>
+        public string WorkerInfo = "";
+
+        void ReadPool()
+        {
+            File.WriteAllText(At("holes.txt"), String.Concat(Directory.GetFiles(WorkDir, "holes.*.part").OrderBy(f => f).Select(f => File.ReadAllText(f, Encoding.UTF8))), Utf);
+            string[] c = ReadShared(At("pool.txt")).Split('\t');
+            if (c.Length >= 3)
+                TellWorkers("이상화", Int32.Parse(c[0]), Int32.Parse(c[1]), Int32.Parse(c[2]), c.Length > 3 ? c[3] : "");
+        }
+
+        void TellWorkers(string title, int most, int started, int lost, string reason)
+        {
+            Times.More(started - 1);
+            WorkerInfo += (WorkerInfo == "" ? "동시에 쓴 NX: " : ", ") + title + " " + most + "개" + (lost == 0 ? "" : " (" + lost + "개는 쓰지 못함" + (reason == "" ? "" : ": " + reason) + ")");
+        }
+
+        /// <summary>Starts NX without waiting for it. The output is complete once the process has ended.</summary>
+        Process StartNx(string runner, string journal, StringBuilder text)
         {
             runner = Path.GetFullPath(runner);
             string bin = Path.GetDirectoryName(runner);
@@ -356,16 +384,22 @@ namespace AssyIdealizer
             info.EnvironmentVariables["PATH"] = bin + Path.PathSeparator + info.EnvironmentVariables["PATH"];
             if (String.IsNullOrEmpty(info.EnvironmentVariables["UGII_BASE_DIR"]))
                 info.EnvironmentVariables["UGII_BASE_DIR"] = Path.GetDirectoryName(bin);
-            var text = new StringBuilder();
             DataReceivedEventHandler collect = (o, e) => { if (e.Data != null) lock (text) text.AppendLine(e.Data); };
-            using (var process = new Process { StartInfo = info })
+            var process = new Process { StartInfo = info };
+            process.OutputDataReceived += collect;
+            process.ErrorDataReceived += collect;
+            process.Start();
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            return process;
+        }
+
+        string Launch(string runner, string journal, Func<Progress> read)
+        {
+            var text = new StringBuilder();
+            Times.Start();
+            using (Process process = StartNx(runner, journal, text))
             {
-                process.OutputDataReceived += collect;
-                process.ErrorDataReceived += collect;
-                Times.Start();
-                process.Start();
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
                 while (!process.WaitForExit(300))
                     Report(read());
                 process.WaitForExit();
@@ -391,7 +425,11 @@ namespace AssyIdealizer
         Progress ReadProgress()
         {
             string text = ReadShared(JobFile + ".progress.json");
-            return text == "" ? null : new JavaScriptSerializer().Deserialize<Progress>(text);
+            Progress p = text == "" ? null : new JavaScriptSerializer().Deserialize<Progress>(text);
+            string[] active = ReadShared(At("pool.active")).Split('\n');
+            if (p != null && active[0] != "")
+                p.Active = active.Distinct(Names).ToDictionary(name => name.Trim(), name => "이상화 중", Names);
+            return p;
         }
 
         // The journals replace these files while we poll them. A missed read is retried.

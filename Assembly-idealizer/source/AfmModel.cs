@@ -122,6 +122,15 @@ namespace AssyIdealizer
             return model;
         }
 
+        /// <summary>By the name of the component or of its PRT.</summary>
+        public static bool IsBoard(Place place)
+        {
+            return place.Mapped && place.Coupling == null && (Boards.Is(Engine.PartStem(place.Fem), place.Shape) || Boards.Is(place.Name, place.Shape));
+        }
+
+        /// <summary>Which parts are boards, for the user.</summary>
+        public IEnumerable<string> BoardNames { get { return Places.Where(IsBoard).Select(p => Engine.PartStem(p.Fem)).Distinct(StringComparer.OrdinalIgnoreCase); } }
+
         /// <summary>Why no kind can be chosen for any contact of this result. Empty if one can.</summary>
         public string WhyNoContacts
         {
@@ -152,6 +161,10 @@ namespace AssyIdealizer
             if (!File.Exists(list))
                 return;
             Couplings.AddRange(Coupling.Read(list));
+            // Results of 1.18.3 and before have such pairs.
+            var boards = new HashSet<string>(BoardNames, StringComparer.OrdinalIgnoreCase);
+            foreach (Coupling coupling in Couplings)
+                coupling.TwoBoards = boards.Contains(coupling.Primary) && boards.Contains(coupling.Secondary);
             foreach (Coupling coupling in Couplings.Where(c => c.Drawn))
             {
                 string file = Path.Combine(views, Afm + "." + coupling.Pair + ".view");
