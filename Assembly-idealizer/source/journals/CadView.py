@@ -2,11 +2,15 @@
 """The components of an assembly and where they are. Nothing is changed or saved.
 
 cad.files has the file of every component. cad.places has one line per component in the format of the 3D view, which
-puts every finished FEM at its place while the AFM does not exist yet.
+puts every finished FEM at its place while the AFM does not exist yet. cad.holes has the holes that another part goes
+through, see PassingHoles.py.
 """
+import importlib.util
 import io
+import json
 import os
 import sys
+import traceback
 
 import NXOpen
 import NXOpen.UF
@@ -14,7 +18,8 @@ import NXOpen.UF
 WORK = __WORK__
 HERE = os.path.join(WORK, 'cad')
 sys.path.insert(0, HERE)
-from SimCommon import Job, line, show  # noqa: E402
+import PassingHoles  # noqa: E402
+from SimCommon import Job, line, show, write  # noqa: E402
 
 job = Job(WORK, 'cad')
 
@@ -66,6 +71,45 @@ def walk(uf, parent, number, lines, files, errors, depth=0):
             walk(uf, child, place, lines, files, errors, depth + 1)
 
 
+def factor(part):
+    return 25.4 if part.PartUnits == NXOpen.BasePart.Units.Inches else 1.
+
+
+def passing_holes(uf, top, limit, excluded):
+    """Only parts that get a FEM count, as Idealize.py sees them: nothing below an excluded or suppressed component."""
+    places, shapes = [], {}
+
+    def look(component, depth=0):
+        for child in component.GetChildren():
+            if child.IsSuppressed or depth > 100:
+                continue
+            try:
+                part = child.Prototype
+                name = os.path.basename(part.FullPath)
+            except (NXOpen.NXException, AttributeError):
+                continue
+            if excluded(name):
+                continue
+            if has_solid(part):
+                job.brief('홀을 지나가는 부품 찾기 · 형상 읽기 %d개' % len(places))
+                try:
+                    m = matrix(uf, child)
+                except Exception:
+                    continue  # Already told by walk.
+                if name not in shapes:
+                    shapes[name] = [PassingHoles.Shape(body, uf.Modl, factor(part), limit) for body in part.Bodies
+                                    if body.IsSolidBody and not getattr(body, 'IsOccurrence', False)]
+                places.append((name, tuple(v*factor(top) if i % 4 == 3 else v for i, v in enumerate(m))))
+            look(child, depth + 1)
+    if has_solid(top):
+        name = os.path.basename(top.FullPath)
+        shapes[name] = [PassingHoles.Shape(body, uf.Modl, factor(top), limit) for body in top.Bodies
+                        if body.IsSolidBody and not getattr(body, 'IsOccurrence', False)]
+        places.append((name, (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0)))
+    look(top.ComponentAssembly.RootComponent)
+    return PassingHoles.find(places, shapes, lambda done, total: job.brief('홀을 지나가는 부품 찾기 %d/%d' % (done, total)))
+
+
 def main():
     path = job.read()['input']
     session, uf = NXOpen.Session.GetSession(), NXOpen.UF.UFSession.GetUFSession()
@@ -89,6 +133,21 @@ def main():
         with io.open(job.at(name + '.tmp'), 'w', encoding='utf-8') as file:
             file.write(''.join('\t'.join('%s' % c for c in cells) + '\n' for cells in rows))
         os.rename(job.at(name + '.tmp'), job.at(name))
+    if root is not None:
+        try:
+            with io.open(os.path.join(WORK, 'job.json'), encoding='utf-8-sig') as file:
+                request = json.load(file)
+            if request['hole_mm'] > 0:
+                spec = importlib.util.spec_from_file_location('Idealize', os.path.join(WORK, 'Idealize.py'))
+                rules = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(rules)
+                words = rules.journal.exclusion_list(request['exclude_text'])
+                holes = passing_holes(uf, top, request['hole_mm'], lambda name: rules.excluded_name(name, words))
+                write(job.at('holes'), json.dumps({name.casefold(): rows for name, rows in holes.items()}, ensure_ascii=False))
+        except Exception as ex:
+            traceback.print_exc()
+            errors.insert(0, line(ex))
+            return '부품이 지나가는 홀을 찾지 못해 모두 메웁니다. ' + errors[0]
     return '%d개 부품의 배치를 읽지 못함. %s' % (len(errors), errors[0]) if errors else ''
 
 

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -99,6 +100,39 @@ def open_afm(session, master, path):
     options.PartLoadOption = NXOpen.LoadOptions.LoadOption.FullyLoad
     show(session, master)  # as in PanelAssembly.vb, before its AFM
     return show(session, path)
+
+
+def coupling_name(pair, primary, secondary):
+    """성연's rule: [TC][001][Primary_2_Secondary]. The primary side always comes first, "_2_" means "to"."""
+    return '[TC][%s][%s_2_%s]' % (re.sub(r'^TC', '', pair), primary, secondary)
+
+
+def of_pair(item, pair):
+    """Whether this coupling belongs to TC001, under its present name or that of an older version."""
+    name = (item.Name or '').upper()
+    return name.startswith('[TC][%s]' % re.sub(r'^TC', '', pair)) or name.startswith('[%s]' % pair)
+
+
+def rename(simulation, item, name):
+    """NX may not keep the name given to the builder. Returns whether the coupling now has it."""
+    def right():
+        return (item.Name or '').casefold() == name.casefold()  # Some versions store capitals.
+
+    def by_builder():
+        builder = simulation.CreateBcBuilderForBc(item)
+        try:
+            builder.BcName = name
+            builder.CommitBc()
+        finally:
+            builder.Destroy()
+    for way in (lambda: item.SetName(name), by_builder):
+        if right():
+            return True
+        try:
+            way()
+        except Exception:
+            traceback.print_exc()
+    return right()
 
 
 def add_solution(sim, afm):

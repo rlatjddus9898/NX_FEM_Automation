@@ -7,6 +7,8 @@ and digits elsewhere are often a size. [con] is a word of its
 own: CON1 and J_CON_2, but not CONVERTER. =NAME is the whole name of one part, with ? for a comma. The assembly itself is
 never skipped for its name.
 
+Holes that another part goes through (cad.holes, see PassingHoles.py) are not filled.
+
 The program adds a line to skip.txt for every part that the user skips during the run. A part that waits is excluded.
 The part in work ends like after a stop, without a result, but the batch goes on.
 """
@@ -15,6 +17,7 @@ import io
 import json
 import os
 import re
+import sys
 
 WORK = __WORK__
 spec = importlib.util.spec_from_file_location('NX_Assy_37', os.path.join(WORK, 'NX_Assy_37.py'))
@@ -86,9 +89,42 @@ def update(self, stage, *rest, **options):
     return plain_update(self, stage, *rest, **options)
 
 
-def process_node(job, report, *rest):
+def passed_holes():
     try:
-        return plain_process(job, report, *rest)
+        with io.open(os.path.join(WORK, 'cad.holes'), encoding='utf-8') as file:
+            return json.load(file)
+    except (OSError, ValueError):
+        return {}
+
+
+# The holes to keep in the part in work, and how many of them the journal would have filled.
+here, spared = [], [0]
+
+
+def plan(rows, *rest, **options):
+    found = plain_plan(rows, *rest, **options)
+    if not here:
+        return found
+    sys.path[:0] = [] if os.path.join(WORK, 'cad') in sys.path else [os.path.join(WORK, 'cad')]
+    from PassingHoles import same_hole
+    faces, count = {f.tag: f for f in rows}, 0
+    for c in found:
+        if c.kind == 'HOLE' and c.eligible:
+            by = next((hole[4] for hole in here for tag in c.tags if same_hole(hole, faces[tag])), None)
+            if by is not None:
+                c.eligible, c.reason = False, '다른 부품이 지나가는 홀 · ' + by
+                count += 1
+    spared[0] = max(spared[0], count)
+    return found
+
+
+def process_node(job, report, *rest):
+    here[:], spared[0] = passed_holes().get(leaf_of(job['input']), []), 0
+    try:
+        status, message, *more = plain_process(job, report, *rest)
+        if spared[0]:
+            message += ' · 부품이 지나가서 남긴 홀 %d개' % spared[0]
+        return (status, message) + tuple(more)
     except PartSkipped:
         # Nothing of this part was saved.
         report.item['after'] = None
@@ -100,6 +136,7 @@ def process_node(job, report, *rest):
 
 journal.excluded_name = excluded_name
 plain_update, journal.RunMonitor.update = journal.RunMonitor.update, update
+plain_plan, journal.plan = journal.plan, plan
 plain_process, journal.process_node = journal.process_node, process_node
 if __name__ == '__main__':
     journal.main()

@@ -67,6 +67,20 @@ def process(job, report, state, session, uf, model):
     staged.write_text(json.dumps(dict(part, idealized=True)), encoding='utf-8')
     journal.publish_pair(str(source), str(staged), report.target, report)
     staged.unlink()
+    if 'holes' in part:
+        # The real plan of the journal decides which holes would be filled.
+        x, y, z, dx, dy, dz = part['boxes'][0]
+        face = lambda tag, kind, height, r, sign, span, edges, box: journal.Surface(tag, 1, kind, (box[0] + r, box[1] + r, height), (0, 0, 1), box, r, sign, span, edges, None)
+        both = [tag for i in range(len(part['holes'])) for tag in (10*i + 11, 10*i + 12)]
+        rows = [face(i + 3, journal.CYL, z, r, -1, journal.TAU, both[2*i:2*i + 2], (a - r, b - r, z, a + r, b + r, z + dz)) for i, (a, b, r) in enumerate(part['holes'])]
+        rows += [face(1, journal.PLANE, z, 0, 1, None, both[::2] + [1], (x, y, z, x + dx, y + dy, z)),
+                 face(2, journal.PLANE, z + dz, 0, 1, None, both[1::2] + [2], (x, y, z + dz, x + dx, y + dy, z + dz)),
+                 face(2000, journal.PLANE, z, 0, 1, None, [1, 2], (x, y, z, x, y + dy, z + dz))._replace(direction=(1, 0, 0))]
+        found = [c for c in journal.plan(rows, job['hole_mm'], 25) if c.kind == 'HOLE']
+        assert len(found) == len(rows) - 3, found
+        for c in found:
+            report.row('처리' if c.eligible else '제외', c.reason, c)
+        return 'ok', 'cleaned', report.target, sum(c.eligible for c in found), 0
     if 'left' in part:
         # What Runner.process of the journal leaves behind for shapes it could not remove.
         for label, size, why in part['left']:

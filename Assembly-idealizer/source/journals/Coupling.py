@@ -22,7 +22,7 @@ WORK = __WORK__
 HERE = os.path.join(WORK, 'coupling')
 sys.path.insert(0, HERE)
 import SimCommon  # noqa: E402
-from SimCommon import Job, line, load_journal, new_sim, open_afm, save, write  # noqa: E402
+from SimCommon import Job, line, load_journal, new_sim, open_afm, save, write, coupling_name, rename  # noqa: E402
 
 job = Job(WORK, 'coupling')
 at, stage = job.at, job.stage
@@ -42,15 +42,12 @@ def tell(*cells):
         file.write('\t'.join([line(c) for c in cells] + ['.']) + '\n')
 
 
-def coupling_name(pair, primary, secondary):
-    """성연's rule: [TC][001][Primary_2_Secondary]. The primary side always comes first, "_2_" means "to"."""
-    return '[TC][%s][%s_2_%s]' % (re.sub(r'^TC', '', pair), primary, secondary)
-
-
 def part_name(elements):
     """The part whose FEM most of the elements belong to: 3_3V_DC-DC-Converter_i.fem is 3_3V_DC-DC-Converter."""
     files = collections.Counter(item['file'] for item in elements)
-    return re.sub(r'_i$', '', files.most_common(1)[0][0]) if files else ''
+    name = files.most_common(1)[0][0] if files else ''
+    # Teamcenter files are read as @DB/item/revision.
+    return re.sub(r'_i$', '', name.split('/')[1] if name.startswith('@DB/') else name)
 
 
 def joint_list():
@@ -63,7 +60,7 @@ def joint_list():
 
 def watch(module):
     """Records what the journal creates. Its own functions do the work."""
-    members, made, broken, bonds = {}, {}, {}, set()
+    members, made, broken, bonds, renamed = {}, {}, {}, set(), {}
     names, seen, left = {}, [], set()
     SimCommon.scan_stage[0], SimCommon.scan_brief[0] = stage, job.brief
 
@@ -143,10 +140,10 @@ def watch(module):
         number = len(made) + len(broken) + 1
         # Here the journal has settled which side is the primary one. The scan may have listed them the other way round.
         sides = [members.get(module.named(g)) or [] for g in (primary, secondary)]
-        ends = [part_name(side) for side in sides]
-        if all(ends):
-            name = coupling_name(pair, *ends)
-            names[pair] = '%s ↔ %s' % tuple(ends)
+        # Without a file name the short name in the group, [TC001]_FPGA, tells the part.
+        ends = [part_name(side) or re.sub(r'^\[[^\]]*\]_', '', module.named(g)) for side, g in zip(sides, (primary, secondary))]
+        name = coupling_name(pair, *ends)
+        names[pair] = '%s ↔ %s' % tuple(ends)
         left.discard(pair)
         stage('커플링 만들기 %d/%d · %s' % (number, max(number, len(names) - len(left - set(broken))), names.get(pair, name)))
         tell('make', pair, '', *ends)
@@ -161,6 +158,8 @@ def watch(module):
             broken[pair] = line(ex)
             tell('failed', pair, broken[pair])
             raise
+        if not rename(simulation, result, name):
+            renamed[pair] = line(getattr(result, 'Name', '') or '이름 없음')
         made[pair] = (name, rest[0], sides, ends, [])
         patch(os.path.join(WORK, 'coupling.%s.live' % pair), made[pair][2])
         tell('made', pair, '', *ends)
@@ -168,7 +167,7 @@ def watch(module):
 
     module.run_bolt_scan, module.collect_elements = run_bolt_scan, collect_elements
     module.create_group, module.create_coupling = create_group, create_coupling
-    return made, broken
+    return made, broken, renamed
 
 
 def read_log(path):
@@ -202,7 +201,7 @@ def patch(path, sides):
             file.write(struct.pack('<ii', color, len(points)//9) + struct.pack('<%df' % len(points), *points))
 
 
-def results(module, made, broken, skipped):
+def results(module, made, broken, renamed, skipped):
     joints = os.path.join(HERE, 'nx_bolt_scan_joints.csv')
     log = os.path.join(HERE, module.LOG_FILENAME)
     if not os.path.isfile(joints):
@@ -228,6 +227,8 @@ def results(module, made, broken, skipped):
             ends = final if all(final) else ends
             state = '미지정' if groups else '생성'
             note = '%s개 / %s개 요소' % tuple(len(side) for side in sides)
+            if pair in renamed:
+                note += ', NX에는 다른 이름으로 저장됨: ' + renamed[pair]
             patch(os.path.join(WORK, 'coupling.%d.view' % len(rows)), sides)
         elif merged.get(pair) in made:
             state, note = '합침', merged[pair] + '에 합침'
@@ -267,13 +268,13 @@ def main():
     os.environ['NX_THERMAL_LOG_DIR'] = HERE
     os.environ.pop('NX_THERMAL_INFORMATION', None)  # The log file is only written in the summary mode.
     module = load_journal(HERE)
-    made, broken = watch(module)
+    made, broken, renamed = watch(module)
     module.main()
     stage('결과 정리')
-    results(module, made, broken, set(name.casefold() for name in paths['skipped']))
+    results(module, made, broken, renamed, set(name.casefold() for name in paths['skipped']))
     stage('SIM 저장')
     save(sim)
-    return note
+    return ', '.join(filter(None, (note, '커플링 %d개의 이름을 NX가 바꿈 (결과 목록 참고)' % len(renamed) if renamed else '')))
 
 
 job.run(main)

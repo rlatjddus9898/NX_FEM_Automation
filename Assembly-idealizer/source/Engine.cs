@@ -246,11 +246,11 @@ namespace AssyIdealizer
                 { "promote", true }, { "preview", false }, { "workers", 1 }
             };
             File.WriteAllText(JobFile, new JavaScriptSerializer().Serialize(request), Utf);
-            if (Live != null)
-                ReadCad(input, settings);
             top = Path.GetFileName(input);
             string starter = At("Idealize.py");
             File.WriteAllText(starter, Encoding.UTF8.GetString(Resource("Idealize.py")).Replace("__WORK__", new JavaScriptSerializer().Serialize(WorkDir)), Utf);
+            if (Live != null || settings.Hole > 0)
+                ReadCad(input, settings);
             string output = Launch(settings.Runner, starter, ReadProgress);
 
             string reply = JobFile + ".result.json";

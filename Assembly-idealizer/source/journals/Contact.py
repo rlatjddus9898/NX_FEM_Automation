@@ -7,6 +7,7 @@ of nx_create_couplings.py, because only the user knows whether a contact is a le
 import io
 import json
 import os
+import re
 import sys
 
 import NXOpen
@@ -15,7 +16,7 @@ import NXOpen.CAE
 WORK = __WORK__
 HERE = os.path.join(WORK, 'contact')
 sys.path.insert(0, HERE)
-from SimCommon import Job, load_journal, open_afm, save, show  # noqa: E402
+from SimCommon import Job, load_journal, open_afm, save, show, of_pair, rename  # noqa: E402
 
 job = Job(WORK, 'contact')
 
@@ -26,7 +27,9 @@ class Log(object):
 
 
 def couplings(sim, name):
-    return [o for o in sim.Simulation.SimulationObjects if (o.Name or '').upper() == name.upper()]
+    """Those of the same pair number, so that one with an older name is replaced too."""
+    pair = 'TC' + re.match(r'\[TC\]?\[?(\d+)\]', name).group(1)
+    return [o for o in sim.Simulation.SimulationObjects if of_pair(o, pair)]
 
 
 # NX names every type of the Thermal Coupling dialog with a descriptor. Only "Contact Thermal Coupling" is known from a recording,
@@ -114,14 +117,14 @@ def main():
         notes = set()
         kind = dict(config, bc_type_descriptor=perfect) if contact['perfect'] else config
         try:
-            cc.create_coupling(sim, sim.Simulation, name, groups[0], groups[1], contact['value'], kind, Log(), notes, contact['text'])
+            made = cc.create_coupling(sim, sim.Simulation, name, groups[0], groups[1], contact['value'], kind, Log(), notes, contact['text'])
         except RuntimeError as error:
             raise RuntimeError(' '.join(str(error).split()))  # The window shows one line.
         # The function only notes it when NX does not take the value.
         if not contact['perfect'] and not any(note.startswith('값 설정: ') for note in notes):
             raise RuntimeError('NX에 W/K 값을 넣지 못했습니다. %s (%s)' % (name, ', '.join(sorted(notes))))
-        if not couplings(sim, name):
-            raise RuntimeError('SIM에서 만든 커플링을 찾지 못했습니다. ' + name)
+        if not rename(sim.Simulation, made, name):
+            raise RuntimeError('NX가 커플링 이름을 바꾸지 않습니다. %s 대신 %s' % (name, made.Name))
     if refused:
         with io.open(os.path.join(WORK, 'contact.refused'), 'w', encoding='utf-8') as file:
             file.write('\n'.join(refused))

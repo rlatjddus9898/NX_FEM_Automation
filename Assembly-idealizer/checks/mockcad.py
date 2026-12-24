@@ -34,6 +34,37 @@ class Component:
         return [] if self.part is None else children(self.part, self.at)
 
 
+class Body:
+    """The boxes of a part with "holes" [x, y, radius] through the first one and "posts" [x, y, z, radius, height]."""
+    IsSolidBody = True
+
+    def __init__(self, data):
+        self.faces, self.edges = {}, []
+        point = lambda p: NS(X=p[0], Y=p[1], Z=p[2])
+        for x, y, z, dx, dy, dz in data.get('boxes', []):
+            low, high = (x, y, z), (x + dx, y + dy, z + dz)
+            for k in range(3):
+                for end in (low, high):
+                    box = [low[i] if i != k else end[k] for i in range(3)] + [high[i] if i != k else end[k] for i in range(3)]
+                    self.faces[next(tags)] = (22, end, [float(i == k) for i in range(3)], box, 0., 0., 1)
+                a, b = [i for i in range(3) if i != k]
+                for u in (low, high):
+                    for v in (low, high):
+                        ends = [[0]*3, [0]*3]
+                        for e, w in zip(ends, (low, high)):
+                            e[k], e[a], e[b] = w[k], u[a], v[b]
+                        self.edges.append(NS(SolidEdgeType='Linear', GetVertices=lambda ends=ends: [point(e) for e in ends]))
+        bored = data.get('boxes', [[0]*6])[0]
+        rounds = [(x, y, bored[2], r, bored[5], -1) for x, y, r in data.get('holes', [])] + [(*p, 1) for p in data.get('posts', [])]
+        for x, y, z, r, h, sign in rounds:
+            self.faces[next(tags)] = (16, (x, y, z), (0, 0, 1), [x - r, y - r, z, x + r, y + r, z + h], r, 0., sign)
+        geometry.update(self.faces)
+
+    def GetFaces(self): return [NS(Tag=t) for t in self.faces]
+    def GetEdges(self): return self.edges
+
+
+geometry = {}
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
 
 
@@ -53,7 +84,7 @@ def open_part(path):
     if path not in opened:
         data = json.loads(Path(path).read_text(encoding='utf-8'))
         part = NS(FullPath=path, Leaf=Path(path).stem, Tag=next(tags), data=data)
-        part.Bodies = [NS(IsSolidBody=True)] if data.get('solid', True) else []
+        part.PartUnits, part.Bodies = 'mm', [Body(data)] if data.get('solid', True) else []
         part.ComponentAssembly = NS(RootComponent=NS(GetChildren=lambda: children(part, IDENTITY)) if data.get('children') else None)
         opened[path] = part
     return opened[path]
@@ -79,9 +110,10 @@ parts = NS(LoadOptions=NS(SetSearchDirectories=lambda paths, deep: None), OpenBa
 nx = sys.modules['NXOpen'] = types.ModuleType('NXOpen')
 nx.NXException = NXException
 nx.Session = NS(GetSession=lambda: NS(Parts=parts))
-nx.BasePart = NS(Units=NS(Millimeters='mm'))
+nx.BasePart = NS(Units=NS(Millimeters='mm', Inches='inch'))
+nx.Edge = NS(EdgeType=NS(Linear='Linear'))
 nx.LoadOptions = NS(LoadMethod=NS(SearchDirectories=1), LoadComponents=NS(All=1), LoadOption=NS(FullyLoad=1))
 nx.CAE = sys.modules['NXOpen.CAE'] = types.ModuleType('NXOpen.CAE')
 nx.UF = sys.modules['NXOpen.UF'] = types.ModuleType('NXOpen.UF')
-nx.UF.UFSession = NS(GetUFSession=lambda: NS(Assem=NS(AskTransformOfOcc=transform)))
+nx.UF.UFSession = NS(GetUFSession=lambda: NS(Assem=NS(AskTransformOfOcc=transform), Modl=NS(AskFaceData=lambda tag: geometry[tag])))
 runpy.run_path(sys.argv[1], run_name='__main__')

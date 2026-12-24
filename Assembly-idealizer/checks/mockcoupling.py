@@ -108,6 +108,19 @@ def points(elements):
     return [[[n.Coordinates.X, n.Coordinates.Y, n.Coordinates.Z] for n in e.GetNodes()] for e in elements]
 
 
+class Coupling(Thing):
+    """MOCK_BC_NAME: NX names a new coupling itself. With 'fixed' it also refuses SetName, with 'locked' every change."""
+    def __init__(self, name, **values):
+        mode = os.environ.get('MOCK_BC_NAME')
+        super().__init__('Thermal Coupling(1)' if mode else name, **values)
+        self.data['name'] = self.Name
+
+    def SetName(self, name):
+        if os.environ.get('MOCK_BC_NAME') in ('fixed', 'locked'):
+            raise RuntimeError('SetName refused')
+        self.Name = self.data['name'] = name
+
+
 class Simulation:
     SimulationObjects = property(lambda self: self.objects)
 
@@ -131,7 +144,7 @@ class Simulation:
             time.sleep(float(os.environ.get('MOCK_DELAY', 0)))
             if os.environ.get('MOCK_BC_FAIL', 'no such name') in name:
                 raise RuntimeError('BC refused')
-            self.objects.append(Thing(name, DescriptorName=descriptor, data=dict(name=name, descriptor=descriptor, value=table.value, text=getattr(table, 'text', ''),
+            self.objects.append(Coupling(name, DescriptorName=descriptor, data=dict(name=name, descriptor=descriptor, value=table.value, text=getattr(table, 'text', ''),
                                                       folder=builder.DestinationFolder and builder.DestinationFolder.Name,
                                                       sides=[points(sides[i].items) for i in (0, 1)])))
             return self.objects[-1]
@@ -140,6 +153,13 @@ class Simulation:
                      DestinationFolder=None, CommitAddBc=commit, Destroy=lambda: None)
         return builder
 
+
+    def CreateBcBuilderForBc(self, item):
+        def commit():
+            if os.environ.get('MOCK_BC_NAME') != 'locked':
+                item.Name = item.data['name'] = builder.BcName
+        builder = NS(CommitBc=commit, Destroy=lambda: None)
+        return builder
 
     def CreateBcBuilderForLoadDescriptor(self, descriptor, name):
         assert descriptor == 'Heat Load'

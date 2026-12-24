@@ -33,7 +33,7 @@ namespace AssyIdealizer
                 Live(new LiveEvent { Kind = kind, Part = part, Text = text, Problem = problem, Shape = shape });
         }
 
-        /// <summary>Lists the files of all components (cad.files) and, for the 3D window, their placements.</summary>
+        /// <summary>Lists the files of all components (cad.files), their placements for the 3D window, and the holes that a part goes through (cad.holes).</summary>
         void ReadCad(string input, Settings settings)
         {
             const string Failed = "부품 배치를 읽지 못해 AFM을 만들 때까지 FEM을 하나씩 표시합니다. ";
@@ -41,7 +41,8 @@ namespace AssyIdealizer
             {
                 string scripts = At("cad");
                 Directory.CreateDirectory(scripts);
-                File.WriteAllBytes(Path.Combine(scripts, "SimCommon.py"), Resource("SimCommon.py"));
+                foreach (string name in new[] { "SimCommon.py", "PassingHoles.py" })
+                    File.WriteAllBytes(Path.Combine(scripts, name), Resource(name));
                 var json = new JavaScriptSerializer();
                 File.WriteAllText(At("cad.json"), json.Serialize(new { input }), Utf);
                 string journal = At("CadView.py");

@@ -1,5 +1,6 @@
 """Run AssyIdealizer.exe against a simulated NX (Linux + Mono). No NX geometry is edited here."""
 import csv
+import io
 import json
 import os
 from pathlib import Path
@@ -289,6 +290,33 @@ class AssemblyRun(unittest.TestCase):
         self.assertIn('FEM 2개, 배치 7개', run.stdout)
         self.assertEqual({p: p.read_bytes() for p in self.cad.glob('*.prt')}, before)
 
+    def test_holes_with_a_part_in_them_stay(self):
+        # Spacer through it, only a bolt, spacer on top of it, square post, thin pin, spacer in another place of the same board, blind end of a spacer.
+        holes = [[10, 10, 3], [30, 10, 1.7], [50, 10, 3], [10, 30, 3], [30, 30, .6], [50, 30, 3], [70, 10, 3]]
+        self.part('board.prt', boxes=[[0, 0, 0, 80, 40, 2]], holes=holes)
+        self.part('spacer.prt', posts=[[0, 0, 0, 2.9, 10]])
+        self.part('SHCS_M3.prt', posts=[[0, 0, 0, 1.5, 20]])
+        self.part('post.prt', boxes=[[-1.5, -1.5, 0, 3, 3, 10]])
+        self.part('pin.prt', posts=[[0, 0, 0, .3, 10]])
+        # The second board stands on its edge.
+        turned = [1, 0, 0, 200, 0, 0, -1, 0, 0, 1, 0, 0]
+        put = lambda x, y, z: [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z]
+        children = [('board.prt', put(0, 0, 0)), ('board.prt', turned), ('spacer.prt', put(10, 10, -4)), ('SHCS_M3.prt', put(10, 10, -8)), ('SHCS_M3.prt', put(30, 10, -8)),
+                    ('spacer.prt', put(50, 10, 2)), ('post.prt', put(10, 30, -4)), ('pin.prt', put(30, 30, -4)), ('spacer.prt', [1, 0, 0, 250, 0, 0, -1, 5, 0, 1, 0, 30]),
+                    ('spacer.prt', put(70, 10, 1.5))]
+        top = self.part('top.prt', solid=False, children=[c for c, _ in children], at=[m for _, m in children])
+        run = self.run_exe(top)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn('남긴 홀 4개', run.stdout)
+        report, = (self.base/'home').glob('AssyIdealizer/runs/*/reports/board_idealized.csv')
+        rows = [r for r in csv.reader(io.StringIO(report.read_text(encoding='utf-8-sig'))) if len(r) > 5 and r[1].startswith('홀')]
+        self.assertEqual({tuple(float(v) for v in r[3:5]): r[9].split(' · ')[-1] for r in rows if r[0] == '제외'},
+                         {(10, 10): 'spacer.prt', (10, 30): 'post.prt', (50, 30): 'spacer.prt', (70, 10): 'spacer.prt'})
+        self.assertEqual(sum(r[0] == '처리' for r in rows), 3)
+        # Without the places every hole is filled as before.
+        run = self.run_exe(top, MOCK_CAD_CRASH='1')
+        self.assertNotIn('남긴 홀', run.stdout)
+
     def test_bad_parts_do_not_stop_fem_or_afm(self):
         parts = dict(good={}, inch=dict(units='inch'), crash=dict(crash=True), storage=dict(storage=True),
                      fine=dict(tetmax=10), loose=dict(solids=2, badmate=True))
@@ -564,6 +592,11 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual([c['descriptor'] for c in sim['couplings']], ['Ideal Perfect 1'], run.stderr)
         run, sim, rows = self.contacts('plate|board::Thermal pad')
         self.assertEqual([c['descriptor'] for c in sim['couplings']], ['Perfect Contact'], run.stderr)
+        # A coupling with the name of an older version is replaced, and NX does not decide the name.
+        old = dict(sim['couplings'][0], name='[TC001]_plate_board_1.3WK')
+        (out/'top_i_sim1.sim').write_text(json.dumps(dict(sim, couplings=[old])), encoding='utf-8')
+        run, sim, rows = self.contacts('plate|board::직접 입력::total=5', MOCK_BC_NAME='fixed')
+        self.assertEqual([c['name'] for c in sim['couplings']], [name], run.stderr)
         run, sim, rows = self.contacts('plate|board')
         self.assertEqual((run.returncode, sim['couplings'], rows[0][0], rows[0][5]), (0, [], '미지정', ''), run.stderr)
 
@@ -585,6 +618,18 @@ class AssemblyRun(unittest.TestCase):
         self.assertEqual((width[0], width[1] >= 30), (30, True))
         row = (out/'afm_view'/'top_i.afm.couplings').read_text(encoding='utf-8').split('\t')
         self.assertEqual(row[2:5], [made['name'], converter, board])
+
+    def test_a_coupling_keeps_its_name_when_nx_names_it_itself(self):
+        top, scan = self.stack(), self.scan(self.BOLT, contacts=(self.CONTACT,))
+        name = '[TC][001][plate_2_board]'
+        for mode, wanted in (('free', name), ('fixed', name), ('locked', 'Thermal Coupling(1)')):
+            run = self.run_exe(top, coupling=True, MOCK_SCAN=scan, MOCK_BC_NAME=mode)
+            out = sorted(self.cad.glob('top_idealized_parts*'), key=lambda p: p.stat().st_mtime)[-1]
+            sim = json.loads((out/'top_i_sim1.sim').read_text(encoding='utf-8'))
+            self.assertEqual([c['name'] for c in sim['couplings']], [wanted], run.stdout + run.stderr)
+            self.assertEqual('이름을 NX가 바꿈' in run.stdout, mode == 'locked', run.stdout)
+            rows = (out/'afm_view'/'top_i.afm.couplings').read_text(encoding='utf-8')
+            self.assertEqual('다른 이름으로 저장됨: Thermal Coupling(1)' in rows, mode == 'locked')
 
     def test_every_long_step_of_the_couplings_names_its_parts(self):
         run = self.run_exe(self.stack(), '--live', coupling=True, MOCK_SCAN=self.scan(self.BOLT, contacts=(self.CONTACT,)), MOCK_DELAY='.7')
