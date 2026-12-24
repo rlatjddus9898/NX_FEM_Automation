@@ -286,6 +286,9 @@ namespace AssyIdealizer
             if (settings.ShowLive && settings.MakeFem)
             {
                 var view = live = new LivePage(settings);
+                string top = Path.GetFileName(input);
+                view.CanSkip = part => job.CanSkip && !part.Equals(top, StringComparison.OrdinalIgnoreCase);
+                view.Skip = SkipPart;
                 job.Live = e => Post(() => { if (live == view) view.Receive(e); });
             }
             Replace(live);
@@ -319,6 +322,39 @@ namespace AssyIdealizer
             }
             stop.Enabled = false;
             Say("중지 요청됨. NX가 현재 작업을 마치면 멈추고, 이미 저장된 부품은 남깁니다.", false);
+        }
+
+        void SkipPart(string part)
+        {
+            bool always;
+            using (var dialog = new SkipWindow(part, settings.Exclude))
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK)
+                    return;
+                always = dialog.Always;
+            }
+            try
+            {
+                // The run went on behind the question.
+                if (!running || !engine.Skip(part))
+                {
+                    MessageBox.Show(this, "AFM 조립이 시작되어 건너뛸 수 없습니다. " + part, "부품 건너뛰기", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                live.TakeOut(part);
+                if (!always)
+                    return;
+                ExcludeRule rule = ExcludeRule.Exact(Path.GetFileNameWithoutExtension(part));
+                settings.ExcludeRules = settings.ExcludeRules.Where(r => r.Words != rule.Words).Concat(new[] { rule }).ToList();
+                settings.Save();
+                RefreshState();
+            }
+            catch (Exception ex)
+            {
+                if (!(ex is IOException || ex is UnauthorizedAccessException))
+                    throw;
+                MessageBox.Show(this, "저장하지 못했습니다. " + ex.Message, "부품 건너뛰기", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
 
         void ShowProgress(Progress p)

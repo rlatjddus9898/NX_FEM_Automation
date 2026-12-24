@@ -13,7 +13,7 @@ namespace AssyIdealizer
     {
         static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
         // summary.csv, one row per placement.
-        const int Number = 0, Parent = 1, Display = 4, Reference = 6, Suppressed = 7, SourcePath = 8, State = 9, First = 10, Details = 15;
+        const int Number = 0, Parent = 1, Display = 4, Reference = 6, Suppressed = 7, SourcePath = 8, State = 9, First = 10, Saved = 14, Details = 15, Remark = 16;
         readonly List<string[]> rows = new List<string[]>();
 
         public string FemError = "", Afm = "", AfmInfo = "", AfmError = "", Sim = "", SimInfo = "", SimError = "";
@@ -62,6 +62,7 @@ namespace AssyIdealizer
                 FemError = ex.Message;
                 return;
             }
+            finally { CloseSkips(); }
             if (!settings.MakeAfm || rows.Count == 0)
                 return;
             try
@@ -97,8 +98,13 @@ namespace AssyIdealizer
             var staged = parts.Select((p, i) => At((i + 1).ToString("0000") + "_" + Path.GetFileNameWithoutExtension(p.Output) + "_thermal.fem")).ToList();
             var setup = new[] { settings.ElementSize.ToString("R", CultureInfo.InvariantCulture), Path.GetDirectoryName(parts[0].Output),
                                 Path.GetDirectoryName(input) };
-            RunBatch("fem", "FEM", settings.Runner, setup, parts.Select((p, i) => p.Output + "\t" + staged[i] + "\t" + (settings.MakeAfm && settings.MakeCoupling ? "COAT" : "")).ToArray(), (index, c) => {
+            RunBatch("fem", "FEM", settings.Runner, setup, parts.Select((p, i) => p.Output + "\t" + staged[i] + "\t" + (settings.MakeAfm && settings.MakeCoupling ? "COAT" : "") + "\t" + Path.GetFileName(p.Source)).ToArray(), (index, c) => {
                 PartRow part = parts[index];
+                if (c[1] == "SKIP")
+                {
+                    File.Delete(staged[index]);
+                    return;
+                }
                 if (c[1] != "OK")
                 {
                     part.FemError = c[5];

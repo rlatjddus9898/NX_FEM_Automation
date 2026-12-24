@@ -230,6 +230,7 @@ namespace AssyIdealizer
             File.WriteAllText(JobFile, new JavaScriptSerializer().Serialize(request), Utf);
             if (Live != null)
                 ReadCad(input, settings);
+            top = Path.GetFileName(input);
             string starter = At("Idealize.py");
             File.WriteAllText(starter, Encoding.UTF8.GetString(Resource("Idealize.py")).Replace("__WORK__", new JavaScriptSerializer().Serialize(WorkDir)), Utf);
             string output = Launch(settings.Runner, starter, ReadProgress);
@@ -239,11 +240,16 @@ namespace AssyIdealizer
                 throw new Exception("NX가 결과를 남기지 않고 종료했습니다. NX 라이선스와 Python 저널 환경을 확인하세요.\n" + output.Trim());
             Result = new JavaScriptSerializer().Deserialize<Reply>(File.ReadAllText(reply, Encoding.UTF8));
             ReadParts(input);
+            ApplySkips();
             foreach (PartRow part in Parts)
                 Tell("part", Path.GetFileName(part.Source), part.Saved ? "이상화 완료" : part.Problem ? "FEM 미생성" : part.Status, part.Problem && !part.Saved);
             KeepReports();
             try { FollowUp(input, settings); }
-            finally { KeepReasons(); }
+            finally
+            {
+                CloseSkips();
+                KeepReasons();
+            }
         }
 
         /// <summary>

@@ -1,4 +1,5 @@
 """Run AssyIdealizer.exe against a simulated NX (Linux + Mono). No NX geometry is edited here."""
+import csv
 import json
 import os
 from pathlib import Path
@@ -335,6 +336,53 @@ class AssemblyRun(unittest.TestCase):
         out = self.cad/'top_idealized_parts'
         self.assertEqual((proc.returncode, [p.name for p in out.glob('*.fem')]), (2, ['first_i.fem']), text)
         self.assertIn('중지했습니다', text)
+
+    def test_skip_parts_during_the_run(self):
+        names = ['done', 'work', 'later', 'Mid, 1', 'slow', 'last', 'kept']
+        for name in names:
+            self.part(name + '.prt', wait=name == 'work', slow=3000 if name == 'slow' else 0)
+        top = self.part('top.prt', solid=False, children=[n + '.prt' for n in names + ['done', 'slow', 'kept']])
+        before = {p: p.read_bytes() for p in self.cad.glob('*.prt')}
+        proc = subprocess.Popen(self.command(top, '--no-coupling', '--live'), env=self.env, stdout=subprocess.PIPE, text=True)
+        out = self.cad/'top_idealized_parts'
+
+        def wait(ready):
+            deadline = time.monotonic() + 40
+            while not ready():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.05)
+
+        def skip(*parts):
+            # The window adds these lines.
+            run, = (self.base/'home').glob('AssyIdealizer/runs/*')
+            with open(run/'skip.txt', 'a', encoding='utf-8') as file:
+                file.write(''.join(p + '.prt\n' for p in parts))
+        wait(lambda: self.saved() == {'done_i.prt'})
+        time.sleep(.4)  # Now work.prt is in work. The top assembly itself cannot be skipped.
+        skip('done', 'later', 'WORK', 'top')
+        current = lambda: ''.join(p.read_text(encoding='utf-8-sig') for p in (self.base/'home').glob('AssyIdealizer/runs/*/fem.current'))
+        wait(lambda: current() == '1')
+        self.assertEqual(self.saved(), {n + '_i.prt' for n in ('Mid, 1', 'slow', 'last', 'kept')})
+        skip('Mid, 1', 'slow', 'last')
+        text = proc.communicate(timeout=50)[0]
+        self.assertEqual((proc.returncode, {p.name for p in out.glob('*_i.*')}), (0, {'kept_i.prt', 'kept_i.fem', 'top_i.afm'}), text)
+        self.assertIn('배치 2개', text)
+        self.assertEqual([p.name for p in out.rglob('*.view')], ['kept_i.fem.view'])
+        # The CAD files stay for the couplings, and the originals are as before.
+        self.assertEqual({p.name for p in out.glob('*.prt')}, {n + '.prt' for n in names + ['top']} | {'kept_i.prt'})
+        self.assertEqual({p: p.read_bytes() for p in self.cad.glob('*.prt')}, before)
+        rows = list(csv.reader((out/'summary.csv').read_text(encoding='utf-8-sig').splitlines()))
+        self.assertEqual({r[9] for r in rows[1:]}, {'하위 부품만 처리', '제외', '완료', '중복'})
+        self.assertEqual({(r[4], r[14] != '') for r in rows[1:] if r[9] == '완료'}, {('kept.prt', True)})
+        self.assertEqual({len(r) for r in rows}, {17})
+        places = (out/'afm_view'/'top_i.afm.tsv').read_text(encoding='utf-8-sig')
+        self.assertEqual((places.count('제외'), places.count('FEM 없음')), (8, 0), places)
+
+    def test_a_kept_skip_is_the_whole_name(self):
+        for name in ('box.prt', 'box2.prt', 'a, b.prt'):
+            self.part(name)
+        run = self.run_exe(self.part('top.prt', solid=False, children=['box.prt', 'box2.prt', 'a, b.prt']), '--exclude', '=BOX, =a? b')
+        self.assertEqual(self.saved(), {'box2_i.prt'}, run.stdout + run.stderr)
 
     def test_missing_template_is_reported_once(self):
         next(self.nx.parent.parent.glob('SIMULATION/templates/*')).unlink()

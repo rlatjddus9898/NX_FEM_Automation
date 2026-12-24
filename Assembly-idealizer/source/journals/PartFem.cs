@@ -33,6 +33,10 @@ public class PartFem
         public string Note = "";
     }
 
+    // The user no longer wants the part in work.
+    sealed class Skipped : OperationCanceledException { }
+    static string source = "";
+
     static string At(string name) { return Path.Combine(Dir, name); }
     static void Need(bool ok, string why) { if (!ok) throw new InvalidOperationException(why); }
     static string Line(string text) { return (text ?? "").Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' '); }
@@ -43,6 +47,13 @@ public class PartFem
     static void CheckStop()
     {
         if (File.Exists(At(Act + ".stop"))) throw new OperationCanceledException("작업 중지");
+        if (source == "" || !File.Exists(At("skip.txt"))) return;
+        try
+        {
+            foreach (string name in File.ReadAllLines(At("skip.txt"), Encoding.UTF8))
+                if (name.Equals(source, StringComparison.OrdinalIgnoreCase)) throw new Skipped();
+        }
+        catch (IOException) { } // The program is writing it. The next check reads it.
     }
     static void Stage(string text)
     {
@@ -1268,16 +1279,24 @@ public class PartFem
             if (done.ContainsKey(id)) continue;
             string[] job = jobs[i].Split('\t');
             position = id + "\t" + jobs.Length + "\t" + Path.GetFileName(job[0]);
+            source = "";
             CheckStop();
+            source = Act == "fem" ? job[3] : "";
             File.WriteAllText(At(Act + ".current"), id, Encoding.UTF8);
             string row;
             bool broken = false;
             try
             {
+                CheckStop();
                 Outcome r = Act == "fem" ? Create(job[0], job[1], template, requested, job[2] == "COAT")
                     : Act == "view" ? View(job[0], job[1], job[2])
                     : Assign(job[0], job[1], new[] { Double.Parse(job[2], Inv), Double.Parse(job[3], Inv), Double.Parse(job[4], Inv) });
                 row = "OK\t" + r.Size.ToString("R", Inv) + "\t" + r.Elements + "\t" + r.Solids + "\t" + Line(r.Note);
+            }
+            catch (Skipped)
+            {
+                Log("건너뜀 · " + job[0]);
+                row = "SKIP\t0\t0\t0\t";
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)

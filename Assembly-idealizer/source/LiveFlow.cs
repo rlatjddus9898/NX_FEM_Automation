@@ -77,6 +77,8 @@ namespace AssyIdealizer
             if (Live == null)
                 return;
             string name = Path.GetFileName(part.Source);
+            if (c[1] == "SKIP")
+                return;
             if (c[1] != "OK")
             {
                 Tell("part", name, "FEM 미생성", true);

@@ -17,6 +17,15 @@ namespace AssyIdealizer
         public bool Fastener { get; set; }
         public bool On { get; set; }
 
+        const string Added = "직접 추가", Skipped = "실행 중에 건너뛴 부품. 이름이 똑같을 때만";
+        public bool CanRemove { get { return Note == Added || Note == Skipped; } }
+
+        /// <summary>One part by its whole name. A comma would split the words, see Idealize.py.</summary>
+        public static ExcludeRule Exact(string name)
+        {
+            return new ExcludeRule { Label = name, Words = "=" + name.Replace(',', '?'), Note = Skipped, On = true };
+        }
+
         /// <summary>성연 wants all of these left out by default.</summary>
         public static List<ExcludeRule> Defaults()
         {
@@ -34,7 +43,7 @@ namespace AssyIdealizer
 
         public static IEnumerable<ExcludeRule> Own(string names)
         {
-            return Split(names).Select(w => new ExcludeRule { Label = w, Words = w, Note = "직접 추가", On = true });
+            return Split(names).Select(w => new ExcludeRule { Label = w, Words = w, Note = Added, On = true });
         }
 
         public static IEnumerable<string> Split(string words)
@@ -95,7 +104,7 @@ namespace AssyIdealizer
             name.TextChanged += (o, e) => RefreshState();
             // Enter in the box adds the name instead of closing the window.
             name.Enter += (o, e) => AcceptButton = add;
-            Add(new Label { Text = "파일 이름에 이 글자가 있으면 제외합니다. #은 숫자 한 자리입니다.\n삭제는 직접 추가한 이름만 됩니다. 기본 항목은 체크를 끄세요.",
+            Add(new Label { Text = "파일 이름에 이 글자가 있으면 제외합니다. #은 숫자 한 자리입니다.\n삭제는 직접 추가하거나 건너뛴 이름만 됩니다. 기본 항목은 체크를 끄세요.",
                             Bounds = new Rectangle(16, 336, 488, 40), ForeColor = Muted });
             var ok = Add(new Button { Text = "확인", Bounds = new Rectangle(308, 386, 94, 30), DialogResult = DialogResult.OK });
             CancelButton = Add(new Button { Text = "취소", Bounds = new Rectangle(410, 386, 94, 30), DialogResult = DialogResult.Cancel });
@@ -149,7 +158,7 @@ namespace AssyIdealizer
         void RefreshState()
         {
             add.Enabled = name.Text.Trim() != "";
-            remove.Enabled = list.SelectedItems.Count > 0 && ((ExcludeRule)list.SelectedItems[0].Tag).Note == "직접 추가";
+            remove.Enabled = list.SelectedItems.Count > 0 && ((ExcludeRule)list.SelectedItems[0].Tag).CanRemove;
         }
     }
 }

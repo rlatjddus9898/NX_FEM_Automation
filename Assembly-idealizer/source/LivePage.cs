@@ -34,6 +34,11 @@ namespace AssyIdealizer
         /// <summary>Without placements the FEMs are shown one at a time.</summary>
         bool placed;
         bool finished, idealized, checking;
+        readonly HashSet<string> skipped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        readonly Button skip;
+        /// <summary>Set by the main window.</summary>
+        public Func<string, bool> CanSkip;
+        public Action<string> Skip;
 
         public LivePage(Settings settings)
         {
@@ -55,6 +60,13 @@ namespace AssyIdealizer
             tabs.TabPages[1].ToolTipText = "커플링을 고르면 그 접촉면만 표시합니다. 빨강이 Primary, 파랑이 Secondary입니다.";
             list = AddList(0, Tuple.Create("부품", 160), Tuple.Create("상태", 210));
             list.CheckBoxes = true;
+            skip = new Button { Text = "선택한 부품 건너뛰기", Dock = DockStyle.Bottom, Height = 32, Enabled = false };
+            skip.Click += (o, e) => { if (Skippable) Skip(Chosen); };
+            tabs.TabPages[0].Controls.Add(skip);
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("건너뛰기", null, (o, e) => skip.PerformClick());
+            menu.Opening += (o, e) => e.Cancel = !Skippable;
+            list.ContextMenuStrip = menu;
             list.Items.Add(new ListViewItem(new[] { All, "" }) { Checked = true });
             list.ItemChecked += (o, e) => {
                 if (checking)
@@ -119,8 +131,32 @@ namespace AssyIdealizer
             return row;
         }
 
+        /// <summary>A part that waits, is in work or has a FEM. Not one that is left out anyway.</summary>
+        bool Skippable
+        {
+            get
+            {
+                string part = Chosen;
+                return part != null && !finished && !skipped.Contains(part) && rows[part].SubItems[1].Text != "제외" && CanSkip != null && CanSkip(part);
+            }
+        }
+
+        public void TakeOut(string part)
+        {
+            State(part, "건너뜀", Muted);
+            skipped.Add(part);
+            made.Remove(part);
+            ListViewItem row = Row(part);
+            row.Selected = false;
+            row.Checked = false;
+            ShowPlaces();
+            Titles();
+        }
+
         void State(string part, string text, Color color)
         {
+            if (skipped.Contains(part))
+                return;
             ListViewItem row = Row(part);
             row.SubItems[1].Text = row.ToolTipText = text;
             row.ForeColor = color;
@@ -160,7 +196,7 @@ namespace AssyIdealizer
             if (e.Kind == "fem")
             {
                 State(e.Part, e.Text, Good);
-                if (e.Shape != null)
+                if (e.Shape != null && !skipped.Contains(e.Part))
                     Mesh(e.Part, e.Shape);
             }
             if (e.Kind == "coupling")
@@ -234,6 +270,7 @@ namespace AssyIdealizer
                     view.Selected.Add(place);
                 }
             view.Invalidate();
+            skip.Enabled = Skippable;
         }
 
         void Pick(Place place)
@@ -255,7 +292,7 @@ namespace AssyIdealizer
 
         void Titles()
         {
-            int waiting = rows.Values.Count(r => r.SubItems[1].Text != "제외" && !(idealized && r.SubItems[1].Text == "대기"));
+            int waiting = rows.Values.Count(r => r.SubItems[1].Text != "제외" && r.SubItems[1].Text != "건너뜀" && !(idealized && r.SubItems[1].Text == "대기"));
             tabs.TabPages[0].Text = "부품" + (waiting == 0 ? "" : "  FEM " + made.Count + " / " + waiting);
             if (joints.Items.Count > 0)
                 tabs.TabPages[1].Text = "열 커플링 " + joints.Items.Cast<ListViewItem>().Count(i => ((Coupling)i.Tag).Made) + " / " + joints.Items.Count;
@@ -284,6 +321,8 @@ namespace AssyIdealizer
             if (finished)
                 return;
             bars.ShowProgress(p);
+            if (skip.Enabled != Skippable)
+                skip.Enabled = !skip.Enabled;
             bool coupling = StepBars.StepOf(p.overall) == 3;
             if (coupling)
             {
@@ -305,7 +344,7 @@ namespace AssyIdealizer
             if (meshing && stem.EndsWith("_i", StringComparison.OrdinalIgnoreCase))
                 stem = stem.Substring(0, stem.Length - 2);
             ListViewItem row;
-            if (p.overall == "배치 읽기" || (idealized && !meshing) || !rows.TryGetValue(stem + ".prt", out row) || made.Contains(stem + ".prt") || row.ForeColor == Trouble)
+            if (p.overall == "배치 읽기" || (idealized && !meshing) || !rows.TryGetValue(stem + ".prt", out row) || made.Contains(stem + ".prt") || skipped.Contains(stem + ".prt") || row.ForeColor == Trouble)
                 return;
             foreach (ListViewItem other in rows.Values.Where(r => r != row && r.ForeColor == Color.Black))
             {
