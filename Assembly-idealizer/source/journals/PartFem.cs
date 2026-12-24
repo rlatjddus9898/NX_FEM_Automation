@@ -806,6 +806,86 @@ public class PartFem
         finally { session.DeleteUndoMark(mark, title); }
     }
 
+    // ---- Links and pending updates ----
+    /// NX updates a FEM only while its *_i.prt and the source PRT below that are fully loaded. "" or what is missing.
+    static string LoadLinks(FemPart fem, string ideal)
+    {
+        Stage("_i.prt와 원본 로드 확인");
+        try
+        {
+            Part cad = fem.AssociatedCadPart;
+            if (cad == null)
+            {
+                PartLoadStatus status;
+                BasePart opened = session.Parts.OpenBase(ideal, out status);
+                Loaded(status, ideal);
+                Log("연결된 PRT가 로드되지 않아 따로 엶 · " + (opened == null ? "" : opened.FullPath));
+                cad = fem.AssociatedCadPart;
+                if (cad == null) return "_i.prt가 FEM에 로드되지 않음";
+            }
+            if (!cad.IsFullyLoaded) Loaded(cad.LoadThisPartFully(), ideal);
+            if (!cad.IsFullyLoaded) return "_i.prt가 부분 로드됨";
+            NXOpen.Assemblies.Component root = cad.ComponentAssembly.RootComponent;
+            foreach (NXOpen.Assemblies.Component child in root == null ? new NXOpen.Assemblies.Component[0] : root.GetChildren())
+            {
+                if (child.IsSuppressed) continue;
+                Part source = null;
+                try { source = child.Prototype as Part; }
+                catch (NXException ex) { Log("원본 PRT · " + Reason(ex)); }
+                if (source == null) return "_i.prt의 원본 " + child.DisplayName + " 로드 실패";
+                if (!source.IsFullyLoaded) Loaded(source.LoadThisPartFully(), source.FullPath);
+                if (!source.IsFullyLoaded) return "_i.prt의 원본 " + child.DisplayName + " 부분 로드";
+            }
+            return "";
+        }
+        catch (Exception ex)
+        {
+            if (ex is OperationCanceledException || Broken(ex)) throw;
+            Log("로드 확인 · " + ex);
+            return "_i.prt 로드 실패 (" + Reason(ex) + ")";
+        }
+    }
+    /// null if this NX release does not tell.
+    static bool? Pending(FemPart fem)
+    {
+        object model = fem.BaseFEModel;
+        MethodInfo ask = model.GetType().GetMethod("AskUpdatePending", System.Type.EmptyTypes);
+        if (ask == null || ask.ReturnType != typeof(bool)) return null;
+        try { return (bool)ask.Invoke(model, null); }
+        catch (TargetInvocationException ex)
+        {
+            if (Broken(ex.InnerException)) throw ex.InnerException;
+            Log("AskUpdatePending · " + ex.InnerException.Message);
+            return null;
+        }
+    }
+    /// A saved FEM that opens with a pending update would ask for "FE Update" in NX, and that makes new elements under
+    /// finished couplings. So it is done here, and kept only if the mesh is the same afterwards.
+    static string Settle(FemPart fem, string ideal, int solids, int elements)
+    {
+        string links = LoadLinks(fem, ideal);
+        bool? pending = Pending(fem);
+        Log("업데이트 대기 · " + (pending == null ? "확인할 수 없음" : pending.Value ? "있음" : "없음") + (links == "" ? "" : " · " + links));
+        if (links != "" || pending == false) return links;
+        Stage("FE 업데이트");
+        try
+        {
+            int meshes = fem.BaseFEModel.MeshManager.GetMeshes().Length;
+            fem.SetFemAsWork();
+            fem.BaseFEModel.UpdateFemodel();
+            Need(fem.BaseFEModel.MeshManager.GetMeshes().Length == meshes && CountTets(fem, solids, null) == elements, "업데이트하면 메시가 달라집니다.");
+            Need(Pending(fem) != true, "업데이트한 뒤에도 대기 상태입니다.");
+            if (pending == true) Save(fem);
+            return "";
+        }
+        catch (Exception ex)
+        {
+            if (ex is OperationCanceledException || Broken(ex)) throw;
+            Log("FE 업데이트 · " + ex);
+            return "FE 업데이트가 필요함 (" + Reason(ex) + ")";
+        }
+    }
+
     static Outcome Create(string ideal, string output, string template, double requested, bool coat)
     {
         var result = new Outcome();
@@ -813,6 +893,14 @@ public class PartFem
         Stage("PRT 열기");
         var cad = Open(ideal) as Part;
         Need(cad != null && cad.PartUnits == BasePart.Units.Millimeters, "mm PRT만 지원합니다.");
+        // Its promoted bodies follow the source PRT and may update while it opens. Unsaved, the FEM would be made from
+        // another state than the one in the file, and NX would mark its polygon bodies out of date from the next session on.
+        if (cad.IsModified)
+        {
+            Log("열면서 갱신된 _i.prt 저장");
+            using (PartSaveStatus saved = cad.Save(BasePart.SaveComponents.False, BasePart.CloseAfterSave.False))
+                Need(saved == null || (saved.NumberUnsavedParts == 0 && saved.NumberUnsavedObjects == 0), "갱신된 _i.prt를 저장하지 못했습니다.");
+        }
         var solids = new List<Body>();
         foreach (Body body in cad.Bodies.ToArray())
             if (body.IsSolidBody && !body.IsOccurrence) solids.Add(body);
@@ -858,6 +946,7 @@ public class PartFem
         WriteView(output + ".view", skins);
         Stage("FEM 저장");
         Save(fem);
+        if (cad.IsModified) Log("FEM을 만든 뒤 _i.prt에 저장하지 않은 변경이 있음");
         CloseAll();
 
         Stage("저장한 FEM 확인");
@@ -867,6 +956,8 @@ public class PartFem
         BasePart linked = fem.AssociatedCadPart;
         Need(SamePath(linked == null ? fem.FullPathForAssociatedCadPart : linked.FullPath, ideal), "FEM이 다른 PRT를 참조합니다.");
         Need(CountTets(fem, solids.Count, null) == result.Elements, "저장 후 요소 수가 다릅니다.");
+        string open = Settle(fem, ideal, solids.Count, result.Elements);
+        if (open != "") result.Note += (result.Note == "" ? "" : ", ") + open;
         return result;
     }
 
@@ -1008,6 +1099,8 @@ public class PartFem
         var fem = Open(path) as FemPart;
         Need(fem != null, "FEM 파일이 아닙니다.");
         CheckThermal(fem);
+        string links = LoadLinks(fem, fem.FullPathForAssociatedCadPart);
+        if (links != "") Log(links);
         fem.SetFemAsWork();
         Stage("재료 생성 · " + category);
         PhysicalMaterial material = CreateMaterial(fem, category, values);

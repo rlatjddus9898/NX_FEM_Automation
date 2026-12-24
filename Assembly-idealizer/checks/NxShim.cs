@@ -200,7 +200,7 @@ namespace NXOpen
         public ColorManager Colors = new ColorManager();
         public MeasureManager MeasureManager = new MeasureManager();
         public Units PartUnits;
-        public bool IsFullyLoaded = true;
+        public bool IsFullyLoaded = true, IsModified;
         public UnitCollection UnitCollection = new UnitCollection();
         public ExpressionCollection Expressions = new ExpressionCollection();
         public MaterialManager MaterialManager = new MaterialManager();
@@ -210,7 +210,17 @@ namespace NXOpen
     {
         public ComponentAssembly ComponentAssembly = new ComponentAssembly();
         public List<Body> Bodies = new List<Body>();
-        public PartLoadStatus LoadThisPartFully() { return null; }
+        // An update while opening ("updates") lasts only if the part is saved.
+        public PartSaveStatus Save(SaveComponents c, CloseAfterSave a)
+        {
+            Sim.Need(IsModified && FullPath.EndsWith("_i.prt"), "only an updated *_i.prt may be saved");
+            var data = Sim.Read(FullPath);
+            data["updates"] = false;
+            File.WriteAllText(FullPath, new JavaScriptSerializer().Serialize(data));
+            IsModified = false;
+            return null;
+        }
+        public PartLoadStatus LoadThisPartFully() { IsFullyLoaded = Sim.Get(Sim.Read(FullPath), "partial", "") != "stuck"; return null; }
     }
     public class FileNew
     {
@@ -247,7 +257,8 @@ namespace NXOpen
             var data = Sim.Read(file);
             if (Sim.Get(data, "crash", false)) Environment.Exit(3);
             System.Threading.Thread.Sleep(Sim.Get(data, "slow", 0));
-            var part = new Part { FullPath = file, PartUnits = Sim.Get(data, "units", "mm") == "mm" ? BasePart.Units.Millimeters : BasePart.Units.Inches };
+            var part = new Part { FullPath = file, PartUnits = Sim.Get(data, "units", "mm") == "mm" ? BasePart.Units.Millimeters : BasePart.Units.Inches,
+                                  IsModified = file.EndsWith("_i.prt") && Sim.Get(data, "updates", false) };
             int solids = Sim.Get(data, "solid", true) ? Sim.Get(data, "solids", 1) : 0;
             for (int i = 0; i < solids; i++) 
             {
@@ -278,6 +289,8 @@ namespace NXOpen
             var data = Sim.Read(file);
             var fem = new FemPart { FullPath = file, Finalized = true, Size = Sim.Get(data, "size", 0.0), AssociatedCadPart = Load((string)data["cad"], new PartLoadStatus()) };
             fem.Stored = data["coat"];
+            fem.BaseFEModel.Waiting = Sim.Get(data, "pending", false);
+            fem.AssociatedCadPart.IsFullyLoaded = Sim.Get(fem.Data, "partial", "") == "";
             fem.Attach();
             var manager = fem.BaseFEModel.MeshManager;
             manager.Template = false;
@@ -397,7 +410,7 @@ namespace NXOpen.CAE
         public PartSaveStatus Save(SaveComponents c, CloseAfterSave a)
         {
             Sim.Need(Size > 0 && Sim.Builders == 0 && PolygonGeometryMgr.High, "unfinished FEM");
-            File.WriteAllText(FullPath, new JavaScriptSerializer().Serialize(new { cad = AssociatedCadPart.FullPath, size = Size, mates = BaseFEModel.MeshControls.Mates.Count,
+            File.WriteAllText(FullPath, new JavaScriptSerializer().Serialize(new { cad = AssociatedCadPart.FullPath, pending = !Finalized ? false : Stored == null && Sim.Get(Data, "stale", false), size = Size, mates = BaseFEModel.MeshControls.Mates.Count,
                 coat = CoatData(), coats = BaseFEModel.MeshManager.Coats.Select(m => m.Name + "|" + ((MeshCollector)m.MeshCollector).Name + "|" + ((MeshCollector)m.MeshCollector).ThinShell.Kind + "|" + m.Shown.Value).ToArray(),
                 used = BaseFEModel.MeshManager.Used, shown = BaseFEModel.MeshManager.Meshes.Select(m => m.Shown.Value).ToArray(), lost = Sim.Get(Data, "lostmaterial", false),
                 materials = MaterialManager.PhysicalMaterials.Items.Select(m => new { name = m.Name, values = m.Table.Values.Values.Select(v => v.Value * v.Units.Factor).ToArray() }).ToArray() }));
@@ -470,7 +483,14 @@ namespace NXOpen.CAE
     {
         public MeshManager MeshManager = new MeshManager();
         public MeshControlCollection MeshControls = new MeshControlCollection();
-        public void UpdateFemodel() { }
+        public bool Waiting;
+        public bool AskUpdatePending() { return Waiting; }
+        public void UpdateFemodel()
+        {
+            var fem = Session.GetSession().Parts.Fem;
+            if (Waiting) Sim.Need(fem.AssociatedCadPart.IsFullyLoaded, "Part has to be fully loaded for working on CAE model update");
+            Waiting = false;
+        }
     }
     public class MeshDisplaySettings : IDisposable
     {

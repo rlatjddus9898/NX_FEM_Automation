@@ -449,6 +449,19 @@ class AssemblyRun(unittest.TestCase):
         self.assertIn('열 커플링 0개 (볼트 0, 본딩 0), 실패 1개', run.stdout)
         self.assertEqual(len(list(self.cad.glob('top_idealized_parts*/top_i.afm'))), 3)
 
+    def test_pending_fem_update_is_settled(self):
+        # As NX tells it: the polygon bodies are out of date, and the update needs fully loaded parts.
+        self.part('stale.prt', stale=True, partial='yes')
+        self.part('stuck.prt', stale=True, partial='stuck')
+        self.part('fine.prt', updates=True)
+        run = self.run_exe(self.part('top.prt', solid=False, children=['stale.prt', 'stuck.prt', 'fine.prt']), fem=True)
+        pending = {n: json.loads((self.cad/'top_idealized_parts'/(n + '_i.fem')).read_text(encoding='utf-8'))['pending'] for n in ('stale', 'stuck', 'fine')}
+        self.assertEqual(pending, {'stale': False, 'stuck': True, 'fine': False}, run.stdout + run.stderr)
+        self.assertEqual(run.stdout.count('_i.prt가 부분 로드됨'), 1)
+        # An *_i.prt that NX updated while opening is saved before its FEM is made. The source stays as it was.
+        self.assertFalse(json.loads((self.cad/'top_idealized_parts'/'fine_i.prt').read_text(encoding='utf-8'))['updates'])
+        self.assertTrue(json.loads((self.cad/'fine.prt').read_text(encoding='utf-8'))['updates'])
+
     # ---- Heat loads ----
     def heat(self, *sources, **options):
         out = self.cad/'top_idealized_parts'
